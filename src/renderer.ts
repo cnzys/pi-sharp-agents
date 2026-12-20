@@ -48,7 +48,7 @@ export function formatRunMetrics(run: AgentRun, now = Date.now()): string {
 	const contextTokens = formatTokens(run.metrics.contextTokens);
 	const contextWindow = formatTokens(run.metrics.contextWindow);
 	const contextPercent = validNumber(run.metrics.contextPercent) ? `${Math.round(run.metrics.contextPercent)}%` : "?%";
-	return `${elapsed} · ${speed} · ${cache} · ${contextTokens}/${contextWindow} (${contextPercent})`;
+	return `${speed} · ${cache} · ${contextTokens}/${contextWindow} (${contextPercent}) · ${elapsed}`;
 }
 
 export function formatModelThinking(model: string, thinking: string): string {
@@ -72,7 +72,7 @@ export function formatRunSummary(run: AgentRun, width = 100, now = Date.now()): 
 		failed: "✗",
 		aborted: "■",
 	};
-	const title = `🔧 Agent ${icons[run.status]}  ${run.agentType} · ${runLabel(run)}`;
+	const title = `Agent ${icons[run.status]}  ${run.agentType} · ${runLabel(run)}`;
 	const model = run.effectiveModel ?? run.requestedModel;
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
 	const execution = formatModelThinking(model, thinking);
@@ -125,7 +125,7 @@ function formatActivity(run: AgentRun): string[] {
 export function renderAgentCall(args: AgentToolInput, theme: Theme): Component {
 	const count = args.subagent_arr?.length ?? 0;
 	const title = args.resume ? `Agent resume ${args.resume}` : `Agent ${count} task${count === 1 ? "" : "s"}`;
-	return new Text(theme.fg("toolTitle", theme.bold(title)), 0, 0);
+	return new Text(theme.fg("accent", theme.bold(title)), 0, 0);
 }
 
 export function renderAgentResult(

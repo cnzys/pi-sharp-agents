@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatModelThinking, formatRunList, formatRunMetrics, formatRunSummary, formatTokens } from "../src/renderer.ts";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { formatModelThinking, formatRunList, formatRunMetrics, formatRunSummary, formatTokens, renderAgentCall } from "../src/renderer.ts";
 import { createFailureRun } from "../src/run-record.ts";
 import type { AgentRun } from "../src/types.ts";
 
@@ -25,7 +26,7 @@ test("token and missing-value formatting follows the display contract", () => {
 	assert.equal(formatTokens(1_000_000), "1.0M");
 	assert.equal(formatTokens(undefined), "?");
 	const value = run();
-	assert.equal(formatRunMetrics(value), "— · — · — · ?/? (?%)");
+	assert.equal(formatRunMetrics(value), "— · — · ?/? (?%) · —");
 });
 
 test("legacy tool results fall back to aid for display", () => {
@@ -51,14 +52,27 @@ test("wide and narrow summaries retain every core metric", () => {
 	};
 	const wide = formatRunSummary(value, 140);
 	assert.match(wide, /explore · inspect · model \(low\)/);
-	assert.match(wide, /12\.7s · 28 tok\/s · 97% · 36\.8k\/1\.0M \(4%\)/);
+	assert.match(wide, /28 tok\/s · 97% · 36\.8k\/1\.0M \(4%\) · 12\.7s/);
 	const narrow = formatRunSummary(value, 60);
-	assert.match(narrow, /\n   model \(low\) · 12\.7s · 28 tok\/s · 97%/);
+	assert.match(narrow, /\n   model \(low\) · 28 tok\/s · 97% · 36\.8k\/1\.0M \(4%\) · 12\.7s/);
 	assert.match(narrow, /36\.8k\/1\.0M/);
 
 	value.effectiveModel = "provider/actual-model";
 	value.effectiveThinking = "high";
 	assert.match(formatRunSummary(value, 140), /actual-model \(high\)/);
+});
+
+test("run summaries omit the wrench icon", () => {
+	assert.doesNotMatch(formatRunSummary(run(), 140), /🔧/);
+});
+
+test("agent call titles use the accent theme color", () => {
+	const theme = {
+		fg: (color: string, text: string) => `[${color}]${text}`,
+		bold: (text: string) => text,
+	} as unknown as Theme;
+	const rendered = renderAgentCall({ resume: "agent-id" }, theme).render(80).join("\n");
+	assert.equal(rendered.trimEnd(), "[accent]Agent resume agent-id");
 });
 
 test("model display removes only the provider prefix and keeps the model id", () => {
