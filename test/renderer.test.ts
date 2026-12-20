@@ -50,12 +50,20 @@ test("wide and narrow summaries retain every core metric", () => {
 		contextWindow: 1_000_000,
 		contextPercent: 3.68,
 	};
+	const metrics = "28 tok/s · 97% · 36.8k/1.0M (4%) · 12.7s";
 	const wide = formatRunSummary(value, 140);
 	assert.match(wide, /explore · inspect · model \(low\)/);
-	assert.match(wide, /28 tok\/s · 97% · 36\.8k\/1\.0M \(4%\) · 12\.7s/);
+	assert.equal(wide.slice(-metrics.length), metrics);
+	assert.equal(wide.indexOf(metrics), 140 - metrics.length);
 	const narrow = formatRunSummary(value, 60);
-	assert.match(narrow, /\n   model \(low\) · 28 tok\/s · 97% · 36\.8k\/1\.0M \(4%\) · 12\.7s/);
+	const narrowLine = narrow.split("\n")[1]!;
+	assert.match(narrowLine, /^   model \(low\)/);
+	assert.equal(narrowLine.slice(-metrics.length), metrics);
+	assert.equal(narrowLine.indexOf(metrics), 60 - metrics.length);
 	assert.match(narrow, /36\.8k\/1\.0M/);
+
+	const fallback = formatRunSummary(value, 40);
+	assert.match(fallback, /model \(low\) · 28 tok\/s/);
 
 	value.effectiveModel = "provider/actual-model";
 	value.effectiveThinking = "high";

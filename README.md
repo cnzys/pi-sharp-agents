@@ -5,6 +5,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 ## 功能
 
 - 支持单个委派，以及一次调用提交多个相互独立的任务并行执行。
+- 禁止 subagent 继续委派：子进程代码会排除委派工具，系统提示明确禁止，`Agent` 工具执行层也会拒绝嵌套调用。该限制不是操作系统沙箱，无法阻止拥有 shell 的 agent 主动启动独立 Pi 进程。
 - 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果。
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
 - 直接读取 Pi 当前可用模型和 `/scoped-models` 范围，为每个模型查询实际支持的思考强度，再合并可选的模型信息。提示词始终包含 `thinking_supported` 完整支持列表；存在模型信息时，`thinking` 仅表示信息文件允许的子集。

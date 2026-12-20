@@ -10,6 +10,7 @@ export type FailureKind =
 	| "configuration_error"
 	| "unknown_agent"
 	| "agent_disabled"
+	| "nested_delegation"
 	| "project_agent_denied"
 	| "unknown_resume"
 	| "resume_busy"

@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	type FauxResponseFactory,
 	fauxAssistantMessage,
@@ -7,6 +7,7 @@ import {
 	getCurrentSystemPrompt,
 	getCurrentTools,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 
 export const faux = fauxProvider({
 	provider: "sharp-test",
@@ -43,7 +44,7 @@ const respond: FauxResponseFactory = async (context, options, state) => {
 							{
 								label: "e2e-child",
 								agent_type: "marker",
-								prompt: "Complete the E2E child task.",
+								prompt: "Complete the E2E child task and REPORT_CHILD_TOOLS.",
 								model: "sharp-test/model-a",
 								thinking: "low",
 							},
@@ -58,6 +59,14 @@ const respond: FauxResponseFactory = async (context, options, state) => {
 			return {
 				...fauxAssistantMessage(
 					`E2E_DONE tools=${getCurrentTools(context.messages).map((tool) => tool.name).join(",")}`,
+				),
+				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
+			};
+		}
+		if (text.includes("REPORT_CHILD_TOOLS")) {
+			return {
+				...fauxAssistantMessage(
+					`CHILD_TOOLS=${getCurrentTools(context.messages).map((tool) => tool.name).join(",")}; marker=${system.includes("UNIQUE_AGENT_ADDENDUM") ? "UNIQUE_AGENT_ADDENDUM" : "none"}; restriction=${system.includes("禁止继续委派")}`,
 				),
 				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
 			};
@@ -83,4 +92,11 @@ faux.setResponses([respond, respond]);
 
 export default function sharpTestProvider(pi: ExtensionAPI): void {
 	pi.registerProvider(faux.provider);
+	pi.registerTool(defineTool({
+		name: "subagent",
+		label: "subagent",
+		description: "Test-only nested delegation tool that must be excluded from child processes",
+		parameters: Type.Object({}),
+		execute: async () => ({ content: [{ type: "text", text: "nested delegation should be unavailable" }], details: {} }),
+	}));
 }

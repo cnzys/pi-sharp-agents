@@ -112,7 +112,7 @@ test(
 			fs.writeFileSync(path.join(agentDir, "settings.json"), `${JSON.stringify({ extensions: [fixturePath] })}\n`);
 			fs.writeFileSync(
 				path.join(agentDir, "agents", "marker.md"),
-				"---\nname: marker\ndescription: E2E marker agent\ntools: read\n---\n\nUNIQUE_AGENT_ADDENDUM\n",
+				"---\nname: marker\ndescription: E2E marker agent\n---\n\nUNIQUE_AGENT_ADDENDUM\n",
 			);
 			const packageEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
 			const cliPath = path.join(path.dirname(packageEntry), "bundle", "cli.js");
@@ -159,6 +159,12 @@ test(
 			assert.equal(run.agentType, "marker");
 			assert.equal(run.runIndex, 1);
 			assert.match(run.output, /UNIQUE_AGENT_ADDENDUM/);
+			assert.match(run.output, /CHILD_TOOLS=/);
+			assert.match(run.output, /restriction=true/);
+			const childTools = run.output.match(/CHILD_TOOLS=([^;]*)/)?.[1]?.split(",") ?? [];
+			for (const tool of ["Agent", "subagent", "SubagentWorkflow", "steer_subagent", "send_subagent_message"]) {
+				assert.equal(childTools.includes(tool), false, `Unexpected child tool ${tool}: ${run.output}`);
+			}
 			assert.ok(agentEnd.result.usage?.output > 0);
 			assert.ok(run.sessionFile && fs.existsSync(run.sessionFile));
 			assert.ok(

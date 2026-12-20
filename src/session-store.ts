@@ -1,11 +1,22 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { RECORD_VERSION } from "./constants.ts";
+import { NESTED_DELEGATION_TOOLS, RECORD_VERSION, SUBAGENT_DELEGATION_NOTICE } from "./constants.ts";
 import type { AgentDefinition, AgentRecord, AgentSnapshot, ThinkingLevel } from "./types.ts";
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 const BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const BLOCKED_CHILD_TOOLS = new Set<string>(NESTED_DELEGATION_TOOLS);
+
+function subagentTools(tools: string[] | undefined): string[] | undefined {
+	return tools?.filter((tool) => !BLOCKED_CHILD_TOOLS.has(tool));
+}
+
+function subagentSystemPrompt(prompt: string): string {
+	if (prompt.includes(SUBAGENT_DELEGATION_NOTICE)) return prompt;
+	const base = prompt.trimEnd();
+	return base ? `${base}\n\n${SUBAGENT_DELEGATION_NOTICE}` : SUBAGENT_DELEGATION_NOTICE;
+}
 
 function encodeBase32(value: number, length: number): string {
 	let result = "";
@@ -137,15 +148,17 @@ export class SessionStore {
 		fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
 		const snapshotPath = path.join(sessionDir, "prompt.md");
 		const recordPath = path.join(sessionDir, "record.json");
+		const systemPrompt = subagentSystemPrompt(input.definition.systemPrompt);
+		const tools = subagentTools(input.definition.tools);
 		const snapshot: AgentSnapshot = {
 			name: input.definition.name,
 			description: input.definition.description,
-			...(input.definition.tools ? { tools: [...input.definition.tools] } : {}),
-			systemPrompt: input.definition.systemPrompt,
+			...(tools ? { tools: [...tools] } : {}),
+			systemPrompt,
 			source: input.definition.source,
 			filePath: input.definition.filePath,
 		};
-		atomicWrite(snapshotPath, input.definition.systemPrompt);
+		atomicWrite(snapshotPath, systemPrompt);
 		const record: AgentRecord = {
 			version: RECORD_VERSION,
 			id,
@@ -168,6 +181,38 @@ export class SessionStore {
 		};
 		this.saveRecord(record);
 		return record;
+	}
+
+	ensureSubagentRestrictions(record: AgentRecord): void {
+		const systemPrompt = subagentSystemPrompt(record.agentSnapshot.systemPrompt);
+		const tools = subagentTools(record.agentSnapshot.tools);
+		const promptChanged = systemPrompt !== record.agentSnapshot.systemPrompt;
+		const toolsChanged = tools !== undefined && tools.join("\0") !== record.agentSnapshot.tools?.join("\0");
+		if (!promptChanged && !toolsChanged) return;
+		const previousSystemPrompt = record.agentSnapshot.systemPrompt;
+		const previousTools = record.agentSnapshot.tools;
+		const previousSnapshot = promptChanged ? fs.readFileSync(record.snapshotPath, "utf8") : undefined;
+		record.agentSnapshot.systemPrompt = systemPrompt;
+		if (tools !== undefined) record.agentSnapshot.tools = [...tools];
+		try {
+			if (promptChanged) atomicWrite(record.snapshotPath, systemPrompt);
+			this.saveRecord(record);
+		} catch (error) {
+			record.agentSnapshot.systemPrompt = previousSystemPrompt;
+			if (previousTools === undefined) delete record.agentSnapshot.tools;
+			else record.agentSnapshot.tools = [...previousTools];
+			if (promptChanged && previousSnapshot !== undefined) {
+				try {
+					atomicWrite(record.snapshotPath, previousSnapshot);
+				} catch (rollbackError) {
+					throw new AggregateError(
+						[error, rollbackError],
+						`Failed to normalize subagent record and failed to restore its prompt snapshot: ${error instanceof Error ? error.message : String(error)}; ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+					);
+				}
+			}
+			throw error;
+		}
 	}
 
 	loadRecord(recordPath: string): AgentRecord {
@@ -193,7 +238,10 @@ export class SessionStore {
 		fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
 		const snapshotPath = path.join(sessionDir, "prompt.md");
 		const recordPath = path.join(sessionDir, "record.json");
+		const systemPrompt = subagentSystemPrompt(source.agentSnapshot.systemPrompt);
+		const tools = subagentTools(source.agentSnapshot.tools);
 		fs.copyFileSync(source.snapshotPath, snapshotPath, fs.constants.COPYFILE_EXCL);
+		if (systemPrompt !== source.agentSnapshot.systemPrompt) atomicWrite(snapshotPath, systemPrompt);
 		try {
 			fs.chmodSync(snapshotPath, 0o600);
 		} catch {
@@ -215,7 +263,8 @@ export class SessionStore {
 			createdAt: new Date().toISOString(),
 			agentSnapshot: {
 				...source.agentSnapshot,
-				...(source.agentSnapshot.tools ? { tools: [...source.agentSnapshot.tools] } : {}),
+				...(tools ? { tools: [...tools] } : {}),
+				systemPrompt,
 			},
 			runs: source.runs.map((run) => ({ ...run, activities: [...run.activities] })),
 			sourceAgentId: source.id,

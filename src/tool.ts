@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { resolveModel } from "./catalog.ts";
-import { MAX_TASKS_PER_CALL, THINKING_LEVELS } from "./constants.ts";
+import { MAX_TASKS_PER_CALL, SUBAGENT_ENV, THINKING_LEVELS } from "./constants.ts";
 import type { ExecutionManager } from "./execution-manager.ts";
 import type { RecordStore } from "./record-store.ts";
 import { renderAgentCall, renderAgentResult, type AgentRendererState } from "./renderer.ts";
@@ -207,6 +207,30 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 
 		async execute(_toolCallId, rawParams, signal, onUpdate, ctx) {
 			const params = rawParams as AgentToolInput;
+			if (process.env[SUBAGENT_ENV] === "1") {
+				const hasResume = params.resume !== undefined;
+				const tasks = params.subagent_arr ?? [
+					{ agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
+				];
+				const results = tasks.map((task, index) =>
+					createFailureRun(
+						hasResume
+							? {
+									kind: "resume",
+									...(params.resume ? { agentId: params.resume } : {}),
+									label: params.resume || "resume",
+									agentType: "unknown",
+									model: "unknown",
+									thinking: "off",
+									prompt: params.prompt ?? "",
+							}
+							: failureInput(task, index),
+						"nested_delegation",
+						"Subagents cannot delegate to other subagents; return the requested follow-up to the parent agent",
+					),
+				);
+				return makeResult(hasResume ? "resume" : "create", results, true);
+			}
 			const hasCreate = params.subagent_arr !== undefined;
 			const hasResume = params.resume !== undefined;
 			const invalidMode = hasCreate === hasResume || (hasResume && !params.prompt?.trim());
@@ -439,6 +463,11 @@ async function executeResume(
 		}
 	} catch {
 		return fail("resume_unavailable", "The immutable prompt snapshot is missing");
+	}
+	try {
+		runtime.records.sessions.ensureSubagentRestrictions(existing);
+	} catch (error) {
+		return fail("resume_unavailable", error instanceof Error ? error.message : String(error));
 	}
 	if (!isEnabled(config, existing.agentType)) {
 		return fail("agent_disabled", `agent_type ${existing.agentType} is disabled. Use /scoped-agents and then /reload.`);

@@ -23,5 +23,9 @@ export const NESTED_DELEGATION_TOOLS = [
 	"send_subagent_message",
 ] as const;
 
+export const SUBAGENT_DELEGATION_NOTICE = `# 重要限制：禁止继续委派
+
+你是 subagent。禁止继续委派 subagent，也不得调用 Agent、subagent、SubagentWorkflow、steer_subagent、send_subagent_message，或通过 MCP、其他扩展、shell 启动新的 Pi 会话等方式变相委派。需要进一步拆分任务时，把具体建议和所需上下文返回给父 Agent，由父 Agent 决定是否重新委派。`;
+
 /** Plain --tools allowlists retain MCP tools unless they are excluded explicitly. */
 export const CHILD_EXCLUDED_TOOLS = [...NESTED_DELEGATION_TOOLS, "mcp__*"] as const;

@@ -219,6 +219,7 @@ test("routing section appends only enabled agents and candidate models", (t) => 
 	};
 	const section = buildRoutingSection(config, registry, [entry]);
 	assert.match(section, /日志探索只负责/);
+	assert.match(section, /subagent 不得继续委派/);
 	assert.match(section, /- coder \(built-in\)/);
 	assert.doesNotMatch(section, /- explore \(built-in\)/);
 	assert.match(section, /- p\/org\/model \| context=32000 \| thinking_supported=off,low \|/);

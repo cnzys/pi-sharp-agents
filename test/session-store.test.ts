@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, test } from "node:test";
+import { SUBAGENT_DELEGATION_NOTICE } from "../src/constants.ts";
 import { newAgentId, SessionStore } from "../src/session-store.ts";
 import { createRun } from "../src/run-record.ts";
 import type { AgentDefinition } from "../src/types.ts";
@@ -47,7 +48,7 @@ test("create, reload and clone preserve the immutable agent snapshot", () => {
 		projectTrusted: false,
 	});
 	assert.equal(record.runCount, 0);
-	assert.equal(fs.readFileSync(record.snapshotPath, "utf8"), "immutable prompt");
+	assert.equal(fs.readFileSync(record.snapshotPath, "utf8"), `immutable prompt\n\n${SUBAGENT_DELEGATION_NOTICE}`);
 	const loaded = store.loadRecord(record.recordPath);
 	assert.deepEqual(loaded.agentSnapshot.tools, ["read", "bash"]);
 	assert.equal(loaded.contextWindow, 128000);
@@ -58,9 +59,94 @@ test("create, reload and clone preserve the immutable agent snapshot", () => {
 	assert.equal(clone.sourceAgentId, loaded.id);
 	assert.equal(clone.ownerParentSessionId, "parent-two");
 	assert.equal(clone.snapshotPath.includes(loaded.id), false);
-	assert.equal(fs.readFileSync(clone.snapshotPath, "utf8"), "immutable prompt");
+	assert.equal(fs.readFileSync(clone.snapshotPath, "utf8"), `immutable prompt\n\n${SUBAGENT_DELEGATION_NOTICE}`);
 	assert.notEqual(clone.recordPath, loaded.recordPath);
 	assert.equal(fs.existsSync(loaded.recordPath), true);
+});
+
+test("child snapshots remove delegation tools and include the no-nested-delegation notice", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "no-nested",
+		definition: {
+			...definition,
+			tools: ["read", "Agent", "subagent", "SubagentWorkflow", "steer_subagent", "send_subagent_message"],
+		},
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	assert.deepEqual(record.agentSnapshot.tools, ["read"]);
+	assert.match(record.agentSnapshot.systemPrompt, /禁止继续委派/);
+	assert.equal(fs.readFileSync(record.snapshotPath, "utf8"), record.agentSnapshot.systemPrompt);
+
+	const clone = store.cloneForParent(record, "parent-two");
+	assert.deepEqual(clone.agentSnapshot.tools, ["read"]);
+	assert.match(clone.agentSnapshot.systemPrompt, /禁止继续委派/);
+});
+
+test("legacy records are normalized before same-parent resume", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "legacy",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	record.agentSnapshot.systemPrompt = "immutable prompt";
+	record.agentSnapshot.tools = ["read", "Agent", "subagent"];
+	fs.writeFileSync(record.snapshotPath, "immutable prompt");
+	store.saveRecord(record);
+
+	store.ensureSubagentRestrictions(record);
+	assert.deepEqual(record.agentSnapshot.tools, ["read"]);
+	assert.match(record.agentSnapshot.systemPrompt, /禁止继续委派/);
+	assert.equal(fs.readFileSync(record.snapshotPath, "utf8"), record.agentSnapshot.systemPrompt);
+	assert.deepEqual(store.loadRecord(record.recordPath).agentSnapshot.tools, ["read"]);
+
+	store.ensureSubagentRestrictions(record);
+	assert.equal(record.agentSnapshot.systemPrompt.match(/# 重要限制：禁止继续委派/g)?.length, 1);
+});
+
+test("failed normalization restores memory and prompt snapshot before retry", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "legacy-failure",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	record.agentSnapshot.systemPrompt = "immutable prompt";
+	record.agentSnapshot.tools = ["read", "Agent"];
+	fs.writeFileSync(record.snapshotPath, "immutable prompt");
+	store.saveRecord(record);
+
+	const saveRecord = store.saveRecord.bind(store);
+	let failSave = true;
+	store.saveRecord = (target) => {
+		if (failSave) {
+			failSave = false;
+			throw new Error("simulated record save failure");
+		}
+		saveRecord(target);
+	};
+	assert.throws(() => store.ensureSubagentRestrictions(record), /simulated record save failure/);
+	assert.equal(record.agentSnapshot.systemPrompt, "immutable prompt");
+	assert.deepEqual(record.agentSnapshot.tools, ["read", "Agent"]);
+	assert.equal(fs.readFileSync(record.snapshotPath, "utf8"), "immutable prompt");
+
+	store.ensureSubagentRestrictions(record);
+	assert.deepEqual(record.agentSnapshot.tools, ["read"]);
+	assert.match(record.agentSnapshot.systemPrompt, /禁止继续委派/);
+	assert.equal(fs.readFileSync(record.snapshotPath, "utf8"), record.agentSnapshot.systemPrompt);
 });
 
 test("legacy aid records migrate to label on load", () => {
