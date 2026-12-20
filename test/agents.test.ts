@@ -57,6 +57,58 @@ test("all five built-in agents have the documented default tool boundaries", (t)
 	}
 });
 
+test("reviewer covers code, documentation, and mixed-change review responsibilities", (t) => {
+	const cwd = tempDir(t);
+	const config = configFor(cwd, path.join(cwd, "agent"), "user");
+	const prompt = discoverAgents(config).agents.get("reviewer")?.systemPrompt;
+	assert.ok(prompt);
+	assert.match(prompt, /负责统一审核代码、文档和混合改动/);
+	assert.match(prompt, /检查所有改动是否偏离目标、遗漏关联更新或包含无关扩写/);
+	assert.match(prompt, /代码改动必须审查相关功能、跨模块契约、边界条件和回归风险/);
+	assert.match(prompt, /文档改动必须审查事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差/);
+	assert.match(prompt, /混合改动还要核对代码与文档是否同步/);
+	assert.match(prompt, /各实现角色是否守住分配边界/);
+});
+
+test("coder excludes documentation and returns mixed-task documentation work", (t) => {
+	const cwd = tempDir(t);
+	const config = configFor(cwd, path.join(cwd, "agent"), "user");
+	const prompt = discoverAgents(config).agents.get("coder")?.systemPrompt;
+	assert.ok(prompt);
+	assert.match(prompt, /你只负责源代码、测试和运行配置/);
+	assert.match(prompt, /`SKILL\.md`、`\.doc\/` 下的 Markdown 文档、`README\.md` 等文档内容由 `documentalist` 负责/);
+	assert.match(prompt, /不得由你顺带修改/);
+	assert.match(prompt, /混合任务中只修改调用方分配的源代码、测试或运行配置/);
+	assert.match(prompt, /新增或 resume 的文档工作应退回主 Agent 路由/);
+	assert.match(prompt, /不得纳入你的修改范围/);
+});
+
+test("explore excludes external research from its local read-only scope", (t) => {
+	const cwd = tempDir(t);
+	const config = configFor(cwd, path.join(cwd, "agent"), "user");
+	const prompt = discoverAgents(config).agents.get("explore")?.systemPrompt;
+	assert.ok(prompt);
+	assert.match(prompt, /调查调用方指定的代码库、日志或本地资料/);
+	assert.match(prompt, /你不具备外部资料调研工具/);
+	assert.match(prompt, /不承担需要网络或其他外部工具的资料核实/);
+});
+
+test("documentalist only changes assigned documents and leaves implementation work to coder", (t) => {
+	const cwd = tempDir(t);
+	const config = configFor(cwd, path.join(cwd, "agent"), "user");
+	const prompt = discoverAgents(config).agents.get("documentalist")?.systemPrompt;
+	assert.ok(prompt);
+	assert.match(prompt, /你只修改调用方明确指定的文档交付物/);
+	assert.match(prompt, /不擅自扩大文件范围/);
+	assert.match(prompt, /`SKILL\.md`、`\.doc\/` 下的 Markdown 文档/);
+	assert.match(prompt, /你不承担源代码、测试或运行配置的实现改动/);
+	assert.match(prompt, /混合任务只处理分配给你的文档部分/);
+	assert.match(prompt, /源代码、测试和运行配置由调用方另行交给 `coder`/);
+	assert.match(prompt, /逐项核对事实准确性、配置、引用或依据/);
+	assert.match(prompt, /保持术语、结构和既有文档风格一致/);
+	assert.match(prompt, /检查相关文档之间是否一致/);
+});
+
 test("trusted project agents override user agents, which override built-ins", (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");

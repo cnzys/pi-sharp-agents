@@ -12,10 +12,20 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
-- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-review-standard` 代码评审 skill 与 `sharp-write-model-pool` 模型池配置 skill。
+- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-review-standard` 代码、文档与混合改动评审 skill，以及 `sharp-write-model-pool` 模型池配置 skill。
 - 子进程沿用正常扩展发现机制，兼容可选的 pi-model-calibrate。
 
 本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或底部运行时面板。
+
+## 默认委派工作流
+
+修改任务默认按 `explore` → 专业实现 agent → `reviewer` 执行。主 Agent 把不确定内容的探索或调研委派给合适的 agent，确定方案后交给专业 subagent 修改；已有信息足以确定方案时不重复探索或调研。所有修改完成后必须由 `reviewer` 固定收尾，主 Agent 不能因为任务小而亲自探索、调研或修改。纯读取、检索、解释和调研请求只进行只读委派，不经过实现和评审环节。
+
+`explore` 只有 `read`、`grep`、`find`、`ls`，只承接代码库、日志和本地资料探索。外部资料调研也必须委派，根据任务目的选择具备相应工具的专业 agent，没有合适专业类型时才使用 `generalist`，不得交给 `explore` 或由主 Agent 亲自调研。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
+
+`SKILL.md`、`.doc/` 下的 Markdown 文档、`README.md`，以及其他以文档内容为交付物的撰写、修改、重构或审校任务，都必须委派 `documentalist`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。`coder` 只负责源代码、测试和运行配置；混合任务拆分给 `coder` 与 `documentalist`，纯文档任务不创建 `coder`。只读文档审校仍使用 `documentalist`，但没有文件修改时不追加实现或评审环节。
+
+同一独立任务的后续零碎探索、同角色改动和复审，优先 resume 对应的原 subagent，以保留独立上下文；全新独立任务才新建相应 subagent。`reviewer` 发现问题后，主 Agent resume 原实现 agent 修复，再 resume 原 `reviewer` 复审。resume 不可用或必须更换配置时，按失败处理规则新建并传递旧任务的 handoff。
 
 ## 环境与安装
 

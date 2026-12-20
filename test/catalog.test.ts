@@ -168,7 +168,7 @@ test("missing user file gives current-structure skill guidance without guessed s
 	assert.equal(buildModelPoolBootstrapSection(config, ctx), undefined);
 });
 
-test("routing section includes L0 and signature-first downward routing rules", (t) => {
+test("routing section includes model routing and mandatory delegation workflow rules", (t) => {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-routing-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 	const config = configAt(cwd, ["coder"]);
@@ -195,6 +195,30 @@ test("routing section includes L0 and signature-first downward routing rules", (
 	assert.match(section, /model=kimi-coding\/k3.1-pro \| thinking=high \| source=configured \| difficulty=L2 \| label=k3.1-pro-high/);
 	assert.match(section, /signature_capabilities=图片识别/);
 	assert.doesNotMatch(section, /billing=|size=|strengths=|excluded=|note=/);
+	assert.match(section, /凡是不确定内容需要核实，都必须委派/);
+	assert.match(section, /代码库、日志和本地资料探索委派 `explore`/);
+	assert.match(section, /外部资料调研必须委派，并根据任务目的选择具备相应工具的专业 agent/);
+	assert.match(section, /只有当前已定义且启用的类型中没有具备相应工具的合适专业类型时，才使用 `generalist`/);
+	assert.match(section, /不得承担外部资料调研/);
+	assert.match(section, /不得交给 `explore` 或由你亲自调研/);
+	assert.match(section, /不得因为任务小、修改少或看似直接而亲自探索或调研/);
+	assert.match(section, /修改任务默认按 `explore` → 专业实现 agent → `reviewer` 执行/);
+	assert.match(section, /已有信息足以确定方案时，不重复探索或调研，但仍须委派实现 agent/);
+	assert.match(section, /不得因为任务小而由你亲自修改/);
+	assert.match(section, /所有修改完成后必须委派 `reviewer` 审核/);
+	assert.match(section, /不以文件数量、任务难度或实现 agent 已自检为由省略/);
+	assert.match(section, /主 Agent 的最终验收不能替代独立评审/);
+	assert.match(section, /同一独立任务的后续零碎探索、同角色改动和复审，必须优先 resume/);
+	assert.match(section, /只有全新独立任务，或后文失败处理规则要求新建时，才新建相应 subagent/);
+	assert.match(section, /`reviewer` 发现问题时，必须 resume 原实现 agent 修复，再 resume 原 `reviewer` 复审/);
+	assert.match(section, /修改 `SKILL\.md`、`\.doc\/` 下的 Markdown 文档.*必须委派 `documentalist`/);
+	assert.match(section, /`coder` 只负责源代码、测试和运行配置/);
+	assert.match(section, /混合任务必须拆分给 `coder` 与 `documentalist`/);
+	assert.match(section, /纯文档任务不要创建 `coder`/);
+	assert.match(section, /纯读取、检索、解释和调研请求只进行只读委派/);
+	assert.match(section, /不创建实现 agent，也不为了形式追加 `reviewer`/);
+	assert.doesNotMatch(section, /判断是否真的需要委派/);
+	assert.doesNotMatch(section, /需要独立代码评审时/);
 	const disabled = buildRoutingSection({ ...config, scopedAgents: [] }, registry, []);
 	assert.match(disabled, /no agent_type is currently enabled/);
 	assert.match(disabled, /no configured exact combination or eligible main Agent fallback/);
