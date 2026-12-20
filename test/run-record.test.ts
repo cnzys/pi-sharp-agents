@@ -16,7 +16,7 @@ function usage(output: number, totalTokens: number): Usage {
 
 test("usage aggregation does not substitute context snapshots for per-run consumption", () => {
 	const first = createFailureRun(
-		{ kind: "create", aid: "a", agentType: "coder", model: "p/m", thinking: "off", prompt: "a" },
+		{ kind: "create", label: "a", agentType: "coder", model: "p/m", thinking: "off", prompt: "a" },
 		"unknown_failure",
 		"x",
 	);
@@ -31,7 +31,7 @@ test("usage aggregation does not substitute context snapshots for per-run consum
 
 test("failure formatting keeps the error before partial output", () => {
 	const value = createFailureRun(
-		{ kind: "create", aid: "a", agentType: "coder", model: "p/m", thinking: "off", prompt: "a" },
+		{ kind: "create", label: "a", agentType: "coder", model: "p/m", thinking: "off", prompt: "a" },
 		"provider_error",
 		"provider failed",
 	);

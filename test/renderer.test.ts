@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatRunMetrics, formatRunSummary, formatTokens } from "../src/renderer.ts";
+import { formatModelThinking, formatRunList, formatRunMetrics, formatRunSummary, formatTokens } from "../src/renderer.ts";
 import { createFailureRun } from "../src/run-record.ts";
 import type { AgentRun } from "../src/types.ts";
 
@@ -8,7 +8,7 @@ function run(): AgentRun {
 	return createFailureRun(
 		{
 			kind: "create",
-			aid: "inspect",
+			label: "inspect",
 			agentType: "explore",
 			model: "provider/model",
 			thinking: "low",
@@ -28,6 +28,13 @@ test("token and missing-value formatting follows the display contract", () => {
 	assert.equal(formatRunMetrics(value), "— · — · — · ?/? (?%)");
 });
 
+test("legacy tool results fall back to aid for display", () => {
+	const legacy = { ...run(), label: undefined, aid: "legacy-label" } as unknown as AgentRun;
+	const summary = formatRunSummary(legacy, 140);
+	assert.match(summary, /legacy-label/);
+	assert.doesNotMatch(summary, /undefined/);
+});
+
 test("wide and narrow summaries retain every core metric", () => {
 	const value = run();
 	value.status = "completed";
@@ -43,13 +50,40 @@ test("wide and narrow summaries retain every core metric", () => {
 		contextPercent: 3.68,
 	};
 	const wide = formatRunSummary(value, 140);
-	assert.match(wide, /explore · inspect · provider\/model@low/);
+	assert.match(wide, /explore · inspect · model \(low\)/);
 	assert.match(wide, /12\.7s · 28 tok\/s · 97% · 36\.8k\/1\.0M \(4%\)/);
 	const narrow = formatRunSummary(value, 60);
-	assert.match(narrow, /\n   provider\/model@low · 12\.7s · 28 tok\/s · 97%/);
+	assert.match(narrow, /\n   model \(low\) · 12\.7s · 28 tok\/s · 97%/);
 	assert.match(narrow, /36\.8k\/1\.0M/);
 
 	value.effectiveModel = "provider/actual-model";
 	value.effectiveThinking = "high";
-	assert.match(formatRunSummary(value, 140), /provider\/actual-model@high/);
+	assert.match(formatRunSummary(value, 140), /actual-model \(high\)/);
+});
+
+test("model display removes only the provider prefix and keeps the model id", () => {
+	assert.equal(formatModelThinking("stepfun-plan/step-5", "high"), "step-5 (high)");
+	assert.equal(
+		formatModelThinking("splash/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "off"),
+		"unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M (off)",
+	);
+	assert.equal(formatModelThinking("step-5", "medium"), "step-5 (medium)");
+});
+
+test("parallel results use tree branches and preserve narrow continuations", () => {
+	const first = run();
+	const second = { ...run(), label: "research" };
+	const third = { ...run(), label: "policy" };
+	const wide = formatRunList([first, second, third], 140).split("\n");
+	assert.equal(wide.length, 3);
+	assert.match(wide[0]!, /^├─ /);
+	assert.match(wide[1]!, /^├─ /);
+	assert.match(wide[2]!, /^└─ /);
+
+	const narrow = formatRunList([first, second], 60).split("\n");
+	assert.equal(narrow.length, 4);
+	assert.match(narrow[0]!, /^├─ /);
+	assert.match(narrow[1]!, /^│     model \(low\)/);
+	assert.match(narrow[2]!, /^└─ /);
+	assert.match(narrow[3]!, /^      model \(low\)/);
 });

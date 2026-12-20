@@ -415,7 +415,7 @@ provider-a/small-model | billing=local | size=small | modalities=text | difficul
 {
   "subagent_arr": [
     {
-      "aid": "inspect-auth",
+      "label": "检查认证模块",
       "agent_type": "explore",
       "prompt": "只读调查认证模块。说明相关文件、入口函数、调用关系和测试位置，不要修改文件。",
       "model": "provider-a/small-model",
@@ -439,7 +439,7 @@ provider-a/small-model | billing=local | size=small | modalities=text | difficul
 | `subagent_arr` | object[] | 新建时必填 | 无 | 首版包含 `1..8` 项；实际上限取配置与 schema 上限中的较小值 |
 | `resume` | string | 恢复时必填 | 无 | 当前父会话可见的 agent ID，必须精确匹配 |
 | `prompt` | string | 恢复时必填 | 无 | 本轮追加的任务说明，去除首尾空白后不能为空 |
-| `subagent_arr[].aid` | string | 否 | `task-<序号>` | 调用内唯一，用于关联结果和后续调用；agent ID 由扩展另行生成 |
+| `subagent_arr[].label` | string | 否 | `task-<序号>` | 调用内唯一，用于关联结果和展示；填写时使用用户输入的语言，简短描述任务；agent ID 由扩展另行生成 |
 | `subagent_arr[].agent_type` | string | 是 | 无 | 强制指定使用哪个 agent 执行，没有默认值；可取内置或已发现的自定义类型，例如 `coder`、`explore`、`reviewer`、`documentalist`、`generalist` |
 | `subagent_arr[].prompt` | string | 是 | 无 | 主 Agent 交给 subagent 的自包含任务说明，去除首尾空白后不能为空 |
 | `subagent_arr[].model` | string | 是 | 无 | 精确的 `provider/modelId`；没有裸模型名或模糊匹配 |
@@ -459,7 +459,7 @@ resume 是主模型继续原任务的结构化执行模式，不是通用聊天 
 
 新建模式依次校验：
 
-1. 参数数量、枚举值、aid 唯一性、任务文本，以及每个新建任务是否显式提供非空 `agent_type`；
+1. 参数数量、枚举值、label 唯一性、任务文本，以及每个新建任务是否显式提供非空 `agent_type`；
 2. agent 是否存在，项目级 agent 是否获准运行；
 3. `agent_type` 是否在当前生效的全局启用范围内；
 4. 模型是否在 Pi 当前可用列表中，并且位于 scoped models 内；模型评价条目不作为可用性的前置条件；
@@ -592,7 +592,7 @@ pi --mode json -p
 interface AgentRecord {
   id: string;
   ownerParentSessionId: string;
-  aid: string;
+  label: string;
   agentType: string;
   requestedModel: string;
   requestedThinking: string;
@@ -607,6 +607,7 @@ interface AgentRun {
   agentId: string;
   runIndex: number;
   kind: "create" | "resume";
+  label: string;
   status: "queued" | "running" | "completed" | "failed" | "aborted";
   effectiveModel?: string;
   effectiveThinking?: string;
@@ -645,7 +646,7 @@ interface AgentRun {
 
 | 失败类别 | 触发时机 | 主模型可采取的动作 |
 | --- | --- | --- |
-| `invalid_request` | 参数或 aid 不合法 | 修正工具参数 |
+| `invalid_request` | 参数或 label 不合法 | 修正工具参数 |
 | `configuration_error` | TOML 无法解析或配置不兼容 | 报告配置问题，必要时请求用户处理 |
 | `unknown_agent` | agent 不存在或不可用 | 选择已发现且启用的 agent，或报告定义问题；不得静默回退到 `generalist` |
 | `agent_disabled` | 新建或 resume 使用的 `agent_type` 不在当前全局启用范围内 | 通过 `/scoped-agents` 启用并 `/reload`，或选择已启用类型新建；resume 不更换原类型 |
@@ -705,8 +706,8 @@ interface AgentRun {
 运行状态和核心指标只显示在对应的 `Agent` 工具行内，不创建底部运行时 subagent 面板。单行摘要保留截图中的任务标题和执行时间，并增加 subagent 类型、`tok/s`、缓存比例与上下文占用：
 
 ```text
-🔧 Agent ✓  coder · 询问 Qwen 身份                 12.7s · 28 tok/s · 97% · 36.8k/1M (4%)
-🔧 Agent ⠋  reviewer · 检查认证模块的改动           27.1s · 31 tok/s · 94% · 24.6k/200k (12%)
+├─ 🔧 Agent ✓  coder · 询问 Qwen 身份 · qwen3-coder (low)     12.7s · 28 tok/s · 97% · 36.8k/1M (4%)
+└─ 🔧 Agent ⠋  reviewer · 检查认证模块的改动 · step-5 (high)  27.1s · 31 tok/s · 94% · 24.6k/200k (12%)
 ```
 
 各字段的含义如下：
@@ -715,26 +716,27 @@ interface AgentRun {
 | --- | --- |
 | 状态 | 排队、运行、成功、失败和取消分别使用明确的图标或文字；失败不会显示成功勾号 |
 | subagent 类型 | 使用实际调用的 `agent_type` 值，例如 `coder`、`reviewer`、`explore` |
-| 任务标题 | 使用 `aid` 或任务说明的简短摘要；空间不足时优先截断标题 |
+| 任务标题 | 使用 `label` 或任务说明的简短摘要；空间不足时优先截断标题 |
+| 模型与思考强度 | 使用 `模型id (思考强度)`，例如 `step-5 (high)`；只去掉模型标识开头的 provider 前缀，模型 ID 自身包含的 `/` 保持不变 |
 | 执行时间 | 保留现有 `12.7s` 形式，运行中持续更新，进入终态后固定 |
 | `tok/s` | 显示当前这一轮 agent 的平均模型输出速度；数据不足时只显示占位符 `—`，不附加 `tok/s` 单位 |
 | 缓存比例 | 显示最近一次有效模型请求的缓存读取占比，例如 `97%`；位于 `tok/s` 和上下文占用之间，无法计算时显示 `—` |
 | 上下文占用 | 显示 `<已用 tokens>/<模型窗口> (<百分比>)`；已使用数量或模型窗口无效时，对应位置显示 `?`，两者都无效时显示 `?/? (?%)` |
 
-并行调用为每个 subagent 保留独立工具摘要行，分别显示类型、执行时间、速度、缓存比例和上下文。不能把多个模型的输出速度或缓存比例平均成一个值，也不能把不同子会话的上下文占用相加。
+并行调用为每个 subagent 保留独立工具摘要行，分别显示类型、执行时间、速度、缓存比例和上下文。折叠列表使用 `├─` 和 `└─` 连接同一调用中的任务，多行摘要通过 `│` 或等宽空白保持树形缩进。不能把多个模型的输出速度或缓存比例平均成一个值，也不能把不同子会话的上下文占用相加。
 
 终端宽度不足时降级为两行，而不是丢掉指标：
 
 ```text
-🔧 Agent ✓  coder · 询问 Qwen 身份
-   12.7s · 28 tok/s · 97% · 36.8k/1M (4%)
+├─ 🔧 Agent ✓  coder · 询问 Qwen 身份
+│     qwen3-coder (low) · 12.7s · 28 tok/s · 97% · 36.8k/1M (4%)
 ```
 
 ### 11.4 指标计算口径
 
 **执行时间与输出速度使用不同的计时范围。** 执行时间表示该轮 agent 从开始运行到进入终态的墙钟时间，包含模型请求、工具执行和子进程内部等待，但不包含在扩展并发队列中的等待时间。尚未启动的任务不显示伪造的运行时长。
 
-`tok/s` 按以下公式计算：
+`tok/s` 按以下公式计算，包含每次请求从发出到收到首个输出的等待时间（TTFT），因此表示整次响应的平均输出吞吐量，而不是只覆盖解码阶段的速度：
 
 ```text
 tok/s = 本轮所有 assistant 消息的 output tokens 之和 / 本轮累计模型生成秒数
@@ -754,11 +756,11 @@ cachePercent = cacheRead / promptTokens × 100
 ```
 
 - 每次有效 assistant `message_end` 都用本次请求的值替换旧值，不对多轮百分比求平均，也不把各轮 cacheRead 和 promptTokens 分别累加后计算。
-- `promptTokens > 0` 且 `cacheRead = 0` 时显示 `0%`，这表示已确认本次没有缓存读取，不是数据缺失。
+- `promptTokens > 0` 且 `cacheRead = 0` 时显示 `0%`，这表示已确认本次没有缓存读取，不是数据缺失。新会话只执行一次模型请求时，首轮冷启动没有可读取的缓存，出现 `0%` 属于正常情况。
 - 没有有效 usage 或 `promptTokens = 0` 时缓存位置显示 `—`。resume 同样只使用本轮最近一次有效请求的快照。
 - 折叠视图显示整数百分比，展开视图可以显示一位小数以及 `cacheRead` 和 `promptTokens` 的完整数值。
 
-**上下文占用始终显示子会话最新的完整上下文快照，而不是把历次上下文快照相加。** 计算时采用最近一次有效 assistant 响应的 `usage.totalTokens`；若该值缺失，则使用 `input + output + cacheRead + cacheWrite`。分母来自该次实际模型的 `contextWindow`。
+**上下文占用始终显示子会话最新的完整上下文快照，而不是把历次上下文快照相加。** 基础值采用最近一次有效 assistant 响应的 `usage.totalTokens`；若该值缺失或为 0，则使用 `input + output + cacheRead + cacheWrite`。`error`、`aborted` 和全零 usage 不覆盖最后一个有效快照，但这些响应的消耗仍计入用量和费用。分母来自该次实际模型的 `contextWindow`。
 
 ```text
 contextPercent = contextTokens / contextWindow × 100
@@ -767,9 +769,10 @@ contextPercent = contextTokens / contextWindow × 100
 例如，agent `a` 第一次任务完成时有 200k 上下文，resume 后又增加了 100k。若没有发生 compaction，第二次完成后应显示 300k；模型窗口为 1M 时，工具行显示 `300k/1M (30%)`。这不是扩展手动计算 `200k + 100k`，而是 resume 后最后一次有效 assistant 响应的 `usage.totalTokens` 本身已经包含保留下来的历史上下文，其值应约为 300k。
 
 - 每次有效 assistant `message_end` 都用新快照替换旧快照。若连续三次请求分别报告 100k、180k、250k，最终显示 250k，而不是把三个时间点的快照错误地加成 530k。
+- 最近一次有效响应之后出现的工具结果会进入下一次请求上下文。使用与 Pi 相同的 `estimateTokens()` 按字符数估算这些尾随消息的 token，并加到基础快照上；这部分是估算值，不冒充 provider 报告的精确 usage。下一次有效响应到达后，再用新的完整快照替换“基础值加尾随估算”。
 - resume 的 `tok/s` 只统计本轮新输出，但上下文占用显示恢复后的完整子会话；输出 token 和费用等消耗型指标可以按轮次累计，上下文快照不能这样累计。
-- `compaction_end` 后可以使用结果中的 `estimatedTokensAfter` 更新快照，下一次有效 assistant 响应再替换它。发生 compaction 时显示压缩后的实际上下文，不再沿用压缩前的数值。
-- 最近一次响应之后产生的工具结果可以先保留“最近确认值”，不能假装它已是下一次请求的精确上下文；如果后续实现 trailing messages 估算，界面必须标注该值为估算。
+- `compaction_end` 后可以使用结果中的 `estimatedTokensAfter` 更新快照，下一次有效 assistant 响应再替换它。若 compaction 没有提供估算值，上下文显示为未知，直到下一次有效响应，不能继续沿用压缩前的数值。发生 compaction 时显示压缩后的上下文，不再沿用压缩前的数值。
+- 失败或中止响应不能把已经确认的有效上下文清零；后续工具结果仍按上述规则追加估算值。
 - 已使用上下文数量无效时，分子显示 `?`；模型上下文总量无效时，分母显示 `?`。只要其中一个无效，无法计算的百分比就显示 `?%`。
 - 两者都无效时显示 `?/? (?%)`；只有模型窗口无效时可显示 `36.8k/? (?%)`；只有已使用数量无效时可显示 `?/1M (?%)`。
 - 失败和取消可以保留最后一次有效上下文快照；没有有效快照时再使用上述 `?` 占位规则。
@@ -777,7 +780,7 @@ contextPercent = contextTokens / contextWindow × 100
 
 ### 11.5 展开视图与界面边界
 
-展开视图保留完整 prompt、`agent_id`、`run_index`、精确模型 ID、推理强度、工具活动、最终 Markdown 输出、错误诊断和完整用量。默认工具行只展示第 11.3 节的核心摘要，不再额外堆叠这些字段。
+展开视图保留完整 prompt、`agent_id`、`run_index`、模型 ID、推理强度、工具活动、最终 Markdown 输出、错误诊断和完整用量。模型与推理强度同样使用 `模型id (思考强度)` 格式。默认工具行只展示第 11.3 节的核心摘要，不再额外堆叠这些字段。
 
 渲染必须处理部分结果。流式更新可以合并到约 80ms 一次的刷新，但最终指标必须来自权威消息和持久运行记录，不能只依赖定时器中的临时文本。
 
@@ -821,7 +824,7 @@ contextPercent = contextTokens / contextWindow × 100
 - 模型 ID 精确匹配，禁止模糊回退；
 - Pi 当前可用模型与 scoped models 直接决定候选范围，模型评价按 `provider/modelId` 正确合并；无评价条目的可用模型仍可候选，孤立评价条目不扩大范围，技术能力冲突时以 Pi 为准；
 - 推理强度支持校验；
-- 新建与 resume 两种模式互斥，单个与并行参数、aid 唯一性和任务数上限正确；
+- 新建与 resume 两种模式互斥，单个与并行参数、label 唯一性和任务数上限正确；
 - resume 拒绝运行中 agent、未知 ID、缺失快照和跨无关父会话的访问；
 - 子会话 ID 冲突检测、持久记录重建和父会话 fork 后的写时复制；
 - JSONL 分块、跨行读取、权威消息替换和损坏行处理；
@@ -830,7 +833,7 @@ contextPercent = contextTokens / contextWindow × 100
 - 每任务输出截断和每轮用量聚合；
 - 使用可控时钟区分执行时间与模型生成时间，验证多轮 `tok/s` 计算；
 - 缓存比例只取最近一次有效请求，验证 `0%`、数据缺失和多轮快照替换；
-- 上下文只取最近有效快照，验证 compaction 更新，以及已使用数量、模型窗口分别无效和两者同时无效时的 `?` 占位规则；
+- 上下文只取最近有效快照，并验证工具结果尾随估算、失败响应保留最后有效值、compaction 更新及缺少估算时回到未知，以及已使用数量、模型窗口分别无效和两者同时无效时的 `?` 占位规则；
 - 工具行在宽屏和窄屏下都保留类型、执行时间、`tok/s`、缓存比例与上下文字段。
 
 ### 14.2 集成测试

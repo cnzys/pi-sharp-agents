@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, test } from "node:test";
 import { newAgentId, SessionStore } from "../src/session-store.ts";
+import { createRun } from "../src/run-record.ts";
 import type { AgentDefinition } from "../src/types.ts";
 
 const temporaryDirectories: string[] = [];
@@ -37,7 +38,7 @@ test("create, reload and clone preserve the immutable agent snapshot", () => {
 	const store = new SessionStore(temporaryDirectory());
 	const record = store.createRecord({
 		parentSessionId: "parent-one",
-		aid: "implement",
+		label: "implement",
 		definition,
 		model: "provider/model",
 		thinking: "low",
@@ -50,6 +51,7 @@ test("create, reload and clone preserve the immutable agent snapshot", () => {
 	const loaded = store.loadRecord(record.recordPath);
 	assert.deepEqual(loaded.agentSnapshot.tools, ["read", "bash"]);
 	assert.equal(loaded.contextWindow, 128000);
+	assert.equal(loaded.label, "implement");
 
 	const clone = store.cloneForParent(loaded, "parent-two", "/parent/two.jsonl");
 	assert.notEqual(clone.id, loaded.id);
@@ -59,6 +61,36 @@ test("create, reload and clone preserve the immutable agent snapshot", () => {
 	assert.equal(fs.readFileSync(clone.snapshotPath, "utf8"), "immutable prompt");
 	assert.notEqual(clone.recordPath, loaded.recordPath);
 	assert.equal(fs.existsSync(loaded.recordPath), true);
+});
+
+test("legacy aid records migrate to label on load", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "implement",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	const legacy = JSON.parse(fs.readFileSync(record.recordPath, "utf8")) as Record<string, unknown>;
+	legacy.aid = legacy.label;
+	delete legacy.label;
+	legacy.runs = [{ aid: "implement" }];
+	fs.writeFileSync(record.recordPath, `${JSON.stringify(legacy, null, 2)}\n`);
+
+	const loaded = store.loadRecord(record.recordPath);
+	assert.equal(loaded.label, "implement");
+	assert.equal("aid" in loaded, false);
+	assert.equal(loaded.runs[0]?.label, "implement");
+	assert.equal("aid" in loaded.runs[0]!, false);
+	const resumed = createRun(loaded, "resume", "continue");
+	assert.equal(resumed.label, "implement");
+	store.saveRecord(loaded);
+	const persisted = JSON.parse(fs.readFileSync(record.recordPath, "utf8")) as Record<string, unknown>;
+	assert.equal(persisted.label, "implement");
+	assert.equal("aid" in persisted, false);
 });
 
 test("record loading rejects paths outside the private storage root", () => {

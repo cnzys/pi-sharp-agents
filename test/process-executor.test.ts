@@ -69,7 +69,7 @@ function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: str
 		version: 1,
 		id,
 		ownerParentSessionId: "parent",
-		aid: "task",
+		label: "task",
 		agentType: "coder",
 		requestedModel: "provider/model",
 		requestedThinking: "low",
@@ -95,7 +95,7 @@ function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: str
 		agentId: id,
 		runIndex: kind === "create" ? 1 : 2,
 		kind,
-		aid: record.aid,
+		label: record.label,
 		agentType: record.agentType,
 		requestedModel: record.requestedModel,
 		requestedThinking: record.requestedThinking,
@@ -428,6 +428,70 @@ test("a missing context window leaves only the context token snapshot available"
 	const run = await pending;
 	assert.equal(run.metrics.contextTokens, 20);
 	assert.equal(run.metrics.contextWindow, undefined);
+	assert.equal(run.metrics.contextPercent, undefined);
+});
+
+test("context keeps the last valid response and estimates trailing tool results", async () => {
+	const current = fixture();
+	const { executor, children } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	const validUsage = usage({ input: 60, output: 20, cacheRead: 15, cacheWrite: 5, totalTokens: 100 });
+	child.stdout.write(line({ type: "message_end", message: assistant("useful answer", { usage: validUsage }) }));
+	child.stdout.write(line({
+		type: "message_end",
+		message: {
+			role: "toolResult",
+			toolCallId: "call-1",
+			toolName: "read",
+			content: [{ type: "text", text: "x".repeat(40) }],
+			isError: false,
+			timestamp: 2,
+		},
+	}));
+	assert.equal(current.run.metrics.contextTokens, 110);
+	assert.equal(current.run.metrics.contextPercent, 11);
+
+	child.stdout.write(line({
+		type: "message_end",
+		message: assistant("", {
+			stopReason: "error",
+			errorMessage: "provider failed",
+			usage: usage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 }),
+		}),
+	}));
+	current.writeSession();
+	child.close();
+	const run = await pending;
+
+	assert.equal(run.status, "failed");
+	assert.equal(run.output, "useful answer");
+	assert.equal(run.metrics.contextTokens, 110);
+	assert.equal(run.metrics.contextWindow, 1000);
+	assert.equal(run.metrics.contextPercent, 11);
+});
+
+test("compaction without an estimate marks context unknown until the next valid response", async () => {
+	const current = fixture();
+	const { executor, children } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	child.stdout.write(line({
+		type: "message_end",
+		message: assistant("done", {
+			usage: usage({ input: 60, output: 20, cacheRead: 15, cacheWrite: 5, totalTokens: 100 }),
+		}),
+	}));
+	assert.equal(current.run.metrics.contextTokens, 100);
+	child.stdout.write(line({ type: "compaction_end", reason: "threshold", aborted: false, result: {} }));
+	current.writeSession();
+	child.close();
+	const run = await pending;
+
+	assert.equal(run.metrics.contextTokens, undefined);
+	assert.equal(run.metrics.contextWindow, 1000);
 	assert.equal(run.metrics.contextPercent, undefined);
 });
 

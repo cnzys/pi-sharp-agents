@@ -45,7 +45,7 @@ test(
 			const store = new SessionStore(getConfigPaths(cwd, agentDir).storageRoot);
 			const record = store.createRecord({
 				parentSessionId: "cancel-parent",
-				aid: "slow-task",
+				label: "slow-task",
 				definition,
 				model: "sharp-test/model-a",
 				thinking: "low",

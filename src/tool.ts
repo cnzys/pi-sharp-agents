@@ -36,7 +36,11 @@ import type {
 
 const TaskItem = Type.Object(
 	{
-		aid: Type.Optional(Type.String({ description: "Call-local task label; defaults to task-<index>" })),
+		label: Type.Optional(
+			Type.String({
+				description: "Short task label in the language of the user's input; defaults to task-<index>",
+			}),
+		),
 		agent_type: Type.String({ description: "Exact enabled agent type. No implicit fallback." }),
 		prompt: Type.String({ description: "Self-contained delegated task" }),
 		model: Type.String({ description: "Exact provider/modelId from the injected catalog" }),
@@ -78,7 +82,7 @@ interface PreparedTask {
 function failureInput(task: NewTaskInput, index: number) {
 	return {
 		kind: "create" as const,
-		aid: task.aid?.trim() || `task-${index + 1}`,
+		label: task.label?.trim() || `task-${index + 1}`,
 		agentType: task.agent_type || "unknown",
 		model: task.model || "unknown",
 		thinking: task.thinking,
@@ -94,16 +98,16 @@ function validateTaskShape(tasks: NewTaskInput[], config: ConfigSnapshot): strin
 	if (tasks.length === 0 || tasks.length > Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)) {
 		return `Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`;
 	}
-	const aids = new Set<string>();
+	const labels = new Set<string>();
 	for (const [index, task] of tasks.entries()) {
-		const aid = task.aid?.trim() || `task-${index + 1}`;
-		if (!aid || aid.length > 80 || /[\r\n\0]/.test(aid)) return `Invalid aid at task ${index + 1}`;
-		if (aids.has(aid)) return `Duplicate aid: ${aid}`;
-		aids.add(aid);
+		const label = task.label?.trim() || `task-${index + 1}`;
+		if (!label || label.length > 80 || /[\r\n\0]/.test(label)) return `Invalid label at task ${index + 1}`;
+		if (labels.has(label)) return `Duplicate label: ${label}`;
+		labels.add(label);
 		if (!task.agent_type?.trim()) return `agent_type is required at task ${index + 1}`;
-		if (!task.prompt?.trim()) return `prompt is required for ${aid}`;
-		if (!task.model?.trim()) return `model is required for ${aid}`;
-		if (!THINKING_LEVELS.includes(task.thinking)) return `thinking is required for ${aid}`;
+		if (!task.prompt?.trim()) return `prompt is required for ${label}`;
+		if (!task.model?.trim()) return `model is required for ${label}`;
+		if (!THINKING_LEVELS.includes(task.thinking)) return `thinking is required for ${label}`;
 	}
 	return undefined;
 }
@@ -194,6 +198,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		label: "Agent",
 		description:
 			"Delegate one task or independent parallel tasks with explicit agent_type, exact provider/modelId and thinking level. " +
+			"Each task label must use the language of the user's input. " +
 			"Use subagent_arr to create agents, or resume plus prompt to continue one completed agent. " +
 			"No automatic model fallback, direct chat, steering, or JavaScript workflow orchestration.",
 		promptSnippet: "Delegate isolated tasks with explicit agent and model configuration",
@@ -209,7 +214,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 				const run = createFailureRun(
 					{
 						kind: hasResume ? "resume" : "create",
-						aid: params.resume || "invalid-request",
+						label: params.resume || "invalid-request",
 						agentType: "unknown",
 						model: "unknown",
 						thinking: "off",
@@ -234,7 +239,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 							? {
 									kind: "resume",
 									...(params.resume ? { agentId: params.resume } : {}),
-									aid: params.resume || "resume",
+									label: params.resume || "resume",
 									agentType: "unknown",
 									model: "unknown",
 									thinking: "off",
@@ -281,7 +286,7 @@ async function executeCreate(
 					createFailureRun(
 						{
 							kind: "create",
-							aid: "invalid-request",
+							label: "invalid-request",
 							agentType: "unknown",
 							model: "unknown",
 							thinking: "off",
@@ -348,7 +353,7 @@ async function executeCreate(
 			const record = runtime.records.sessions.createRecord({
 				parentSessionId: ctx.sessionManager.getSessionId(),
 				...(parentSessionFile ? { parentSessionFile } : {}),
-				aid: candidate.task.aid?.trim() || `task-${candidate.index + 1}`,
+				label: candidate.task.label?.trim() || `task-${candidate.index + 1}`,
 				definition: candidate.definition,
 				model: candidate.task.model,
 				thinking: candidate.task.thinking,
@@ -412,7 +417,7 @@ async function executeResume(
 		kind: "resume" as const,
 		agentId,
 		runIndex: existing?.runCount ? existing.runCount + 1 : 0,
-		aid: existing?.aid ?? agentId,
+		label: existing?.label ?? agentId,
 		agentType: existing?.agentType ?? "unknown",
 		model: existing?.requestedModel ?? "unknown",
 		thinking: existing?.requestedThinking ?? ("off" as const),

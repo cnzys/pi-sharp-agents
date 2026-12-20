@@ -11,7 +11,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
-- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill。
+- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill 与 `sharp-review-standard` 代码评审 skill。
 - 子进程沿用正常扩展发现机制，兼容可选的 pi-model-calibrate。
 
 本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或底部运行时面板。
@@ -93,7 +93,7 @@ tools: read, grep, find, ls
 {
   "subagent_arr": [
     {
-      "aid": "inspect-auth",
+      "label": "检查认证模块",
       "agent_type": "explore",
       "prompt": "只读调查认证模块。说明相关文件、入口函数、调用关系和测试位置，不要修改文件。",
       "model": "provider-a/small-model",
@@ -103,7 +103,7 @@ tools: read, grep, find, ls
 }
 ```
 
-每个任务都必须提供 `agent_type`、非空 `prompt`、精确 `model` 和 `thinking`。`aid` 可选，默认是 `task-<序号>`，在一次调用内必须唯一。
+每个任务都必须提供 `agent_type`、非空 `prompt`、精确 `model` 和 `thinking`。`label` 可选，默认是 `task-<序号>`，在一次调用内必须唯一；填写时必须使用用户输入的语言，简短描述任务。
 
 恢复模式使用 `resume` 和 `prompt`，每次只恢复一个 agent：
 

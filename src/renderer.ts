@@ -51,6 +51,19 @@ export function formatRunMetrics(run: AgentRun, now = Date.now()): string {
 	return `${elapsed} · ${speed} · ${cache} · ${contextTokens}/${contextWindow} (${contextPercent})`;
 }
 
+export function formatModelThinking(model: string, thinking: string): string {
+	const separator = model.indexOf("/");
+	const modelId = separator >= 0 ? model.slice(separator + 1) : model;
+	return `${modelId} (${thinking})`;
+}
+
+function runLabel(run: AgentRun): string {
+	const legacy = run as AgentRun & { aid?: unknown };
+	if (typeof run.label === "string" && run.label) return run.label;
+	if (typeof legacy.aid === "string" && legacy.aid) return legacy.aid;
+	return "task";
+}
+
 export function formatRunSummary(run: AgentRun, width = 100, now = Date.now()): string {
 	const icons: Record<AgentRun["status"], string> = {
 		queued: "⋯",
@@ -59,12 +72,27 @@ export function formatRunSummary(run: AgentRun, width = 100, now = Date.now()): 
 		failed: "✗",
 		aborted: "■",
 	};
-	const title = `🔧 Agent ${icons[run.status]}  ${run.agentType} · ${run.aid}`;
+	const title = `🔧 Agent ${icons[run.status]}  ${run.agentType} · ${runLabel(run)}`;
 	const model = run.effectiveModel ?? run.requestedModel;
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
-	const execution = `${model}@${thinking}`;
+	const execution = formatModelThinking(model, thinking);
 	const metrics = formatRunMetrics(run, now);
 	return width < 100 ? `${title}\n   ${execution} · ${metrics}` : `${title} · ${execution}  ${metrics}`;
+}
+
+function prefixTreeItem(summary: string, last: boolean): string {
+	const [first, ...rest] = summary.split("\n");
+	const branch = last ? "└─ " : "├─ ";
+	const continuation = last ? "   " : "│  ";
+	return [`${branch}${first}`, ...rest.map((line) => `${continuation}${line}`)].join("\n");
+}
+
+export function formatRunList(runs: AgentRun[], width = 100, now = Date.now()): string {
+	if (runs.length <= 1) return runs[0] ? formatRunSummary(runs[0], width, now) : "";
+	const itemWidth = Math.max(1, width - 3);
+	return runs
+		.map((run, index) => prefixTreeItem(formatRunSummary(run, itemWidth, now), index === runs.length - 1))
+		.join("\n");
 }
 
 function formatUsage(run: AgentRun): string {
@@ -121,8 +149,7 @@ export function renderAgentResult(
 		return new Text(content?.type === "text" ? content.text : "Agent: no result", 0, 0);
 	}
 	if (!options.expanded) {
-		const text = details.results.map((run) => formatRunSummary(run, width)).join("\n");
-		return new Text(text, 0, 0);
+		return new Text(formatRunList(details.results, width), 0, 0);
 	}
 
 	const container = new Container();
@@ -133,7 +160,7 @@ export function renderAgentResult(
 			new Text(
 				theme.fg(
 					"muted",
-					`${run.agentId || "(not created)"} · run ${run.runIndex} · ${run.requestedModel} · ${run.requestedThinking}`,
+					`${run.agentId || "(not created)"} · run ${run.runIndex} · ${formatModelThinking(run.requestedModel, run.requestedThinking)}`,
 				),
 				0,
 				0,

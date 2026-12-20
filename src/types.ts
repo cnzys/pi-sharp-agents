@@ -96,7 +96,7 @@ export interface AgentRecord {
 	id: string;
 	ownerParentSessionId: string;
 	ownerParentSessionFile?: string;
-	aid: string;
+	label: string;
 	agentType: string;
 	requestedModel: string;
 	requestedThinking: ThinkingLevel;
@@ -149,7 +149,7 @@ export interface AgentRun {
 	agentId: string;
 	runIndex: number;
 	kind: "create" | "resume";
-	aid: string;
+	label: string;
 	agentType: string;
 	requestedModel: string;
 	requestedThinking: ThinkingLevel;
@@ -190,7 +190,7 @@ export interface CatalogEntry extends ModelRuntimeInfo {
 }
 
 export interface NewTaskInput {
-	aid?: string;
+	label?: string;
 	agent_type: string;
 	prompt: string;
 	model: string;

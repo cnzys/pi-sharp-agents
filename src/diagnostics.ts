@@ -86,7 +86,7 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 	for (const record of state.records.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
 		const latest = record.runs.at(-1);
 		lines.push(
-			`- ${record.id} [${latest?.status ?? "no runs"}] ${record.agentType} · ${record.aid} · runs=${record.runCount}`,
+			`- ${record.id} [${latest?.status ?? "no runs"}] ${record.agentType} · ${record.label} · runs=${record.runCount}`,
 			`  model: ${record.requestedModel} · thinking: ${record.requestedThinking}`,
 			`  session: ${record.sessionFile ?? "(not created)"}`,
 			`  record: ${record.recordPath}`,

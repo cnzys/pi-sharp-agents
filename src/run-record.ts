@@ -12,7 +12,7 @@ export function createRun(record: AgentRecord, kind: "create" | "resume", prompt
 		agentId: record.id,
 		runIndex: record.runCount + 1,
 		kind,
-		aid: record.aid,
+		label: record.label,
 		agentType: record.agentType,
 		requestedModel: record.requestedModel,
 		requestedThinking: record.requestedThinking,
@@ -29,7 +29,7 @@ export interface FailureRunInput {
 	agentId?: string;
 	runIndex?: number;
 	kind: "create" | "resume";
-	aid: string;
+	label: string;
 	agentType: string;
 	model: string;
 	thinking: ThinkingLevel;
@@ -41,7 +41,7 @@ export function createFailureRun(input: FailureRunInput, kind: FailureKind, mess
 		agentId: input.agentId ?? "",
 		runIndex: input.runIndex ?? 0,
 		kind: input.kind,
-		aid: input.aid,
+		label: input.label,
 		agentType: input.agentType,
 		requestedModel: input.model,
 		requestedThinking: input.thinking,
@@ -80,7 +80,7 @@ export function getFailureEvidence(run: AgentRun): string {
 
 export function formatRunForModel(run: AgentRun): string {
 	const header = [
-		`### ${run.aid} · ${run.status}`,
+		`### ${run.label} · ${run.status}`,
 		`agent_id: ${run.agentId || "(not created)"}`,
 		`run_index: ${run.runIndex}`,
 		`agent_type: ${run.agentType}`,

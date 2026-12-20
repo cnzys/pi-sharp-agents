@@ -42,29 +42,41 @@ function requireString(value: unknown, field: string): string {
 	return value;
 }
 
+/** Read records written before `aid` was renamed to `label`, then drop the legacy field. */
+function migrateLegacyLabel(value: Record<string, unknown>): void {
+	if (typeof value.label !== "string" && typeof value.aid === "string") value.label = value.aid;
+	delete value.aid;
+}
+
 export function validateAgentRecord(value: unknown, expectedPath?: string): AgentRecord {
 	if (!isRecord(value)) throw new Error("Invalid agent record: expected an object");
 	if (value.version !== RECORD_VERSION) throw new Error(`Unsupported agent record version: ${String(value.version)}`);
-	const record = value as unknown as AgentRecord;
-	requireString(record.id, "id");
-	assertStorageId(record.id, "agent ID");
-	requireString(record.ownerParentSessionId, "ownerParentSessionId");
-	assertStorageId(record.ownerParentSessionId, "parent session ID");
-	requireString(record.agentType, "agentType");
-	requireString(record.requestedModel, "requestedModel");
-	requireString(record.requestedThinking, "requestedThinking");
-	requireString(record.cwd, "cwd");
-	requireString(record.snapshotPath, "snapshotPath");
-	requireString(record.recordPath, "recordPath");
-	requireString(record.sessionDir, "sessionDir");
-	if (!Number.isInteger(record.runCount) || record.runCount < 0) throw new Error("Invalid agent record: runCount");
-	if (!Array.isArray(record.runs)) throw new Error("Invalid agent record: runs");
-	if (!isRecord(record.agentSnapshot)) throw new Error("Invalid agent record: agentSnapshot");
-	requireString(record.agentSnapshot.systemPrompt, "agentSnapshot.systemPrompt");
-	if (expectedPath && path.resolve(record.recordPath) !== path.resolve(expectedPath)) {
+	const record = value;
+	migrateLegacyLabel(record);
+	if (Array.isArray(record.runs)) {
+		for (const run of record.runs) if (isRecord(run)) migrateLegacyLabel(run);
+	}
+	const agentRecord = record as unknown as AgentRecord;
+	requireString(agentRecord.id, "id");
+	assertStorageId(agentRecord.id, "agent ID");
+	requireString(agentRecord.ownerParentSessionId, "ownerParentSessionId");
+	assertStorageId(agentRecord.ownerParentSessionId, "parent session ID");
+	requireString(agentRecord.label, "label");
+	requireString(agentRecord.agentType, "agentType");
+	requireString(agentRecord.requestedModel, "requestedModel");
+	requireString(agentRecord.requestedThinking, "requestedThinking");
+	requireString(agentRecord.cwd, "cwd");
+	requireString(agentRecord.snapshotPath, "snapshotPath");
+	requireString(agentRecord.recordPath, "recordPath");
+	requireString(agentRecord.sessionDir, "sessionDir");
+	if (!Number.isInteger(agentRecord.runCount) || agentRecord.runCount < 0) throw new Error("Invalid agent record: runCount");
+	if (!Array.isArray(agentRecord.runs)) throw new Error("Invalid agent record: runs");
+	if (!isRecord(agentRecord.agentSnapshot)) throw new Error("Invalid agent record: agentSnapshot");
+	requireString(agentRecord.agentSnapshot.systemPrompt, "agentSnapshot.systemPrompt");
+	if (expectedPath && path.resolve(agentRecord.recordPath) !== path.resolve(expectedPath)) {
 		throw new Error("Invalid agent record: recordPath does not match its storage location");
 	}
-	return record;
+	return agentRecord;
 }
 
 function atomicWrite(filePath: string, content: string): void {
@@ -95,7 +107,7 @@ export function atomicWriteText(filePath: string, content: string): void {
 export interface CreateRecordInput {
 	parentSessionId: string;
 	parentSessionFile?: string;
-	aid: string;
+	label: string;
 	definition: AgentDefinition;
 	model: string;
 	thinking: ThinkingLevel;
@@ -139,7 +151,7 @@ export class SessionStore {
 			id,
 			ownerParentSessionId: input.parentSessionId,
 			...(input.parentSessionFile ? { ownerParentSessionFile: input.parentSessionFile } : {}),
-			aid: input.aid,
+			label: input.label,
 			agentType: input.definition.name,
 			requestedModel: input.model,
 			requestedThinking: input.thinking,

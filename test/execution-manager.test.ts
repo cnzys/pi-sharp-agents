@@ -31,7 +31,7 @@ function setup() {
 	const records = new RecordStore(sessions);
 	const record = sessions.createRecord({
 		parentSessionId: "parent",
-		aid: "task",
+		label: "task",
 		definition,
 		model: "provider/model",
 		thinking: "off",
@@ -93,7 +93,7 @@ test("the manager enforces one global limit across independent calls", async () 
 	const { records, record } = setup();
 	const other = records.sessions.createRecord({
 		parentSessionId: "parent",
-		aid: "other",
+		label: "other",
 		definition,
 		model: "provider/model",
 		thinking: "off",
@@ -129,7 +129,7 @@ test("cancelling a call aborts queued work without affecting other calls", async
 	const { records, record } = setup();
 	const other = records.sessions.createRecord({
 		parentSessionId: "parent",
-		aid: "other",
+		label: "other",
 		definition,
 		model: "provider/model",
 		thinking: "off",

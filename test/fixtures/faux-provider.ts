@@ -41,7 +41,7 @@ const respond: FauxResponseFactory = async (context, options, state) => {
 					fauxToolCall("Agent", {
 						subagent_arr: [
 							{
-								aid: "e2e-child",
+								label: "e2e-child",
 								agent_type: "marker",
 								prompt: "Complete the E2E child task.",
 								model: "sharp-test/model-a",

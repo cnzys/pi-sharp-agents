@@ -4,7 +4,8 @@ import { mkdir, open } from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { calculateContextTokens, estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
 	CHILD_EXCLUDED_TOOLS,
 	PROCESS_KILL_GRACE_MS,
@@ -54,6 +55,8 @@ interface Collector {
 	request: ExecutionRequest;
 	run: AgentRun;
 	contextWindow: number | undefined;
+	contextUsageTokens: number | undefined;
+	contextTrailingTokens: number;
 	startedAt: number;
 	generationMs: number;
 	generationStartedAt: number | undefined;
@@ -193,14 +196,29 @@ function updateContextMetrics(collector: Collector, contextTokens: number | unde
 	}
 }
 
-function updateLatestUsageMetrics(collector: Collector, usage: Usage): void {
+function refreshContextMetrics(collector: Collector): void {
+	const contextTokens = collector.contextUsageTokens === undefined
+		? undefined
+		: collector.contextUsageTokens + collector.contextTrailingTokens;
+	updateContextMetrics(collector, contextTokens);
+}
+
+function updateLatestUsageMetrics(collector: Collector, message: AssistantMessage, usage: Usage): void {
 	const { metrics } = collector.run;
 	const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
 	metrics.promptTokens = promptTokens;
 	metrics.cacheRead = usage.cacheRead;
 	if (promptTokens > 0) metrics.cachePercent = (usage.cacheRead / promptTokens) * 100;
 	else delete metrics.cachePercent;
-	updateContextMetrics(collector, usage.totalTokens);
+
+	// Match Pi's context accounting: failed and aborted responses do not replace
+	// the last valid context snapshot, but their usage still counts toward spend.
+	if (message.stopReason === "error" || message.stopReason === "aborted") return;
+	const contextTokens = calculateContextTokens(usage);
+	if (contextTokens <= 0) return;
+	collector.contextUsageTokens = contextTokens;
+	collector.contextTrailingTokens = 0;
+	refreshContextMetrics(collector);
 }
 
 function runMetricsGeneration(collector: Collector, at: number): void {
@@ -292,7 +310,15 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 			break;
 		}
 		case "message_end": {
-			if (!isRecord(event.message) || event.message.role !== "assistant") break;
+			if (!isRecord(event.message)) break;
+			if (event.message.role === "toolResult") {
+				if (collector.contextUsageTokens !== undefined) {
+					collector.contextTrailingTokens += estimateTokens(event.message as unknown as AgentMessage);
+					refreshContextMetrics(collector);
+				}
+				break;
+			}
+			if (event.message.role !== "assistant") break;
 			const message = event.message as unknown as AssistantMessage;
 			closeGeneration(collector, at, nonNegativeNumber(message.durationMs));
 			collector.liveAssistant = false;
@@ -318,7 +344,7 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 				run.usage = addUsage(run.usage, usage);
 				run.metrics.outputTokens = run.usage.output;
 				collector.hasOutputUsage = true;
-				updateLatestUsageMetrics(collector, usage);
+				updateLatestUsageMetrics(collector, message, usage);
 			}
 			break;
 		}
@@ -350,7 +376,9 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 		case "compaction_end": {
 			if (event.aborted === true || !isRecord(event.result)) break;
 			const estimatedTokensAfter = nonNegativeNumber(event.result.estimatedTokensAfter);
-			if (estimatedTokensAfter !== undefined) updateContextMetrics(collector, estimatedTokensAfter);
+			collector.contextUsageTokens = estimatedTokensAfter;
+			collector.contextTrailingTokens = 0;
+			refreshContextMetrics(collector);
 			break;
 		}
 	}
@@ -508,6 +536,8 @@ export class PiProcessExecutor implements ProcessExecutor {
 			request,
 			run,
 			contextWindow: request.record.contextWindow,
+			contextUsageTokens: undefined,
+			contextTrailingTokens: 0,
 			startedAt,
 			generationMs: 0,
 			generationStartedAt: undefined,

@@ -122,7 +122,7 @@ test(
 				{
 					subagent_arr: [
 						{
-							aid: "first",
+							label: "first",
 							agent_type: "marker",
 							prompt: "Remember ALPHA and answer with the local marker.",
 							model: "sharp-test/model-a",
@@ -256,14 +256,14 @@ test(
 				{
 					subagent_arr: [
 						{
-							aid: "valid",
+							label: "valid",
 							agent_type: "marker",
 							prompt: "Complete the valid side of the parallel call.",
 							model: "sharp-test/model-a",
 							thinking: "low",
 						},
 						{
-							aid: "invalid",
+							label: "invalid",
 							agent_type: "explore",
 							prompt: "This must not start.",
 							model: "sharp-test/missing",
