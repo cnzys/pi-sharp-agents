@@ -9,7 +9,6 @@ import {
 	DEFAULT_TASK_TIMEOUT_SEC,
 	MAX_CONCURRENCY,
 	MAX_TASKS_PER_CALL,
-	MODEL_INFO_VERSION,
 	TASK_DIFFICULTIES,
 	THINKING_LEVELS,
 } from "./constants.ts";
@@ -18,7 +17,7 @@ import type {
 	ConfigSnapshot,
 	ExecutionConfig,
 	LoadedConfiguration,
-	ModelInfo,
+	ModelPoolEntry,
 	TaskDifficulty,
 	ThinkingLevel,
 } from "./types.ts";
@@ -29,10 +28,9 @@ export interface LoadConfigurationOptions {
 }
 
 const AGENT_SCOPES = ["user", "project", "both"] as const;
-const MODEL_INFO_FIELDS = new Set([
+const MODEL_POOL_FIELDS = new Set([
 	"model", "thinking", "difficulty", "label", "signature_capabilities", "modalities",
 ]);
-const REMOVED_MODEL_INFO_FIELDS = ["billing_type", "size", "strengths", "excluded_tasks", "notes", "thinking_levels"] as const;
 
 function isTable(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
@@ -58,22 +56,11 @@ function readToml(filePath: string): Record<string, unknown> | undefined {
 	}
 }
 
-function validateVersion(
-	table: Record<string, unknown>,
-	filePath: string,
-	expectedVersion: number,
-	requireExplicit = false,
-): void {
-	if (!hasOwn(table, "version")) {
-		if (requireExplicit) throw new Error(`${filePath}: version is required; schema v1 must be migrated to v2 (one exact model + thinking per entry)`);
-		return;
-	}
+function validateConfigVersion(table: Record<string, unknown>, filePath: string): void {
+	if (!hasOwn(table, "version")) return;
 	const version = table.version;
-	if (expectedVersion === MODEL_INFO_VERSION && version === 1) {
-		throw new Error(`${filePath}: model_info version 1 is no longer supported; migrate to version 2 with exact model + thinking entries`);
-	}
-	if (typeof version !== "number" || !Number.isInteger(version) || version !== expectedVersion) {
-		throw new Error(`${filePath}: version must be the integer ${expectedVersion}`);
+	if (typeof version !== "number" || !Number.isInteger(version) || version !== CONFIG_VERSION) {
+		throw new Error(`${filePath}: version must be the integer ${CONFIG_VERSION}`);
 	}
 }
 
@@ -117,7 +104,7 @@ function applyConfig(
 	table: Record<string, unknown>,
 	filePath: string,
 ): { scopedAgents: string[]; hasScopedAgents: true } | { hasScopedAgents: false } {
-	validateVersion(table, filePath, CONFIG_VERSION);
+	validateConfigVersion(table, filePath);
 
 	let hasScopedAgents = false;
 	let scopedAgents: string[] | undefined;
@@ -174,7 +161,7 @@ function applyConfig(
 }
 
 /** Only remove the first provider prefix; modelId may itself contain slashes and hyphens. */
-export function modelInfoLabel(model: string, thinking: ThinkingLevel): string {
+export function modelPoolLabel(model: string, thinking: ThinkingLevel): string {
 	const firstSlash = model.indexOf("/");
 	return `${model.slice(firstSlash + 1)}-${thinking}`;
 }
@@ -196,22 +183,23 @@ function stringArray(table: Record<string, unknown>, key: string, fallback: stri
 	return [...value] as string[];
 }
 
-function parseModelInfoFile(filePath: string): Record<string, ModelInfo> {
+function parseModelPoolFile(filePath: string): Record<string, ModelPoolEntry> {
 	const table = readToml(filePath);
 	if (!table) return {};
-	validateVersion(table, filePath, MODEL_INFO_VERSION, true);
+	for (const field of Object.keys(table)) {
+		if (field !== "models") {
+			throw new Error(`${filePath}: ${field} is an unknown top-level model_pool field`);
+		}
+	}
 	if (!hasOwn(table, "models")) return {};
 	if (!isTable(table.models)) throw new Error(`${filePath}: models must be a table`);
 
-	const models: Record<string, ModelInfo> = {};
+	const models: Record<string, ModelPoolEntry> = {};
 	for (const [label, rawEntry] of Object.entries(table.models)) {
 		if (!isTable(rawEntry)) throw new Error(`${filePath}: models."${label}" must be a table`);
 		for (const field of Object.keys(rawEntry)) {
-			if (!MODEL_INFO_FIELDS.has(field)) {
-				if ((REMOVED_MODEL_INFO_FIELDS as readonly string[]).includes(field)) {
-					throw new Error(`${filePath}: models."${label}".${field} was removed in v2; migrate to exact model + thinking entries`);
-				}
-				throw new Error(`${filePath}: models."${label}".${field} is an unknown v2 field`);
+			if (!MODEL_POOL_FIELDS.has(field)) {
+				throw new Error(`${filePath}: models."${label}".${field} is an unknown model_pool field`);
 			}
 		}
 		const model = requireNonEmptyString(rawEntry, "model", label, filePath);
@@ -228,9 +216,9 @@ function parseModelInfoFile(filePath: string): Record<string, ModelInfo> {
 			throw new Error(`${filePath}: models."${label}".difficulty must be one of ${TASK_DIFFICULTIES.join(", ")}`);
 		}
 		const entryLabel = requireNonEmptyString(rawEntry, "label", label, filePath);
-		const expectedLabel = modelInfoLabel(model, thinking as ThinkingLevel);
+		const expectedLabel = modelPoolLabel(model, thinking as ThinkingLevel);
 		if (label !== entryLabel || label !== expectedLabel) {
-			throw new Error(`${filePath}: table key, label and derived modelInfo-label must match: expected "${expectedLabel}"`);
+			throw new Error(`${filePath}: table key, label and derived model-pool label must match: expected "${expectedLabel}"`);
 		}
 		models[label] = {
 			model,
@@ -244,7 +232,7 @@ function parseModelInfoFile(filePath: string): Record<string, ModelInfo> {
 	return models;
 }
 
-function validateMergedModelInfos(models: Record<string, ModelInfo>, filePath: string): void {
+function validateMergedModelPoolEntries(models: Record<string, ModelPoolEntry>, filePath: string): void {
 	const combinations = new Map<string, string>();
 	for (const info of Object.values(models)) {
 		// Exact IDs are case-sensitive; whitespace was rejected during parsing.
@@ -263,8 +251,8 @@ export function getConfigPaths(cwd: string, agentDir: string = getAgentDir()): C
 	return {
 		userConfig: path.join(userRoot, "config.toml"),
 		projectConfig: path.join(projectRoot, "config.toml"),
-		userModelInfo: path.join(userRoot, "model_info.toml"),
-		projectModelInfo: path.join(projectRoot, "model_info.toml"),
+		userModelPool: path.join(userRoot, "model_pool.toml"),
+		projectModelPool: path.join(projectRoot, "model_pool.toml"),
 		userAgentsDir: path.join(path.resolve(agentDir), "agents"),
 		projectAgentsDir: path.join(path.resolve(cwd), CONFIG_DIR_NAME, "agents"),
 		storageRoot: path.join(userRoot, "sessions"),
@@ -300,18 +288,18 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 			}
 		}
 
-		const modelInfos = parseModelInfoFile(paths.userModelInfo);
+		const modelPoolEntries = parseModelPoolFile(paths.userModelPool);
 		if (options.projectTrusted) {
-			const projectInfos = parseModelInfoFile(paths.projectModelInfo);
-			for (const [label, info] of Object.entries(projectInfos)) {
-				const previous = modelInfos[label];
+			const projectModelPoolEntries = parseModelPoolFile(paths.projectModelPool);
+			for (const [label, info] of Object.entries(projectModelPoolEntries)) {
+				const previous = modelPoolEntries[label];
 				if (previous && (previous.model !== info.model || previous.thinking !== info.thinking)) {
-					throw new Error(`${paths.projectModelInfo}: label "${label}" conflicts with user-level model_info.toml`);
+					throw new Error(`${paths.projectModelPool}: label "${label}" conflicts with user-level model_pool.toml`);
 				}
-				modelInfos[label] = info;
+				modelPoolEntries[label] = info;
 			}
 		}
-		validateMergedModelInfos(modelInfos, `${paths.userModelInfo} + ${paths.projectModelInfo}`);
+		validateMergedModelPoolEntries(modelPoolEntries, `${paths.userModelPool} + ${paths.projectModelPool}`);
 
 		const snapshot: ConfigSnapshot = {
 			version: CONFIG_VERSION,
@@ -319,10 +307,10 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 			paths,
 			...(scopedAgents !== undefined ? { scopedAgents } : {}),
 		};
-		return { snapshot, modelInfos };
+		return { snapshot, modelPoolEntries };
 	} catch (error) {
 		return {
-			modelInfos: {},
+			modelPoolEntries: {},
 			error: error instanceof Error ? error.message : String(error),
 		};
 	}

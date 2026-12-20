@@ -1,8 +1,9 @@
-version = 2
-
-# One table per exact model + thinking combination. The table key and label are
-# the full modelId without its first provider/ prefix, followed by "-" + thinking.
-# New delegation requires a configured combination; this file does not enable models.
+# This model pool configuration contains one table per exact model + thinking
+# combination. The table key and label are the full modelId without its first
+# provider/ prefix, followed by "-" + thinking.
+# With any configured entries, new delegation accepts only these exact
+# combinations. An empty file permits only the eligible current main Agent's
+# exact model + thinking fallback; this file does not enable runtime models.
 # modalities copy the model's complete Pi runtime input modalities.
 # signature_capabilities are distinctive markers, not ordinary task categories;
 # leave [] unless a capability genuinely distinguishes this combination.

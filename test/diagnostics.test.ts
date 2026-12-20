@@ -3,16 +3,28 @@ import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { formatAgentDiagnostics, type DiagnosticsState } from "../src/diagnostics.ts";
-import type { ModelInfo } from "../src/types.ts";
+import type { ConfigSnapshot, ModelPoolEntry } from "../src/types.ts";
 
 function model(provider: string, id: string, input = ["text"]): Model<Api> {
 	return { provider, id, input, reasoning: true, contextWindow: 1000 } as Model<Api>;
 }
 
-function info(modelId: string, thinking: ModelInfo["thinking"]): ModelInfo {
+function modelPoolEntry(modelId: string, thinking: ModelPoolEntry["thinking"]): ModelPoolEntry {
 	return {
 		model: modelId, thinking, difficulty: "L1", label: `${modelId.slice(modelId.indexOf("/") + 1)}-${thinking}`,
 		modalities: ["text"], signatureCapabilities: [],
+	};
+}
+
+function validConfig(): ConfigSnapshot {
+	return {
+		version: 1,
+		execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+		paths: {
+			userConfig: "user-config", projectConfig: "project-config",
+			userModelPool: "user-model-pool", projectModelPool: "project-model-pool",
+			userAgentsDir: "user-agents", projectAgentsDir: "project-agents", storageRoot: "storage",
+		},
 	};
 }
 
@@ -29,24 +41,74 @@ test("diagnostics identify base runtime models, missing configuration and orphan
 		isProjectTrusted: () => false,
 	} as unknown as ExtensionCommandContext;
 	const state: DiagnosticsState = {
+		config: validConfig(),
 		registry: { agents: new Map(), diagnostics: [] },
-		modelInfos: {
-			"configured-low": info("p/configured", "low"),
-			"missing-orphan-low": info("p/not-installed", "low"),
-			"text-only-xhigh": info("p/text-only", "xhigh"),
-			"scoped-out-low": info("p/scoped-out", "low"),
-			"registered-unavailable-low": info("p/registered-unavailable", "low"),
+		modelPoolEntries: {
+			"configured-low": modelPoolEntry("p/configured", "low"),
+			"missing-orphan-low": modelPoolEntry("p/not-installed", "low"),
+			"text-only-xhigh": modelPoolEntry("p/text-only", "xhigh"),
+			"scoped-out-low": modelPoolEntry("p/scoped-out", "low"),
+			"registered-unavailable-low": modelPoolEntry("p/registered-unavailable", "low"),
 		},
 		records: [], recordDiagnostics: [], activeCount: 0, queuedCount: 0,
 	};
 	const text = formatAgentDiagnostics(ctx, state);
 	assert.match(text, /Available model \+ thinking combinations/);
-	assert.match(text, /model=p\/configured \| thinking=low \| difficulty=L1 \| label=configured-low/);
-	assert.match(text, /missing model_info configuration[\s\S]*- p\/org\/missing/);
-	assert.doesNotMatch(text, /missing model_info configuration[\s\S]*- p\/configured/);
+	assert.match(text, /model=p\/configured \| thinking=low \| source=configured \| difficulty=L1 \| label=configured-low/);
+	assert.match(text, /missing model pool configuration[\s\S]*- p\/org\/missing/);
+	assert.doesNotMatch(text, /missing model pool configuration[\s\S]*- p\/configured/);
 	assert.match(text, /not-installed-low \| model=p\/not-installed \| thinking=low \| reason=model unregistered/);
 	assert.match(text, /text-only-xhigh \| model=p\/text-only \| thinking=xhigh \| reason=thinking unsupported/);
 	assert.match(text, /scoped-out-low \| model=p\/scoped-out \| thinking=low \| reason=out of scope/);
 	assert.match(text, /registered-unavailable-low \| model=p\/registered-unavailable \| thinking=low \| reason=model unavailable/);
 	assert.doesNotMatch(text, /billing=|size=|strengths=|excluded=|note=/);
+});
+
+test("diagnostics identify the main Agent fallback without reporting it as missing configuration", () => {
+	const main = model("p", "main", ["text", "image"]);
+	const other = model("p", "other");
+	const ctx = {
+		model: main,
+		thinkingLevel: "high",
+		modelRegistry: { getAvailable: () => [main, other], getAll: () => [main, other] },
+		scopedModels: [],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionCommandContext;
+	const state: DiagnosticsState = {
+		config: validConfig(),
+		registry: { agents: new Map(), diagnostics: [] },
+		modelPoolEntries: {}, records: [], recordDiagnostics: [], activeCount: 0, queuedCount: 0,
+	};
+	const text = formatAgentDiagnostics(ctx, state);
+	assert.match(text, /model=p\/main \| thinking=high \| source=main-agent-fallback \| label=main-high/);
+	assert.match(text, /modalities=text,image/);
+	assert.doesNotMatch(text, /source=main-agent-fallback[^\n]*difficulty=/);
+	const missing = text.split("## Available models missing model pool configuration (new delegation blocked)")[1]?.split("##")[0];
+	assert.ok(missing);
+	assert.doesNotMatch(missing, /p\/main/);
+	assert.match(missing, /p\/other/);
+});
+
+test("diagnostics never advertise main fallback while configuration failed or is uninitialized", () => {
+	const main = model("p", "main", ["text", "image"]);
+	const ctx = {
+		model: main,
+		thinkingLevel: "high",
+		modelRegistry: { getAvailable: () => [main], getAll: () => [main] },
+		scopedModels: [],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionCommandContext;
+	const baseState = {
+		registry: { agents: new Map(), diagnostics: [] },
+		modelPoolEntries: {}, records: [], recordDiagnostics: [], activeCount: 0, queuedCount: 0,
+	};
+
+	const failed = formatAgentDiagnostics(ctx, { ...baseState, configError: "model_pool contains an invalid field" });
+	assert.match(failed, /Configuration error: model_pool contains an invalid field/);
+	assert.match(failed, /Available model \+ thinking combinations[\s\S]*?none \(configuration error; no executable delegation candidates\)/);
+	assert.doesNotMatch(failed, /source=main-agent-fallback/);
+
+	const uninitialized = formatAgentDiagnostics(ctx, baseState);
+	assert.match(uninitialized, /none \(configuration is not initialized; no executable delegation candidates\)/);
+	assert.doesNotMatch(uninitialized, /source=main-agent-fallback/);
 });

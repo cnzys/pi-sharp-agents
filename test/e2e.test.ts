@@ -108,8 +108,7 @@ test(
 			fs.mkdirSync(path.join(agentDir, "agents"), { recursive: true });
 			fs.mkdirSync(cwd, { recursive: true });
 			fs.mkdirSync(path.join(agentDir, "sharp-agents"), { recursive: true });
-			fs.writeFileSync(path.join(agentDir, "sharp-agents", "model_info.toml"), `version = 2
-[models."model-a-low"]
+			fs.writeFileSync(path.join(agentDir, "sharp-agents", "model_pool.toml"), `[models."model-a-low"]
 model = "sharp-test/model-a"
 thinking = "low"
 difficulty = "L0"
@@ -166,6 +165,7 @@ label = "model-a-low"
 			assert.equal(run.status, "completed");
 			assert.equal(run.agentType, "marker");
 			assert.equal(run.runIndex, 1);
+			assert.equal(run.label, "Run E2E child task");
 			assert.match(run.output, /UNIQUE_AGENT_ADDENDUM/);
 			assert.match(run.output, /CHILD_TOOLS=/);
 			assert.match(run.output, /restriction=true/);

@@ -20,11 +20,11 @@ function write(filePath: string, content: string): void {
 	fs.writeFileSync(filePath, content, "utf8");
 }
 
-function validModelInfo(extra = "", entry = `model = "provider/model"
+function validModelPoolEntry(extra = "", entry = `model = "provider/model"
 thinking = "low"
 difficulty = "L1"
 label = "model-low"`): string {
-	return `version = 2\n[models."model-low"]\n${entry}\n${extra}`;
+	return `[models."model-low"]\n${entry}\n${extra}`;
 }
 
 function testAgent(name: string): AgentDefinition {
@@ -50,8 +50,10 @@ test("loadConfiguration applies defaults and preserves an omitted enabled list",
 	assert.ok(loaded.snapshot);
 	assert.deepEqual(loaded.snapshot.execution, { maxTasksPerCall: 8, maxConcurrency: 4, taskTimeoutSec: 900, agentScope: "user", confirmProjectAgents: true });
 	assert.equal(Object.prototype.hasOwnProperty.call(loaded.snapshot, "scopedAgents"), false);
-	assert.deepEqual(loaded.modelInfos, {});
-	assert.equal(loaded.snapshot.paths.userModelInfo, getConfigPaths(cwd, agentDir).userModelInfo);
+	assert.deepEqual(loaded.modelPoolEntries, {});
+	assert.equal(loaded.snapshot.paths.userModelPool, getConfigPaths(cwd, agentDir).userModelPool);
+	assert.equal(path.basename(loaded.snapshot.paths.userModelPool), "model_pool.toml");
+	assert.equal(path.basename(loaded.snapshot.paths.projectModelPool), "model_pool.toml");
 });
 
 test("general config.toml retains the v1 contract", (t) => {
@@ -66,7 +68,60 @@ test("general config.toml retains the v1 contract", (t) => {
 	assert.equal(loaded.snapshot?.execution.maxConcurrency, 3);
 });
 
-test("v2 accepts multiple thinking levels for one model and defaults optional arrays", (t) => {
+test("model_pool rejects version and unknown top-level fields atomically", async (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
+	const cases: Array<[string, string, RegExp]> = [
+		["version 1 with an entry", `version = 1\n${validModelPoolEntry()}`, /version is an unknown top-level model_pool field/],
+		["version 2 with an entry", `version = 2\n${validModelPoolEntry()}`, /version is an unknown top-level model_pool field/],
+		["future version with an entry", `version = 3\n${validModelPoolEntry()}`, /version is an unknown top-level model_pool field/],
+		["only version 1", "version = 1\n", /version is an unknown top-level model_pool field/],
+		["only version 2", "version = 2\n", /version is an unknown top-level model_pool field/],
+		["unknown top-level scalar", `title = "invalid"\n${validModelPoolEntry()}`, /title is an unknown top-level model_pool field/],
+		["unknown top-level table", `[runtime]\nenabled = true\n\n${validModelPoolEntry()}`, /runtime is an unknown top-level model_pool field/],
+	];
+	for (const [name, document, error] of cases) {
+		await t.test(name, () => {
+			write(filePath, document);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.snapshot, undefined);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+			assert.match(loaded.error ?? "", error);
+		});
+	}
+});
+
+test("empty model_pool files and empty models tables remain valid empty pools", async (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
+	for (const document of ["", "[models]\n"]) {
+		await t.test(document || "empty file", () => {
+			write(filePath, document);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.error, undefined);
+			assert.ok(loaded.snapshot);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+		});
+	}
+});
+
+test("retired configuration filenames are ignored at both scopes", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const retiredFileName = `${["model", "info"].join("_")}.toml`;
+	write(path.join(agentDir, "sharp-agents", retiredFileName), validModelPoolEntry());
+	write(path.join(cwd, ".pi", "sharp-agents", retiredFileName), validModelPoolEntry());
+	const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
+	assert.equal(loaded.error, undefined);
+	assert.ok(loaded.snapshot);
+	assert.deepEqual(loaded.modelPoolEntries, {});
+	assert.equal(fs.existsSync(loaded.snapshot.paths.userModelPool), false);
+	assert.equal(fs.existsSync(loaded.snapshot.paths.projectModelPool), false);
+});
+
+test("model_pool accepts multiple thinking levels for one model and defaults optional arrays", (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
 	const paths = getConfigPaths(cwd, agentDir);
@@ -80,8 +135,7 @@ confirm_project_agents = false
 [scoped_agents]
 enabled = [" coder ", "coder", "explore"]
 `);
-	write(paths.userModelInfo, `version = 2
-[models."model-low"]
+	write(paths.userModelPool, `[models."model-low"]
 model = "provider/model"
 thinking = "low"
 difficulty = "L0"
@@ -97,76 +151,72 @@ signature_capabilities = ["图片识别"]
 	const loaded = loadConfiguration(cwd, { agentDir });
 	assert.ok(loaded.snapshot);
 	assert.deepEqual(loaded.snapshot.scopedAgents, ["coder", "explore"]);
-	assert.deepEqual(loaded.modelInfos["model-low"], {
+	assert.deepEqual(loaded.modelPoolEntries["model-low"], {
 		model: "provider/model", thinking: "low", difficulty: "L0", label: "model-low", signatureCapabilities: [], modalities: ["text"],
 	});
-	assert.deepEqual(loaded.modelInfos["model-high"]?.signatureCapabilities, ["图片识别"]);
-	assert.deepEqual(loaded.modelInfos["model-high"]?.modalities, ["text", "image"]);
+	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.signatureCapabilities, ["图片识别"]);
+	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.modalities, ["text", "image"]);
 });
 
 test("modelId hyphens dots and slashes are preserved when deriving labels", (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
-	write(getConfigPaths(cwd, agentDir).userModelInfo, validModelInfo("", `model = "provider/org/my-model.v1"
+	write(getConfigPaths(cwd, agentDir).userModelPool, validModelPoolEntry("", `model = "provider/org/my-model.latest"
 thinking = "high"
 difficulty = "L2"
-label = "org/my-model.v1-high"`).replace('models."model-low"', 'models."org/my-model.v1-high"'));
+label = "org/my-model.latest-high"`).replace('models."model-low"', 'models."org/my-model.latest-high"'));
 	const loaded = loadConfiguration(cwd, { agentDir });
 	assert.equal(loaded.error, undefined);
-	assert.equal(loaded.modelInfos["org/my-model.v1-high"]?.model, "provider/org/my-model.v1");
+	assert.equal(loaded.modelPoolEntries["org/my-model.latest-high"]?.model, "provider/org/my-model.latest");
 });
 
 test("different providers with the same modelId and thinking produce a real label conflict", (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
 	const paths = getConfigPaths(cwd, agentDir);
-	const entry = (provider: string) => `version = 2
-[models."shared-low"]
+	const entry = (provider: string) => `[models."shared-low"]
 model = "${provider}/shared"
 thinking = "low"
 difficulty = "L1"
 label = "shared-low"
 `;
-	write(paths.userModelInfo, entry("provider-a"));
-	write(paths.projectModelInfo, entry("provider-b"));
+	write(paths.userModelPool, entry("provider-a"));
+	write(paths.projectModelPool, entry("provider-b"));
 	const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(loaded.snapshot, undefined);
-	assert.deepEqual(loaded.modelInfos, {});
+	assert.deepEqual(loaded.modelPoolEntries, {});
 	assert.match(loaded.error ?? "", /label "shared-low" conflicts with user-level/);
 });
 
-test("invalid v2 entries fail atomically with explicit field errors", async (t) => {
+test("invalid model_pool entries fail atomically with explicit field errors", async (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
-	const filePath = getConfigPaths(cwd, agentDir).userModelInfo;
+	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
 	const cases: Array<[string, string, RegExp]> = [
-		["legacy version", validModelInfo().replace("version = 2", "version = 1"), /version 1.*migrate to version 2/],
-		["missing version", validModelInfo().replace("version = 2\n", ""), /version is required/],
-		["future version", validModelInfo().replace("version = 2", "version = 3"), /version must/],
-		["illegal difficulty", validModelInfo().replace('difficulty = "L1"', 'difficulty = "L4"'), /difficulty must/],
-		["illegal thinking", validModelInfo().replace('thinking = "low"', 'thinking = "maximum"'), /thinking must/],
-		["missing model", validModelInfo().replace('model = "provider/model"\n', ""), /model is required/],
-		["bare model", validModelInfo().replace('model = "provider/model"', 'model = "bare"'), /exact provider\/modelId/],
-		["key mismatch", validModelInfo().replace('models."model-low"', 'models."other"'), /table key, label and derived/],
-		["label mismatch", validModelInfo().replace('label = "model-low"', 'label = "other"'), /table key, label and derived/],
-		["invalid modalities", validModelInfo("modalities = \"text\""), /modalities must be a string array/],
-		["invalid signatures", validModelInfo('signature_capabilities = [""]'), /signature_capabilities/],
-		["v1 billing", validModelInfo('billing_type = "api"'), /billing_type was removed in v2/],
-		["v1 size", validModelInfo('size = "small"'), /size was removed in v2/],
-		["v1 strengths", validModelInfo('strengths = []'), /strengths was removed in v2/],
-		["v1 exclusions", validModelInfo('excluded_tasks = []'), /excluded_tasks was removed in v2/],
-		["v1 notes", validModelInfo('notes = ""'), /notes was removed in v2/],
-		["v1 levels", validModelInfo('thinking_levels = ["low"]'), /thinking_levels was removed in v2/],
-		["misspelled signatures", validModelInfo('signature_capabilites = ["图片识别"]'), /signature_capabilites is an unknown v2 field/],
-		["misspelled modalities", validModelInfo('modalites = ["image"]'), /modalites is an unknown v2 field/],
-		["other unknown field", validModelInfo('cost = "low"'), /cost is an unknown v2 field/],
+		["illegal difficulty", validModelPoolEntry().replace('difficulty = "L1"', 'difficulty = "L4"'), /difficulty must/],
+		["illegal thinking", validModelPoolEntry().replace('thinking = "low"', 'thinking = "maximum"'), /thinking must/],
+		["missing model", validModelPoolEntry().replace('model = "provider/model"\n', ""), /model is required/],
+		["bare model", validModelPoolEntry().replace('model = "provider/model"', 'model = "bare"'), /exact provider\/modelId/],
+		["key mismatch", validModelPoolEntry().replace('models."model-low"', 'models."other"'), /table key, label and derived/],
+		["label mismatch", validModelPoolEntry().replace('label = "model-low"', 'label = "other"'), /table key, label and derived/],
+		["invalid modalities", validModelPoolEntry("modalities = \"text\""), /modalities must be a string array/],
+		["invalid signatures", validModelPoolEntry('signature_capabilities = [""]'), /signature_capabilities/],
+		["billing_type", validModelPoolEntry('billing_type = "api"'), /billing_type is an unknown model_pool field/],
+		["size", validModelPoolEntry('size = "small"'), /size is an unknown model_pool field/],
+		["strengths", validModelPoolEntry('strengths = []'), /strengths is an unknown model_pool field/],
+		["excluded_tasks", validModelPoolEntry('excluded_tasks = []'), /excluded_tasks is an unknown model_pool field/],
+		["notes", validModelPoolEntry('notes = ""'), /notes is an unknown model_pool field/],
+		["thinking_levels", validModelPoolEntry('thinking_levels = ["low"]'), /thinking_levels is an unknown model_pool field/],
+		["misspelled signatures", validModelPoolEntry('signature_capabilites = ["图片识别"]'), /signature_capabilites is an unknown model_pool field/],
+		["misspelled modalities", validModelPoolEntry('modalites = ["image"]'), /modalites is an unknown model_pool field/],
+		["other unknown field", validModelPoolEntry('cost = "low"'), /cost is an unknown model_pool field/],
 	];
 	for (const [name, document, error] of cases) {
 		await t.test(name, () => {
 			write(filePath, document);
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
-			assert.deepEqual(loaded.modelInfos, {});
+			assert.deepEqual(loaded.modelPoolEntries, {});
 			assert.match(loaded.error ?? "", error);
 		});
 	}
@@ -178,38 +228,38 @@ test("trusted project entries override exact labels and untrusted files are igno
 	const paths = getConfigPaths(cwd, agentDir);
 	write(paths.userConfig, "[execution]\nmax_concurrency = 2\n");
 	write(paths.projectConfig, "[execution]\nmax_concurrency = 6\n");
-	write(paths.userModelInfo, validModelInfo());
-	write(paths.projectModelInfo, validModelInfo().replace('difficulty = "L1"', 'difficulty = "L3"'));
+	write(paths.userModelPool, validModelPoolEntry());
+	write(paths.projectModelPool, validModelPoolEntry().replace('difficulty = "L1"', 'difficulty = "L3"'));
 	const untrusted = loadConfiguration(cwd, { agentDir, projectTrusted: false });
 	assert.equal(untrusted.snapshot?.execution.maxConcurrency, 2);
-	assert.equal(untrusted.modelInfos["model-low"]?.difficulty, "L1");
+	assert.equal(untrusted.modelPoolEntries["model-low"]?.difficulty, "L1");
 	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(trusted.snapshot?.execution.maxConcurrency, 6);
-	assert.equal(trusted.modelInfos["model-low"]?.difficulty, "L3");
+	assert.equal(trusted.modelPoolEntries["model-low"]?.difficulty, "L3");
 });
 
 test("project override rejects a different logical combination and permits exact override", async (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
 	const paths = getConfigPaths(cwd, agentDir);
-	write(paths.userModelInfo, validModelInfo());
+	write(paths.userModelPool, validModelPoolEntry());
 	await t.test("same label different combination", () => {
-		write(paths.projectModelInfo, validModelInfo("", `model = "other-provider/model"
+		write(paths.projectModelPool, validModelPoolEntry("", `model = "other-provider/model"
 thinking = "low"
 difficulty = "L1"
 label = "model-low"`));
 		const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 		assert.equal(loaded.snapshot, undefined);
-		assert.deepEqual(loaded.modelInfos, {});
+		assert.deepEqual(loaded.modelPoolEntries, {});
 		assert.match(loaded.error ?? "", /label "model-low" conflicts/);
 	});
 	await t.test("exact combination override is not a duplicate", () => {
-		write(paths.userModelInfo, validModelInfo());
-		write(paths.projectModelInfo, validModelInfo().replace('difficulty = "L1"', 'difficulty = "L2"'));
+		write(paths.userModelPool, validModelPoolEntry());
+		write(paths.projectModelPool, validModelPoolEntry().replace('difficulty = "L1"', 'difficulty = "L2"'));
 		const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 		assert.equal(loaded.error, undefined);
-		assert.equal(Object.keys(loaded.modelInfos).length, 1);
-		assert.equal(loaded.modelInfos["model-low"]?.difficulty, "L2");
+		assert.equal(Object.keys(loaded.modelPoolEntries).length, 1);
+		assert.equal(loaded.modelPoolEntries["model-low"]?.difficulty, "L2");
 	});
 });
 
@@ -217,11 +267,11 @@ test("project scoped_agents is rejected without exposing a partial snapshot", (t
 	const cwd = tempDir(t);
 	const paths = getConfigPaths(cwd, path.join(cwd, "agent"));
 	write(paths.userConfig, "[execution]\nmax_concurrency = 2\n");
-	write(paths.userModelInfo, validModelInfo());
+	write(paths.userModelPool, validModelPoolEntry());
 	write(paths.projectConfig, "[scoped_agents]\nenabled = []\n");
 	const loaded = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent"), projectTrusted: true });
 	assert.equal(loaded.snapshot, undefined);
-	assert.deepEqual(loaded.modelInfos, {});
+	assert.deepEqual(loaded.modelPoolEntries, {});
 	assert.match(loaded.error ?? "", /project-level scoped_agents is not allowed/);
 });
 
@@ -240,7 +290,7 @@ test("execution constraints reject invalid values", async (t) => {
 			write(filePath, document);
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
-			assert.deepEqual(loaded.modelInfos, {});
+			assert.deepEqual(loaded.modelPoolEntries, {});
 			assert.equal(typeof loaded.error, "string");
 		});
 	}

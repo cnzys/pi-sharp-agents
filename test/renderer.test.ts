@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { formatModelThinking, formatRunList, formatRunMetrics, formatRunSummary, formatTokens, renderAgentCall } from "../src/renderer.ts";
+import { formatDuration, formatModelThinking, formatRunList, formatRunMetrics, formatRunSummary, formatTokens, renderAgentCall, renderAgentResult } from "../src/renderer.ts";
 import { createFailureRun } from "../src/run-record.ts";
 import type { AgentRun } from "../src/types.ts";
 
@@ -30,6 +30,18 @@ test("token and missing-value formatting follows the display contract", () => {
 	assert.equal(formatRunMetrics(value), "— · — · ?/? (?%) · —");
 });
 
+test("durations use whole-second precision without rounding up", () => {
+	assert.equal(formatDuration(90_500), "1m30s");
+	assert.equal(formatDuration(30_999), "30s");
+	assert.equal(formatDuration(59_999), "59s");
+	assert.equal(formatDuration(60_000), "1m0s");
+	assert.equal(formatDuration(3_661_000), "1h1m1s");
+	assert.equal(formatDuration(undefined), "—");
+	assert.equal(formatDuration(Number.NaN), "—");
+	assert.equal(formatDuration(Number.POSITIVE_INFINITY), "—");
+	assert.equal(formatDuration(-1), "—");
+});
+
 test("legacy tool results fall back to aid for display", () => {
 	const legacy = { ...run(), label: undefined, aid: "legacy-label" } as unknown as AgentRun;
 	const summary = formatRunSummary(legacy, 140);
@@ -51,7 +63,7 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 		contextWindow: 1_000_000,
 		contextPercent: 3.68,
 	};
-	const metrics = "28 tok/s · 97% · 36.8k/1.0M (4%) · 12.7s";
+	const metrics = "28 tok/s · 97% · 36.8k/1.0M (4%) · 12s";
 	const expected = `Agent ✓  explore · inspect · model (low) · ${metrics}`;
 	const wide = formatRunSummary(value, 200);
 	assert.equal(wide, expected);
@@ -72,6 +84,43 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 	value.effectiveModel = "provider/actual-model";
 	value.effectiveThinking = "high";
 	assert.match(formatRunSummary(value, 200), /actual-model \(high\)/);
+});
+
+test("collapsed and expanded summaries keep the task title and model thinking", () => {
+	const value = run();
+	value.label = "检查认证模块";
+	value.kind = "resume";
+	value.status = "completed";
+	value.startedAt = new Date(0).toISOString();
+	value.requestedModel = "kimi-coding/k3.1-pro";
+	value.requestedThinking = "low";
+	value.metrics.executionMs = 90_500;
+	const result = {
+		content: [{ type: "text" as const, text: "" }],
+		details: { mode: "create" as const, results: [value], isError: false },
+	};
+	const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
+	const context = { state: {}, invalidate: () => {} };
+	for (const expanded of [false, true]) {
+		const rendered = renderAgentResult(result, { expanded, isPartial: false }, theme, context, 200).render(200).join("\n");
+		assert.match(rendered, /检查认证模块/);
+		assert.match(rendered, /k3\.1-pro \(low\)/);
+		assert.match(rendered, /1m30s/);
+		assert.doesNotMatch(rendered, /k3\.1-pro-low/);
+	}
+});
+
+test("every run status keeps the task title and model thinking in its summary", () => {
+	const value = run();
+	value.label = "检查认证模块";
+	value.requestedModel = "kimi-coding/k3.1-pro";
+	value.requestedThinking = "low";
+	for (const status of ["queued", "running", "completed", "failed", "aborted"] as const) {
+		value.status = status;
+		const summary = formatRunSummary(value, 200);
+		assert.match(summary, /检查认证模块/);
+		assert.match(summary, /k3\.1-pro \(low\)/);
+	}
 });
 
 test("run summaries omit the wrench icon", () => {

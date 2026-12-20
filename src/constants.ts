@@ -2,7 +2,6 @@ export const EXTENSION_NAME = "pi-sharp-agents";
 export const SUBAGENT_ENV = "PI_SHARP_AGENTS_SUBAGENT";
 export const AGENT_ENTRY_TYPE = "sharp-agents/agent";
 export const CONFIG_VERSION = 1;
-export const MODEL_INFO_VERSION = 2;
 export const RECORD_VERSION = 1;
 export const MAX_TASKS_PER_CALL = 8;
 export const MAX_CONCURRENCY = 8;

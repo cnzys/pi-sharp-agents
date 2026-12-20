@@ -1,12 +1,22 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { getSupportedThinkingLevels as getPiSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { CatalogEntry, ModelInfo, ThinkingLevel } from "./types.ts";
+import { modelPoolLabel } from "./config.ts";
+import type {
+	CatalogEntry,
+	MainAgentFallbackCatalogEntry,
+	ModelPoolEntry,
+	ModelRuntimeEntry,
+	ThinkingLevel,
+} from "./types.ts";
 
-export type ModelCatalogContext = Pick<ExtensionContext, "modelRegistry" | "scopedModels">;
+export type ModelCatalogContext = Pick<
+	ExtensionContext,
+	"modelRegistry" | "scopedModels" | "model" | "thinkingLevel"
+>;
 
 export interface ModelResolution {
-	entry?: Omit<CatalogEntry, "info">;
+	entry?: ModelRuntimeEntry;
 	error?: string;
 }
 
@@ -31,7 +41,7 @@ function isInScope(ctx: ModelCatalogContext, key: string): boolean {
 	return ctx.scopedModels.length === 0 || ctx.scopedModels.some((scoped) => modelKey(scoped.model) === key);
 }
 
-function runtimeEntry(model: Model<Api>): Omit<CatalogEntry, "info"> {
+function runtimeEntry(model: Model<Api>): ModelRuntimeEntry {
 	return {
 		provider: model.provider,
 		id: model.id,
@@ -43,26 +53,54 @@ function runtimeEntry(model: Model<Api>): Omit<CatalogEntry, "info"> {
 	};
 }
 
-/** Only configured, runtime-supported exact combinations are candidates for new delegation. */
-export function buildModelCatalog(ctx: ModelCatalogContext, modelInfos: Record<string, ModelInfo>): CatalogEntry[] {
+/**
+ * Configured entries are the normal candidates. Only a genuinely empty merged
+ * model_pool enables the current main Agent's exact combination as a fallback.
+ */
+export function buildModelCatalog(ctx: ModelCatalogContext, modelPoolEntries: Record<string, ModelPoolEntry>): CatalogEntry[] {
+	if (Object.keys(modelPoolEntries).length === 0) {
+		const fallback = buildMainAgentFallback(ctx);
+		return fallback ? [fallback] : [];
+	}
+
 	const catalog: CatalogEntry[] = [];
 	const seen = new Set<string>();
 	for (const model of ctx.modelRegistry.getAvailable()) {
 		const key = modelKey(model);
 		if (!isInScope(ctx, key)) continue;
 		const runtime = runtimeEntry(model);
-		for (const info of Object.values(modelInfos)) {
+		for (const info of Object.values(modelPoolEntries)) {
 			if (info.model !== key || !runtime.thinkingLevels.includes(info.thinking)) continue;
 			const combination = JSON.stringify([info.model, info.thinking]);
 			if (seen.has(combination)) continue;
 			seen.add(combination);
-			catalog.push({ ...runtime, info });
+			catalog.push({ ...runtime, source: "configured", info });
 		}
 	}
 	return catalog;
 }
 
-/** Runtime-only lookup is used by resume, which deliberately ignores model_info. */
+function buildMainAgentFallback(ctx: ModelCatalogContext): MainAgentFallbackCatalogEntry | undefined {
+	if (!ctx.model || !ctx.thinkingLevel) return undefined;
+	const key = modelKey(ctx.model);
+	if (!isInScope(ctx, key)) return undefined;
+	const model = ctx.modelRegistry.getAvailable().find((candidate) => modelKey(candidate) === key);
+	if (!model) return undefined;
+	const runtime = runtimeEntry(model);
+	if (!runtime.thinkingLevels.includes(ctx.thinkingLevel)) return undefined;
+	return {
+		...runtime,
+		source: "main-agent-fallback",
+		info: {
+			model: key,
+			thinking: ctx.thinkingLevel,
+			label: modelPoolLabel(key, ctx.thinkingLevel),
+			modalities: [...model.input],
+		},
+	};
+}
+
+/** Runtime-only lookup is used by resume, which deliberately ignores model_pool. */
 export function resolveRuntimeModel(ctx: ModelCatalogContext, exactKey: string): ModelResolution {
 	const entry = ctx.modelRegistry.getAvailable()
 		.filter((model) => isInScope(ctx, modelKey(model)))
@@ -76,14 +114,14 @@ export function resolveModel(
 	ctx: ModelCatalogContext,
 	exactKey: string,
 	thinking: ThinkingLevel,
-	modelInfos: Record<string, ModelInfo>,
+	modelPoolEntries: Record<string, ModelPoolEntry>,
 ): ConfiguredModelResolution {
-	const entry = buildModelCatalog(ctx, modelInfos).find(
+	const entry = buildModelCatalog(ctx, modelPoolEntries).find(
 		(candidate) => candidate.key === exactKey && candidate.info.thinking === thinking,
 	);
 	return entry
 		? { entry }
-		: { error: `Exact model + thinking combination is not available, configured, or outside scoped models: ${exactKey} + ${thinking}` };
+		: { error: `Exact model + thinking combination is not an available configured combination or eligible main Agent fallback, or is outside scoped models: ${exactKey} + ${thinking}` };
 }
 
 export function effectiveModalities(entry: CatalogEntry): string[] {
@@ -93,14 +131,22 @@ export function effectiveModalities(entry: CatalogEntry): string[] {
 
 export function formatCatalogLine(entry: CatalogEntry): string {
 	const info = entry.info;
-	return [
+	const fields = [
 		`model=${inline(info.model)}`,
 		`thinking=${inline(info.thinking)}`,
-		`difficulty=${inline(info.difficulty)}`,
+		`source=${entry.source}`,
+	];
+	if (entry.source === "configured") {
+		fields.push(`difficulty=${inline(entry.info.difficulty)}`);
+	}
+	fields.push(
 		`label=${inline(info.label)}`,
 		`context=${entry.contextWindow}`,
 		`thinking_supported=${entry.thinkingLevels.join(",")}`,
 		`modalities=${effectiveModalities(entry).map(inline).join(",")}`,
-		`signature_capabilities=${info.signatureCapabilities.map(inline).join(",")}`,
-	].join(" | ");
+	);
+	if (entry.source === "configured") {
+		fields.push(`signature_capabilities=${entry.info.signatureCapabilities.map(inline).join(",")}`);
+	}
+	return fields.join(" | ");
 }

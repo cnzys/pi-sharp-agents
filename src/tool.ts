@@ -22,25 +22,26 @@ import {
 } from "./run-record.ts";
 import type {
 	AgentDefinition,
+	AgentRecord,
 	AgentRegistry,
 	AgentRun,
 	AgentToolDetails,
 	AgentToolInput,
-	CatalogEntry,
 	ConfigSnapshot,
 	ExecutionRequest,
 	FailureKind,
-	ModelInfo,
+	ModelPoolEntry,
+	ModelRuntimeEntry,
 	NewTaskInput,
 } from "./types.ts";
 
 const TaskItem = Type.Object(
 	{
-		label: Type.Optional(
-			Type.String({
-				description: "For new delegation, copy the selected configuration label exactly from the injected catalog; defaults to task-<index>",
-			}),
-		),
+		label: Type.String({
+			description: "Required concise task title in the user's language; not a model, thinking level, agent_type, or model-pool combination label",
+			minLength: 1,
+			maxLength: 80,
+		}),
 		agent_type: Type.String({ description: "Exact enabled agent type. No implicit fallback." }),
 		prompt: Type.String({ description: "Self-contained delegated task" }),
 		model: Type.String({ description: "Exact provider/modelId from the injected catalog" }),
@@ -71,7 +72,7 @@ export interface AgentToolRuntime {
 	getConfig(): ConfigSnapshot | undefined;
 	getConfigError(): string | undefined;
 	getRegistry(): AgentRegistry;
-	getModelInfos(): Record<string, ModelInfo>;
+	getModelPoolEntries(): Record<string, ModelPoolEntry>;
 }
 
 interface PreparedTask {
@@ -79,14 +80,27 @@ interface PreparedTask {
 	request: ExecutionRequest;
 }
 
-function failureInput(task: NewTaskInput, index: number) {
+function failureInput(task: NewTaskInput) {
 	return {
 		kind: "create" as const,
-		label: task.label?.trim() || `task-${index + 1}`,
+		label: task.label?.trim() || "(missing task label)",
 		agentType: task.agent_type || "unknown",
 		model: task.model || "unknown",
 		thinking: task.thinking,
 		prompt: task.prompt ?? "",
+	};
+}
+
+function resumeRunInput(agentId: string, prompt: string, existing: AgentRecord | undefined) {
+	return {
+		kind: "resume" as const,
+		agentId,
+		runIndex: existing?.runCount ? existing.runCount + 1 : 0,
+		label: existing?.label ?? agentId,
+		agentType: existing?.agentType ?? "unknown",
+		model: existing?.requestedModel ?? "unknown",
+		thinking: existing?.requestedThinking ?? ("off" as const),
+		prompt,
 	};
 }
 
@@ -100,11 +114,13 @@ function validateTaskShape(tasks: NewTaskInput[], config: ConfigSnapshot): strin
 	}
 	const labels = new Set<string>();
 	for (const [index, task] of tasks.entries()) {
-		const label = task.label?.trim() || `task-${index + 1}`;
-		if (!label || label.length > 80 || /[\r\n\0]/.test(label)) return `Invalid label at task ${index + 1}`;
+		const label = task.label?.trim() ?? "";
+		if (!label) return `Task label is required at task ${index + 1}; provide a non-empty task title in the user's language`;
+		if (label.length > 80 || /[\r\n\0]/.test(label)) {
+			return `Invalid task label at task ${index + 1}: use a single-line title of at most 80 characters`;
+		}
 		if (labels.has(label)) {
-			return `Duplicate label: ${label}. A configuration label identifies one reusable model + thinking combination; ` +
-				"when multiple tasks select the same combination, split them into separate Agent calls without changing or suffixing the label";
+			return `Duplicate task label: ${label}. Each task in one subagent_arr must have a distinct title.`;
 		}
 		labels.add(label);
 		if (!task.agent_type?.trim()) return `agent_type is required at task ${index + 1}`;
@@ -140,11 +156,11 @@ function resolveTaskModel(
 	ctx: ExtensionToolContext,
 	model: string,
 	thinking: NewTaskInput["thinking"],
-	modelInfos: Record<string, ModelInfo>,
-	respectInfo = true,
-): { entry?: Omit<CatalogEntry, "info">; kind?: FailureKind; message?: string } {
-	const resolved = respectInfo
-		? resolveModel(ctx, model, thinking, modelInfos)
+	modelPoolEntries: Record<string, ModelPoolEntry>,
+	respectModelPool = true,
+): { entry?: ModelRuntimeEntry; kind?: FailureKind; message?: string } {
+	const resolved = respectModelPool
+		? resolveModel(ctx, model, thinking, modelPoolEntries)
 		: resolveRuntimeModel(ctx, model);
 	if (!resolved.entry) {
 		return { kind: "model_unavailable", message: resolved.error ?? `Model is not available: ${model}` };
@@ -196,11 +212,11 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		label: "Agent",
 		description:
 			"Delegate one task or independent parallel tasks with explicit agent_type, exact provider/modelId and thinking level. " +
-			"For new tasks, copy the selected configuration label exactly from the injected catalog. " +
-			"The same combination label may be reused across calls, but tasks selecting the same combination must be split into separate Agent calls. " +
+			"Every new task requires a concise task-specific label in the user's language; task labels are titles, not model-pool combination identifiers. " +
+			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
 			"Use subagent_arr to create agents, or resume plus prompt to continue one completed agent. " +
-			"No automatic model fallback, direct chat, steering, or JavaScript workflow orchestration.",
-		promptSnippet: "Delegate isolated tasks with explicit agent and model configuration",
+			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
+		promptSnippet: "Delegate isolated tasks with explicit task titles, agent types, and exact model configurations",
 		parameters: AgentParams,
 		executionMode: "parallel",
 
@@ -209,9 +225,9 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			if (process.env[SUBAGENT_ENV] === "1") {
 				const hasResume = params.resume !== undefined;
 				const tasks = params.subagent_arr ?? [
-					{ agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
+					{ label: hasResume ? params.resume || "resume" : "invalid-request", agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
 				];
-				const results = tasks.map((task, index) =>
+				const results = tasks.map((task) =>
 					createFailureRun(
 						hasResume
 							? {
@@ -223,7 +239,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 									thinking: "off",
 									prompt: params.prompt ?? "",
 							}
-							: failureInput(task, index),
+							: failureInput(task),
 						"nested_delegation",
 						"Subagents cannot delegate to other subagents; return the requested follow-up to the parent agent",
 					),
@@ -253,29 +269,19 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			const config = runtime.getConfig();
 			const configError = runtime.getConfigError();
 			if (!config || configError) {
+				if (mode === "resume") {
+					const agentId = params.resume?.trim() ?? "";
+					const input = resumeRunInput(agentId, params.prompt?.trim() ?? "", runtime.records.get(agentId));
+					return makeResult("resume", [createFailureRun(input, "configuration_error", configError ?? "Configuration is not initialized")], true);
+				}
 				const tasks = params.subagent_arr ?? [
-					{ agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
+					{ label: "invalid-request", agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
 				];
-				const results = tasks.map((task, index) =>
-					createFailureRun(
-						mode === "resume"
-							? {
-									kind: "resume",
-									...(params.resume ? { agentId: params.resume } : {}),
-									label: params.resume || "resume",
-									agentType: "unknown",
-									model: "unknown",
-									thinking: "off",
-									prompt: params.prompt ?? "",
-								}
-							: failureInput(task, index),
-						"configuration_error",
-						configError ?? "Configuration is not initialized",
-					),
+				const results = tasks.map((task) =>
+					createFailureRun(failureInput(task), "configuration_error", configError ?? "Configuration is not initialized"),
 				);
 				return makeResult(mode, results, true);
 			}
-
 			if (mode === "resume") {
 				const result = await executeResume(params, config, ctx, runtime, signal, onUpdate);
 				return result;
@@ -304,7 +310,7 @@ async function executeCreate(
 	const shapeError = validateTaskShape(tasks, config);
 	if (shapeError) {
 		const failures = tasks.length > 0
-			? tasks.map((task, index) => createFailureRun(failureInput(task, index), "invalid_request", shapeError))
+			? tasks.map((task) => createFailureRun(failureInput(task), "invalid_request", shapeError))
 			: [
 					createFailureRun(
 						{
@@ -323,12 +329,12 @@ async function executeCreate(
 	}
 	const registry = runtime.getRegistry();
 	const results: Array<AgentRun | undefined> = new Array(tasks.length);
-	const candidates: Array<{ index: number; task: NewTaskInput; definition: AgentDefinition; entry: Omit<CatalogEntry, "info"> }> = [];
+	const candidates: Array<{ index: number; task: NewTaskInput; definition: AgentDefinition; entry: ModelRuntimeEntry }> = [];
 	for (const [index, task] of tasks.entries()) {
 		const definition = registry.agents.get(task.agent_type);
 		if (!definition) {
 			results[index] = createFailureRun(
-				failureInput(task, index),
+				failureInput(task),
 				"unknown_agent",
 				`Unknown agent_type: ${task.agent_type}. Available: ${[...registry.agents.keys()].join(", ") || "none"}`,
 			);
@@ -336,16 +342,16 @@ async function executeCreate(
 		}
 		if (!isEnabled(config, task.agent_type)) {
 			results[index] = createFailureRun(
-				failureInput(task, index),
+				failureInput(task),
 				"agent_disabled",
 				`agent_type ${task.agent_type} is disabled. Use /scoped-agents and then /reload.`,
 			);
 			continue;
 		}
-		const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getModelInfos());
+		const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getModelPoolEntries());
 		if (!resolved.entry) {
 			results[index] = createFailureRun(
-				failureInput(task, index),
+				failureInput(task),
 				resolved.kind ?? "model_unavailable",
 				resolved.message ?? "Model validation failed",
 			);
@@ -359,7 +365,7 @@ async function executeCreate(
 		for (const candidate of candidates) {
 			if (candidate.definition.source === "project") {
 				results[candidate.index] = createFailureRun(
-					failureInput(candidate.task, candidate.index),
+					failureInput(candidate.task),
 					"project_agent_denied",
 					denied,
 				);
@@ -376,7 +382,7 @@ async function executeCreate(
 			const record = runtime.records.sessions.createRecord({
 				parentSessionId: ctx.sessionManager.getSessionId(),
 				...(parentSessionFile ? { parentSessionFile } : {}),
-				label: candidate.task.label?.trim() || `task-${candidate.index + 1}`,
+				label: candidate.task.label.trim(),
 				definition: candidate.definition,
 				model: candidate.task.model,
 				thinking: candidate.task.thinking,
@@ -403,7 +409,7 @@ async function executeCreate(
 			});
 		} catch (error) {
 			results[candidate.index] = createFailureRun(
-				failureInput(candidate.task, candidate.index),
+				failureInput(candidate.task),
 				"unknown_failure",
 				error instanceof Error ? error.message : String(error),
 			);
@@ -436,16 +442,7 @@ async function executeResume(
 	const agentId = params.resume?.trim() ?? "";
 	const prompt = params.prompt?.trim() ?? "";
 	const existing = runtime.records.get(agentId);
-	const baseInput = {
-		kind: "resume" as const,
-		agentId,
-		runIndex: existing?.runCount ? existing.runCount + 1 : 0,
-		label: existing?.label ?? agentId,
-		agentType: existing?.agentType ?? "unknown",
-		model: existing?.requestedModel ?? "unknown",
-		thinking: existing?.requestedThinking ?? ("off" as const),
-		prompt,
-	};
+	const baseInput = resumeRunInput(agentId, prompt, existing);
 	const fail = (kind: FailureKind, message: string) =>
 		makeResult("resume", [createFailureRun(baseInput, kind, message)], true);
 	if (!existing) return fail("unknown_resume", `Unknown or invisible agent ID: ${agentId}`);
@@ -475,7 +472,7 @@ async function executeResume(
 		ctx,
 		existing.requestedModel,
 		existing.requestedThinking,
-		runtime.getModelInfos(),
+		runtime.getModelPoolEntries(),
 		false,
 	);
 	if (!resolved.entry) return fail(resolved.kind ?? "model_unavailable", resolved.message ?? "Model validation failed");

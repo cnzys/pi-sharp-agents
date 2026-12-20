@@ -18,7 +18,7 @@ import { PiProcessExecutor } from "../src/process-executor.ts";
 import { RecordStore } from "../src/record-store.ts";
 import { SessionStore } from "../src/session-store.ts";
 import { createAgentTool } from "../src/tool.ts";
-import type { ConfigSnapshot, ModelInfo } from "../src/types.ts";
+import type { ConfigSnapshot, ModelPoolEntry } from "../src/types.ts";
 import { faux } from "./fixtures/faux-provider.ts";
 
 const RUN_REAL_PI = process.env.SHARP_AGENTS_REAL_PI_TESTS !== "0";
@@ -28,7 +28,7 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
 }
 
 test(
-	"real Pi child: create, reload the parent record, and resume with only new output",
+	"real Pi child: create, resume, and use only the exact main-model fallback for empty model_pool",
 	{ skip: !RUN_REAL_PI, timeout: 120_000 },
 	async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-agents-real-pi-"));
@@ -85,7 +85,7 @@ test(
 				paths,
 			};
 			const registry = discoverAgents(config, { projectTrusted: false });
-			const configuredInfos: Record<string, ModelInfo> = {
+			const configuredModelPoolEntries: Record<string, ModelPoolEntry> = {
 				"model-a-low": {
 					model: "sharp-test/model-a", thinking: "low", difficulty: "L0", label: "model-a-low",
 					signatureCapabilities: [], modalities: ["text"],
@@ -120,7 +120,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => configuredInfos,
+				getModelPoolEntries: () => configuredModelPoolEntries,
 			});
 
 			const created = await tool.execute(
@@ -128,7 +128,7 @@ test(
 				{
 					subagent_arr: [
 						{
-							label: "first",
+							label: "Remember ALPHA",
 							agent_type: "marker",
 							prompt: "Remember ALPHA and answer with the local marker.",
 							model: "sharp-test/model-a",
@@ -141,6 +141,7 @@ test(
 				ctx,
 			);
 			assert.equal(created.details.results[0]?.status, "completed", textOf(created));
+			assert.equal(created.details.results[0]?.label, "Remember ALPHA");
 			assert.match(textOf(created), /users=1/);
 			assert.match(textOf(created), /UNIQUE_AGENT_ADDENDUM/);
 			assert.doesNotMatch(textOf(created), /MAIN_CALIBRATION/);
@@ -148,6 +149,7 @@ test(
 			const agentId = created.details.results[0]?.agentId;
 			assert.ok(agentId);
 			const persistedRecord = records.get(agentId);
+			assert.equal(persistedRecord?.label, "Remember ALPHA");
 			assert.ok(persistedRecord?.sessionFile && fs.existsSync(persistedRecord.sessionFile));
 
 			fs.writeFileSync(calibrationFile, "SUBAGENT_CALIBRATION_V2\n");
@@ -175,7 +177,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => configuredInfos,
+				getModelPoolEntries: () => configuredModelPoolEntries,
 			});
 			const resumed = await resumedTool.execute(
 				"resume-call",
@@ -188,6 +190,9 @@ test(
 			assert.equal(resumeRun?.status, "completed", textOf(resumed));
 			assert.equal(resumeRun?.agentId, agentId);
 			assert.equal(resumeRun?.runIndex, 2);
+			assert.equal(resumeRun?.label, "Remember ALPHA");
+			assert.equal(resumeRun?.prompt, "Continue and report the current user-message count.");
+			assert.equal(reopenedRecords.get(agentId)?.label, "Remember ALPHA");
 			assert.match(resumeRun?.output ?? "", /users=2/);
 			assert.doesNotMatch(resumeRun?.output ?? "", /users=1/);
 			assert.match(resumeRun?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
@@ -204,8 +209,12 @@ test(
 				undefined,
 				reopenedCtx,
 			);
-			assert.equal(third.details.results[0]?.status, "completed", textOf(third));
-			assert.equal(third.details.results[0]?.runIndex, 3);
+			const thirdRun = third.details.results[0];
+			assert.equal(thirdRun?.status, "completed", textOf(third));
+			assert.equal(thirdRun?.runIndex, 3);
+			assert.equal(thirdRun?.label, "Remember ALPHA");
+			assert.equal(thirdRun?.prompt, "Continue once more after the calibration change.");
+			assert.equal(reopenedRecords.get(agentId)?.label, "Remember ALPHA");
 			assert.match(third.details.results[0]?.output ?? "", /users=3/);
 			assert.match(third.details.results[0]?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
 			assert.doesNotMatch(third.details.results[0]?.output ?? "", /SUBAGENT_CALIBRATION/);
@@ -236,7 +245,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => configuredInfos,
+				getModelPoolEntries: () => configuredModelPoolEntries,
 			});
 			const branched = await forkedTool.execute(
 				"fork-resume-call",
@@ -249,8 +258,11 @@ test(
 			assert.equal(branchedRun?.status, "completed", textOf(branched));
 			assert.ok(branchedRun?.agentId && branchedRun.agentId !== agentId);
 			assert.equal(branchedRun?.runIndex, 4);
+			assert.equal(branchedRun?.label, "Remember ALPHA");
+			assert.equal(branchedRun?.prompt, "Continue independently on the forked parent branch.");
 			assert.match(branchedRun?.output ?? "", /users=4/);
 			const clonedRecord = forkedRecords.get(branchedRun.agentId);
+			assert.equal(clonedRecord?.label, "Remember ALPHA");
 			assert.equal(clonedRecord?.sourceAgentId, agentId);
 			assert.equal(clonedRecord?.ownerParentSessionId, "parent-fork");
 			assert.ok(clonedRecord?.sessionFile && clonedRecord.sessionFile !== originalSessionFile);
@@ -262,14 +274,14 @@ test(
 				{
 					subagent_arr: [
 						{
-							label: "valid",
+							label: "Complete valid task",
 							agent_type: "marker",
 							prompt: "Complete the valid side of the parallel call.",
 							model: "sharp-test/model-a",
 							thinking: "low",
 						},
 						{
-							label: "invalid",
+							label: "Reject missing model",
 							agent_type: "explore",
 							prompt: "This must not start.",
 							model: "sharp-test/missing",
@@ -294,13 +306,13 @@ test(
 				getConfig: () => ({ ...config, scopedAgents: [] }),
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => configuredInfos,
+				getModelPoolEntries: () => configuredModelPoolEntries,
 			});
 			const disabledCreate = await disabledTool.execute(
 				"disabled-create",
 				{
 					subagent_arr: [
-						{ agent_type: "marker", prompt: "Do not start", model: "sharp-test/model-a", thinking: "low" },
+						{ label: "Disabled agent task", agent_type: "marker", prompt: "Do not start", model: "sharp-test/model-a", thinking: "low" },
 					],
 				},
 				undefined,
@@ -329,7 +341,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => ({}),
+				getModelPoolEntries: () => ({}),
 			});
 			const outOfScope = await scopedTool.execute(
 				"out-of-scope-resume",
@@ -341,7 +353,7 @@ test(
 			assert.equal(outOfScope.details.results[0]?.error?.kind, "model_unavailable");
 			assert.equal(validationManager.activeCount(), 0);
 
-			const changedInfo: ModelInfo = {
+			const changedModelPoolEntry: ModelPoolEntry = {
 				model: "sharp-test/model-a",
 				thinking: "high",
 				modalities: ["text"],
@@ -350,26 +362,79 @@ test(
 				signatureCapabilities: [],
 				// This changed configuration must not rewrite an existing resume snapshot.
 			};
-			const infoTool = createAgentTool({
+			const modelPoolTool = createAgentTool({
 				pi: reopenedPi,
 				records: reopenedRecords,
 				manager: validationManager,
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => ({ "model-a-high": changedInfo }),
+				getModelPoolEntries: () => ({ "model-a-high": changedModelPoolEntry }),
 			});
-			const resumedWithChangedInfo = await infoTool.execute(
-				"changed-info-resume",
+			const resumedWithChangedModelPoolEntry = await modelPoolTool.execute(
+				"changed-model-pool-resume",
 				{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot." },
 				undefined,
 				undefined,
 				reopenedCtx,
 			);
-			assert.equal(resumedWithChangedInfo.details.results[0]?.status, "completed", textOf(resumedWithChangedInfo));
-			assert.equal(resumedWithChangedInfo.details.results[0]?.runIndex, 4);
-			assert.equal(resumedWithChangedInfo.details.results[0]?.requestedThinking, "low");
-			assert.match(resumedWithChangedInfo.details.results[0]?.output ?? "", /users=4/);
+			assert.equal(resumedWithChangedModelPoolEntry.details.results[0]?.status, "completed", textOf(resumedWithChangedModelPoolEntry));
+			assert.equal(resumedWithChangedModelPoolEntry.details.results[0]?.runIndex, 4);
+			assert.equal(resumedWithChangedModelPoolEntry.details.results[0]?.requestedThinking, "low");
+			assert.match(resumedWithChangedModelPoolEntry.details.results[0]?.output ?? "", /users=4/);
+
+			const mainModel = models.getAvailable().find((candidate) =>
+				candidate.provider === "sharp-test" && candidate.id === "model-a",
+			);
+			assert.ok(mainModel);
+			const fallbackTool = createAgentTool({
+				pi: reopenedPi,
+				records: reopenedRecords,
+				manager: validationManager,
+				getConfig: () => config,
+				getConfigError: () => undefined,
+				getRegistry: () => activeRegistry,
+				getModelPoolEntries: () => ({}),
+			});
+			const fallbackCtx = {
+				...reopenedCtx,
+				model: mainModel,
+				thinkingLevel: "low",
+			} as ExtensionToolContext;
+			const fallbackCreated = await fallbackTool.execute(
+				"empty-model-pool-main-fallback",
+				{
+					subagent_arr: [{
+						label: "Execute main fallback",
+						agent_type: "marker",
+						prompt: "Execute the exact main Agent fallback combination.",
+						model: "sharp-test/model-a",
+						thinking: "low",
+					}],
+				},
+				undefined,
+				undefined,
+				fallbackCtx,
+			);
+			assert.equal(fallbackCreated.details.results[0]?.status, "completed", textOf(fallbackCreated));
+			const recordCountAfterFallback = reopenedRecords.all().length;
+			const differentThinking = await fallbackTool.execute(
+				"empty-model-pool-reject-different-thinking",
+				{
+					subagent_arr: [{
+						label: "Reject different thinking",
+						agent_type: "marker",
+						prompt: "This combination must not execute.",
+						model: "sharp-test/model-a",
+						thinking: "high",
+					}],
+				},
+				undefined,
+				undefined,
+				fallbackCtx,
+			);
+			assert.equal(differentThinking.details.results[0]?.error?.kind, "model_unavailable");
+			assert.equal(reopenedRecords.all().length, recordCountAfterFallback);
 			manager = validationManager;
 		} finally {
 			await manager?.cancelAll();

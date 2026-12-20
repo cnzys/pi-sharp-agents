@@ -36,8 +36,8 @@ export interface ExecutionConfig {
 export interface ConfigPaths {
 	userConfig: string;
 	projectConfig: string;
-	userModelInfo: string;
-	projectModelInfo: string;
+	userModelPool: string;
+	projectModelPool: string;
 	userAgentsDir: string;
 	projectAgentsDir: string;
 	storageRoot: string;
@@ -54,7 +54,7 @@ export interface ConfigSnapshot {
 export type TaskDifficulty = "L0" | "L1" | "L2" | "L3";
 
 /** One exact, routable model + thinking combination. The map key equals label. */
-export interface ModelInfo {
+export interface ModelPoolEntry {
 	model: string;
 	thinking: ThinkingLevel;
 	difficulty: TaskDifficulty;
@@ -65,7 +65,7 @@ export interface ModelInfo {
 
 export interface LoadedConfiguration {
 	snapshot?: ConfigSnapshot;
-	modelInfos: Record<string, ModelInfo>;
+	modelPoolEntries: Record<string, ModelPoolEntry>;
 	error?: string;
 }
 
@@ -186,14 +186,32 @@ export interface ModelRuntimeInfo {
 	thinkingLevels: ThinkingLevel[];
 }
 
-export interface CatalogEntry extends ModelRuntimeInfo {
+export interface ModelRuntimeEntry extends ModelRuntimeInfo {
 	/** Exact base provider/modelId, shared by entries for different thinking levels. */
 	key: string;
-	info: ModelInfo;
 }
 
+export interface ConfiguredCatalogEntry extends ModelRuntimeEntry {
+	source: "configured";
+	info: ModelPoolEntry;
+}
+
+export interface MainAgentFallbackInfo {
+	model: string;
+	thinking: ThinkingLevel;
+	label: string;
+	modalities: string[];
+}
+
+export interface MainAgentFallbackCatalogEntry extends ModelRuntimeEntry {
+	source: "main-agent-fallback";
+	info: MainAgentFallbackInfo;
+}
+
+export type CatalogEntry = ConfiguredCatalogEntry | MainAgentFallbackCatalogEntry;
+
 export interface NewTaskInput {
-	label?: string;
+	label: string;
 	agent_type: string;
 	prompt: string;
 	model: string;

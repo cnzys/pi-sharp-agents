@@ -5,7 +5,7 @@ import type {
 	AgentRecord,
 	AgentRegistry,
 	ConfigSnapshot,
-	ModelInfo,
+	ModelPoolEntry,
 } from "./types.ts";
 
 export const DIAGNOSTICS_ENTRY_TYPE = "sharp-agents/diagnostics";
@@ -14,7 +14,7 @@ export interface DiagnosticsState {
 	config?: ConfigSnapshot;
 	configError?: string;
 	registry: AgentRegistry;
-	modelInfos: Record<string, ModelInfo>;
+	modelPoolEntries: Record<string, ModelPoolEntry>;
 	records: AgentRecord[];
 	recordDiagnostics: string[];
 	activeCount: number;
@@ -34,8 +34,8 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 			"## Configuration",
 			`user: ${config.paths.userConfig}`,
 			`project: ${config.paths.projectConfig}${ctx.isProjectTrusted() ? " (trusted)" : " (not trusted)"}`,
-			`model info: ${config.paths.userModelInfo}`,
-			`project model info: ${config.paths.projectModelInfo}`,
+			`model pool: ${config.paths.userModelPool}`,
+			`project model pool: ${config.paths.projectModelPool}`,
 			`storage: ${config.paths.storageRoot}`,
 			`execution: maxTasks=${config.execution.maxTasksPerCall}, concurrency=${config.execution.maxConcurrency}, timeout=${config.execution.taskTimeoutSec}s, agentScope=${config.execution.agentScope}`,
 			`scoped models: ${ctx.scopedModels.length === 0 ? "all available models" : ctx.scopedModels.map((entry) => modelKey(entry.model)).join(", ")}`,
@@ -61,18 +61,26 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 	}
 	for (const diagnostic of state.registry.diagnostics) lines.push(`- diagnostic: ${diagnostic}`);
 
-	const catalog = buildModelCatalog(ctx, state.modelInfos);
+	const catalog = config && !state.configError ? buildModelCatalog(ctx, state.modelPoolEntries) : [];
 	const candidateLabels = new Set(catalog.map((entry) => entry.info.label));
+	const fallbackModels = new Set(
+		catalog.filter((entry) => entry.source === "main-agent-fallback").map((entry) => entry.key),
+	);
 	lines.push("", "## Available model + thinking combinations");
-	if (catalog.length === 0) lines.push("- none");
+	if (catalog.length === 0) {
+		if (state.configError) lines.push("- none (configuration error; no executable delegation candidates)");
+		else if (!config) lines.push("- none (configuration is not initialized; no executable delegation candidates)");
+		else lines.push("- none");
+	}
 	for (const entry of catalog) lines.push(`- ${formatCatalogLine(entry)}`);
 	const scopedRuntime = ctx.modelRegistry.getAvailable().filter((model) =>
 		ctx.scopedModels.length === 0 || ctx.scopedModels.some((scoped) => modelKey(scoped.model) === modelKey(model)),
 	);
 	const missing = scopedRuntime.filter((model) =>
-		!Object.values(state.modelInfos).some((info) => info.model === modelKey(model)),
+		!fallbackModels.has(modelKey(model)) &&
+		!Object.values(state.modelPoolEntries).some((info) => info.model === modelKey(model)),
 	);
-	lines.push("", "## Available models missing model_info configuration (new delegation blocked)");
+	lines.push("", "## Available models missing model pool configuration (new delegation blocked)");
 	if (missing.length === 0) lines.push("- none");
 	else for (const model of missing) lines.push(`- ${modelKey(model)}`);
 	const unavailable = ctx.modelRegistry.getAll()
@@ -82,12 +90,12 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 	lines.push("", "## Unavailable or out-of-scope models");
 	if (unavailable.length === 0) lines.push("- none");
 	else for (const key of unavailable) lines.push(`- ${key}`);
-	const orphanedModelInfos = Object.values(state.modelInfos)
+	const orphanedModelPoolEntries = Object.values(state.modelPoolEntries)
 		.filter((info) => !candidateLabels.has(info.label))
 		.sort((a, b) => a.label.localeCompare(b.label));
 	lines.push("", "## Orphaned model + thinking entries (not candidates)");
-	if (orphanedModelInfos.length === 0) lines.push("- none");
-	else for (const info of orphanedModelInfos) {
+	if (orphanedModelPoolEntries.length === 0) lines.push("- none");
+	else for (const info of orphanedModelPoolEntries) {
 		const registered = ctx.modelRegistry.getAll().find((candidate) => modelKey(candidate) === info.model);
 		let reason: string;
 		if (!registered) reason = "model unregistered";
