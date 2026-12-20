@@ -153,6 +153,9 @@ test("missing user file gives current-structure skill guidance without guessed s
 	assert.match(section, /p\/org\/selected/);
 	assert.match(section, /p\/ignored/);
 	assert.match(section, /完整的 Pi 运行时基础模型目录/);
+	assert.match(section, /模型简写、thinking、difficulty 三列提供目标组合/);
+	assert.match(section, /`model-capabilities\.toml`.*完整 `provider\/modelId`.*自动填入/);
+	assert.doesNotMatch(section, /逐组提供完整模型、思考强度、任务难度和标志性能力/);
 	assert.doesNotMatch(section, /version\s*=|\bv1\b|\bv2\b|migrat/i);
 	assert.doesNotMatch(section, /billing_type|size =|strengths|excluded_tasks|thinking_levels|notes/);
 	assert.doesNotMatch(section, /difficulty =/);

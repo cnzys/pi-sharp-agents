@@ -12,7 +12,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
-- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-review-standard` 代码、文档与混合改动评审 skill，以及 `sharp-write-model-pool` 模型池配置 skill。
+- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-review-standard` 代码、文档与混合改动评审 skill、`sharp-write-model-pool` 模型池配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。
 - 子进程沿用正常扩展发现机制，兼容可选的 pi-model-calibrate。
 
 本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或底部运行时面板。
@@ -53,9 +53,10 @@ pi -e ./src/index.ts
 config.toml
 model_pool.toml
 model-candidates.toml
+model-capabilities.toml
 ```
 
-受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents`。项目级模型池配置按完整表键（等于派生 label）覆盖用户级条目；合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-candidates.toml` 只位于用户级目录，不支持项目级覆盖。
+受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents`。项目级模型池配置按完整表键（等于派生 label）覆盖用户级条目；合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-candidates.toml` 和 `model-capabilities.toml` 只位于用户级目录，不支持项目级覆盖；它们仅供配置 skill 使用，不是扩展运行时直接读取的配置。
 
 从示例开始：
 
@@ -64,6 +65,7 @@ mkdir -p ~/.pi/agent/sharp-agents
 cp examples/config.toml ~/.pi/agent/sharp-agents/config.toml
 cp examples/model_pool.toml ~/.pi/agent/sharp-agents/model_pool.toml
 cp examples/model-candidates.toml ~/.pi/agent/sharp-agents/model-candidates.toml
+cp examples/model-capabilities.toml ~/.pi/agent/sharp-agents/model-capabilities.toml
 ```
 
 `config.toml` 的默认值如下：
@@ -88,13 +90,15 @@ cp examples/model-candidates.toml ~/.pi/agent/sharp-agents/model-candidates.toml
 
 排除文件只能由用户手动调整，skill 不创建或修改它，也不修改 scopedModels。scopedModels 只影响实际委派；助手可以展示和配置 scope 外模型，但运行时若仍被 scope 排除，委派会失败，需要用户通过 `/scoped-models` 动态调整。
 
-`model_pool.toml` 不设置顶层 `version` 字段。每个表是一组独立配置，例如 `[models."k3.1-pro-high"]`。必填字段为 `model`、`thinking`、`difficulty`、`label`；`signature_capabilities` 默认 `[]`，`modalities` 默认 `["text"]`。表键与 label 都等于“完整 model 去掉首个 provider/ 前缀后的 modelId + `-` + thinking”。同一模型可以有多个强度，但同一 `model + thinking` 和 label 必须唯一。完整示例见 `examples/model_pool.toml`。
+`model-capabilities.toml` 同样只由 `sharp-write-model-pool` 读取，扩展运行时不会直接读取它或据此自动路由。它使用 `[models."kimi-coding/k3.1-pro"]` 这样的完整 `provider/modelId` 表键，每个条目必须包含 `signature_capabilities` 字符串数组，且不能含其他字段。匹配不经过 label、简写或 thinking，同一模型的所有 thinking 条目继承同一数组；文件不存在、模型无条目或数组为空都表示生成模型池时能力为 `[]`。数组项必须非空、已经 trim 且不含换行或 NUL，空数组合法；非法 TOML、未知字段、非完整模型表键、类型或字符串校验失败都会阻止 skill 写入模型池。配置助手展示的完整运行时候选列表会逐项列出从该文件得到的能力（包括 `[]`）并标明来源，生成模型池时自动预填，不再接受每次手动输入能力。该文件只能由用户手动维护，全量重建不会改写它，示例见 `examples/model-capabilities.toml`。
+
+`model_pool.toml` 不设置顶层 `version` 字段。每个表是一组独立配置，例如 `[models."k3.1-pro-high"]`。必填字段为 `model`、`thinking`、`difficulty`、`label`；`signature_capabilities` 默认 `[]`，`modalities` 默认 `["text"]`。表键与 label 都等于“完整 model 去掉首个 provider/ 前缀后的 modelId + `-` + thinking”。同一模型可以有多个强度，但同一 `model + thinking` 和 label 必须唯一。通过 `sharp-write-model-pool` 生成时，modalities 取自 Pi 运行时完整输入模态，signature_capabilities 只从 `model-capabilities.toml` 按完整模型预填。完整示例见 `examples/model_pool.toml`。
 
 难度 `L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务;`L1` 是低风险、规则明确的工程任务;`L2` 需要较强推理、综合分析或架构判断;`L3` 是极高难度或风险。普通路由优先同难度,再向更高难度兜底。`signature_capabilities` 只填图片识别等确有区分度的标记，不把普通任务类型当作通用能力清单，无标记时用 `[]`。任务有标志性能力需求时优先匹配能力，允许高难度组合下沉承接低难度任务(例如 `difficulty=L2` 且含"图片识别"的 `k3.1-pro-high` 可承接 `L0`/`L1` 图片任务),但低难度组合不能凭标记越级承接高难度任务,也不能绕过 scope、模态或运行时强度等硬限制。
 
 `billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 不是当前结构的有效字段，出现时会明确报错。无法读取、非法 TOML 或结构校验失败都会使整份配置原子失败，需要用户或开发者手动修正。配置错误时，扩展仍注入完整运行时目录供配置助手查看和用户修正，但不提供任何可执行委派候选。
 
-用户级文件缺失且合并后的受信任项目配置也没有有效候选时，扩展才显示初始化提示。提示会说明主 Agent 回退的适用条件，并提供完整的 Pi 运行时基础模型目录，指导用户手动调用 `/skill:sharp-write-model-pool`，不会猜测难度或能力；项目-only 配置已有合法候选或主 Agent 回退有效时不显示。该 skill 只按当前结构全量重建配置，未列出的旧组合会在确认后删除；现有文件无效时需要先手动修正。写入并执行 `/reload` 后生效。
+用户级文件缺失且合并后的受信任项目配置也没有有效候选时，扩展才显示初始化提示。提示会说明主 Agent 回退的适用条件，并提供完整的 Pi 运行时基础模型目录，指导用户手动调用 `/skill:sharp-write-model-pool`，不会猜测难度或能力；项目-only 配置已有合法候选或主 Agent 回退有效时不显示。该 skill 只按当前结构全量重建配置，未列出的旧组合会在确认后删除；现有文件无效时需要先手动修正。写入后先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。
 
 ## Agent 定义
 
@@ -157,7 +161,7 @@ resume 沿用创建时的 agent、工具、模型、推理强度和任务标题 
 
 编辑用户级 `config.toml` 中的全局 `scoped_agents.enabled`。选择全部启用时删除该字段，全部禁用时写入空数组，部分启用时保留暂时未发现的已有条目。
 
-保存只修改磁盘，不改变当前会话已经生效的快照。执行 `/reload` 后，新名单才会影响路由目录、新建和 resume。禁用类型不会取消已经运行的任务。
+保存只修改磁盘，不改变当前会话已经生效的快照，也不会取消任务。执行 `/reload` 后，新名单才会影响路由目录、新建和 resume；但重载会取消所有排队和运行中的任务，因此执行前必须等待这些任务结束。
 
 ### `/agents`
 

@@ -1,0 +1,16 @@
+# This file is read only by the sharp-write-model-pool skill.
+# The extension runtime does not read it or route tasks from it directly.
+# Put it at <agent-dir>/sharp-agents/model-capabilities.toml.
+# Table keys are exact, case-sensitive provider/modelId values: never use a
+# model-pool label, a bare modelId, a display name, or a model + thinking key.
+# Every thinking entry for the same model inherits this same array.
+# A missing file, a missing model entry, or an empty array produces [] in the
+# generated model pool. Each array item must be a non-empty, trimmed string
+# without newlines or NUL characters. The skill rejects invalid content and
+# does not create or rewrite this file during a model-pool rebuild.
+[models."kimi-coding/k3.1-pro"]
+signature_capabilities = ["图片识别"]
+
+# Example of an explicitly empty capability list:
+# [models."provider-a/small-model"]
+# signature_capabilities = []

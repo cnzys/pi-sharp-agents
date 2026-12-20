@@ -1,0 +1,216 @@
+# 配置参考
+
+本文件用于回答 pi-sharp-agents 的配置路径、字段、合并、scope 和自定义 agent 问题。阅读者只需知道扩展已经安装，不需要读取仓库源码或其他帮助文件。
+
+## 1. 确认实际路径
+
+下文的 `<agent-dir>` 是 Pi 实际 agent 目录。执行前通过 Pi 的 `getAgentDir()`、当前配置中已显示的路径或 `PI_CODING_AGENT_DIR` 确认，不要假定所有用户都使用同一路径。默认是 `~/.pi/agent`；Windows 默认示例是 `C:/Users/<用户>/.pi/agent`。
+
+用户级文件如下：
+
+```text
+<agent-dir>/sharp-agents/config.toml
+<agent-dir>/sharp-agents/model_pool.toml
+<agent-dir>/sharp-agents/model-candidates.toml
+<agent-dir>/sharp-agents/model-capabilities.toml
+```
+
+受信任项目可以提供：
+
+```text
+<项目>/.pi/sharp-agents/config.toml
+<项目>/.pi/sharp-agents/model_pool.toml
+```
+
+项目级文件只在项目受信任时读取。两个辅助文件 `model-candidates.toml` 和 `model-capabilities.toml` 只有用户级形式，不支持项目级覆盖。
+
+手动修改运行配置、模型池或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
+
+## 2. 运行配置与辅助文件的边界
+
+扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，以及内置、用户级和受信任项目级的 agent Markdown。`model-candidates.toml` 与 `model-capabilities.toml` 只供 `sharp-write-model-pool` 配置助手读取，扩展运行时代码不会直接读取它们，也不会用它们自动路由或改变 resume。
+
+辅助文件的变化不会自动改写模型池。用户调整辅助文件后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，再执行 `/reload`。
+
+## 3. config.toml
+
+用户级配置先应用于默认值，受信任项目级配置再覆盖它显式给出的 `execution` 字段。未给出的字段保留用户级值或内置默认值。`scoped_agents` 只能出现在用户级文件；项目级文件只要含 `scoped_agents` 表，即使表为空，也会使整份配置加载失败。
+
+| 字段 | 类型 | 默认值 | 取值与校验 |
+| --- | --- | --- | --- |
+| `version` | integer | `1` | 可省略；出现时只能是整数 `1` |
+| `execution.max_tasks_per_call` | integer | `8` | `1..8`；限制一次 `Agent` 调用的任务数，工具本身也最多接受 8 项 |
+| `execution.max_concurrency` | integer | `4` | `1..8`；所有 `Agent` 调用共享的并发上限，其余任务排队 |
+| `execution.task_timeout_sec` | integer | `900` | `1..86400`，单位为秒；任务执行超时限制 |
+| `execution.agent_scope` | string | `"user"` | 只能是 `"user"`、`"project"`、`"both"`；控制自定义 agent 的发现层级，内置 agent 始终保留 |
+| `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前是否请求确认；`false` 不绕过项目信任或 `agent_scope` |
+| `scoped_agents.enabled` | string[] | 未设置 | 仅用户级；元素必须是非空字符串，解析时 trim 并去重 |
+
+`agent_scope` 的三个值含义如下：
+
+- `"user"`：加载内置 agent 和用户级自定义 agent，不加载项目级定义。
+- `"project"`：加载内置 agent 和受信任项目级自定义 agent，不加载用户级定义。
+- `"both"`：依次加载内置、用户级和受信任项目级定义。
+
+`scoped_agents.enabled` 的省略、空数组和名单语义不同：
+
+- 省略 `enabled`，包括省略整个 `[scoped_agents]` 表：启用所有已发现的 agent_type。
+- `enabled = []`：禁用所有 agent_type；定义仍可在 `/agents` 诊断中出现。
+- `enabled = ["coder", "explore"]`：只启用名单中的类型。名单可以保留暂时未发现的名称，这些名称不会凭空创建定义。
+- 新建和 resume 都检查启用状态。仅保存新名单不会取消已经运行的任务；但用于应用名单的 `/reload` 会取消所有排队和运行中的任务，因此重载前必须等待这些任务结束。
+
+完整示例：
+
+```toml
+version = 1
+
+[execution]
+max_tasks_per_call = 8
+max_concurrency = 4
+task_timeout_sec = 900
+agent_scope = "user"
+confirm_project_agents = true
+
+[scoped_agents]
+# 省略 enabled 表示全部启用；enabled = [] 表示全部禁用。
+# enabled = ["coder", "explore", "reviewer", "documentalist", "generalist"]
+```
+
+## 4. model_pool.toml
+
+模型池不设置顶层 `version`。顶层只允许 `models` 表；空文件、没有 `models` 或空的 `models` 表都是合法的空池。每个 `models` 子表表示一个精确 `model + thinking` 组合。
+
+| 字段 | 类型 | 必填 | 默认值与校验 |
+| --- | --- | --- | --- |
+| `model` | string | 是 | 完整、非空、已 trim 且无换行/NUL 的 `provider/modelId`；必须有非空 provider 和 modelId，modelId 内可以继续含 `/` |
+| `thinking` | string | 是 | 只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一；成为候选时还须 Pi 运行时支持 |
+| `difficulty` | string | 是 | 只能是 `L0`、`L1`、`L2`、`L3` |
+| `label` | string | 是 | 非空、已 trim 且无换行/NUL；必须等于表键和下述派生 label |
+| `signature_capabilities` | string[] | 否 | 默认 `[]`；每项必须是非空、已 trim 且无换行/NUL 的字符串；空数组合法 |
+| `modalities` | string[] | 否 | 默认 `["text"]`；字符串项遵循同样的非空、trim、无换行/NUL 校验；运行目录展示它与运行时输入模态的交集 |
+
+表键、`label` 和派生 label 必须完全一致。派生时只移除完整 `model` 的第一个 `provider/` 前缀，再在剩余 modelId 后拼接 `-` 和 thinking。例如：
+
+```text
+model = "provider-a/org/small-model"
+thinking = "low"
+表键与 label = "org/small-model-low"
+```
+
+同一基础模型可以配置多个 thinking，但合并后的精确 `model + thinking` 必须唯一，label 也必须唯一。条目只允许上表六个字段；未知顶层字段或条目字段都会使整份配置原子失败。`billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 等旧字段同样无效。
+
+示例：
+
+```toml
+[models."k3.1-pro-high"]
+model = "kimi-coding/k3.1-pro"
+thinking = "high"
+difficulty = "L2"
+label = "k3.1-pro-high"
+modalities = ["text", "image"]
+signature_capabilities = ["图片识别"]
+```
+
+运行时读取模型池时，可选数组采用上表默认值。配置助手生成模型池时采用更严格的预填规则：`modalities` 复制该模型完整的 Pi 运行时输入模态，`signature_capabilities` 只从 `model-capabilities.toml` 读取。
+
+### 用户级与项目级合并
+
+扩展先读取用户级模型池，再读取受信任项目级模型池：
+
+- 项目条目使用不同 label 时，作为新条目加入。
+- 项目条目与用户条目具有相同 label，且 `model + thinking` 也相同时，项目条目整体覆盖用户条目。
+- 相同 label 对应不同 `model + thinking` 时，合并失败，不会静默改名或覆盖。
+- 合并后再次检查精确 `model + thinking` 唯一性。
+- 任一运行配置文件无法读取、TOML 非法或校验失败时，整次加载原子失败，没有新建或 resume 候选。
+
+### 非空池、空池与 scope
+
+非空池指合并后存在任何有效配置条目，不是指当前一定有可执行候选。此时新建候选是“Pi 运行时可用模型 ∩ scopedModels 允许的基础模型 ∩ 已配置精确 `model + thinking`”。条目超出 scope、模型不可用或 thinking 不受支持时，它只是孤立配置，不触发主 Agent 回退。
+
+空池只允许符合条件的主 Agent 精确组合回退：当前主模型和 thinking 都存在，模型运行时可用且在 scope 内，并且 Pi 支持该 thinking。回退没有配置的难度或标志性能力。
+
+## 5. model-candidates.toml：候选排除辅助文件
+
+此文件只由配置助手读取，用户手动维护，路径是 `<agent-dir>/sharp-agents/model-candidates.toml`。配置助手不会创建或修改它。
+
+| 字段 | 类型 | 默认值 | 匹配规则 |
+| --- | --- | --- | --- |
+| `excluded_models` | string[] | `[]` | 对完整 `provider/modelId` 做精确匹配 |
+| `excluded_prefixes` | string[] | `[]` | 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配 |
+
+文件不存在表示没有排除项，省略的字段按 `[]` 处理。一个模型命中任一规则就排除；同时命中多条规则时，在排除统计中只计一次。非法 TOML、字段类型错误或读取失败会阻止配置助手写入模型池。
+
+```toml
+excluded_models = ["provider-a/model-one"]
+excluded_prefixes = ["provider-b/", "provider-a/internal-"]
+```
+
+排除文件不限制扩展运行时，也不改变 scope。配置助手展示所有运行时模型中未被排除的候选，因此可以展示和配置 scope 外模型；若用户不另行调整 scope，实际委派仍会拒绝这些模型。
+
+## 6. model-capabilities.toml：模型特色辅助文件
+
+此文件只由配置助手读取，用户手动维护，固定路径是 `<agent-dir>/sharp-agents/model-capabilities.toml`。配置助手不会在全量重建时创建、改写或删除它。扩展运行时代码不直接读取它，更不会根据它自动分类任务或切换模型。
+
+格式示例：
+
+```toml
+[models."kimi-coding/k3.1-pro"]
+signature_capabilities = ["图片识别"]
+```
+
+严格规则如下：
+
+- 顶层只能有 `models` 表，每个模型条目必须是表，必须包含 `signature_capabilities`，且不能含其他字段。
+- 表键必须是完整、大小写敏感的 `provider/modelId`。不能按 label、裸 modelId、显示名称、模型简写或 `model + thinking` 匹配。
+- 同一模型的所有 thinking 条目继承同一个数组。
+- `signature_capabilities` 必须是字符串数组，空数组合法；每项必须非空、已经 trim，并且不含换行或 NUL。
+- 文件不存在、模型没有条目或条目为 `[]`，都表示生成模型池时该模型的能力为 `[]`。
+- 非法 TOML、未知字段、非完整模型表键、错误类型、非法字符串或读取失败都会使配置助手停止，不得写入 `model_pool.toml`。
+
+配置助手展示应用候选排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不再接受手动能力列表，也不从旧模型池继承能力。
+
+需要新增或修改能力时，先手动编辑此文件，再重新调用 `/skill:sharp-write-model-pool`。该 skill 全量重建 `model_pool.toml`，未列入新目标的旧组合会在确认后删除；它保留备份、差异确认、原子写入和写后语义校验。
+
+## 7. 模型池重建与生效
+
+模型池统一通过 `/skill:sharp-write-model-pool` 全量重建，不把该流程当成增量追加。配置助手读取完整 Pi 运行时基础模型目录、两个用户级辅助文件和现有模型池，展示候选、完整草稿与差异，经用户确认后备份并原子写入。现有模型池本身无效时，需要先手动修正，再重新执行配置流程。
+
+写盘后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。模型池只影响新建委派；resume 沿用原模型和 thinking，忽略模型池与空池回退，但仍重新检查运行时可用性、scope 和 thinking 支持。
+
+## 8. scopedModels 与 scopedAgents
+
+`/scoped-models` 是 Pi 内置的交互式命令，用来调整当前模型 scope；默认修改当前会话，在选择器中按 `Ctrl+S` 可保存到 Pi 设置。Pi 的启动参数 `--models` 和设置项 `enabledModels` 也能建立模型 scope。
+
+对扩展而言，空 `scopedModels` 表示不限制基础模型，非空 scope 只按基础模型过滤。scope 条目附带的 `thinkingLevel` 不是新建委派的强度白名单。配置助手不调用 `/scoped-models`，也不会修改它。
+
+`/scoped-agents` 是扩展提供的交互式 TUI 命令，用来编辑用户级 `config.toml` 的 `scoped_agents.enabled`：
+
+- 全部启用时删除 `enabled` 字段。
+- 全部禁用时写入 `enabled = []`。
+- 部分启用时写入名单，并保留名单中暂时未发现的已有名称。
+- 非交互模式不会打开选择器，需要手动编辑用户级文件。
+- 保存只修改磁盘，不修改当前已加载快照，也不会取消任务。执行 `/reload` 后新名单才影响当前会话的新建和 resume，但重载会取消所有排队和运行中的任务；执行前必须等待这些任务结束。
+
+## 9. 自定义 agent Markdown
+
+用户级定义位于 `<agent-dir>/agents/*.md`，项目级定义位于 `<项目>/.pi/agents/*.md`。扩展读取这些目录中直接存在的 `.md` 文件；项目级文件还要求项目受信任，并受 `execution.agent_scope` 控制。
+
+```markdown
+---
+name: explore
+description: 只读探索项目结构并返回调查结果
+tools: read, grep, find, ls
+---
+
+你是项目探索 agent。只读调查指定范围，返回相关文件和未解决问题。
+```
+
+- `name`、`description` 和 frontmatter 后的正文必填且非空。
+- `tools` 可省略，可写逗号分隔字符串或字符串数组。省略表示沿用子进程 Pi 的默认工具，不是继承父会话当前活动工具。
+- `model`、`thinking`、`thinkingLevel` 即使出现也会被忽略并记录诊断；实际模型与强度只能来自 `Agent` 调用参数。
+- 同名覆盖顺序是内置、用户级、受信任项目级，但 `agent_scope` 决定后两层是否参与发现。
+- 项目级同名覆盖不能扩大前一层工具权限：两层都省略 `tools` 时可以继续省略；两层都显式声明时，项目列表必须是前一层列表的子集；一层省略而另一层显式声明时，拒绝该项目覆盖并保留前层定义。
+- 新的项目级独立类型没有前层定义可比较，仍须通过项目信任、scope 和执行确认。
+- 显式工具列表会排除 `mcp__*`；所有子进程还排除继续委派工具。工具 allowlist 不是操作系统沙箱。
+
+项目级 agent 默认在每次执行前请求确认。`confirm_project_agents = true` 时，如果当前模式无法显示确认界面，项目 agent 不能执行；设为 `false` 只跳过这次确认，不绕过其他限制。

@@ -21,6 +21,7 @@ thinking = "low"
 difficulty = "L1"
 label = "k3.1-pro-low"
 modalities = ["text", "image"]
+signature_capabilities = ["图片识别"]
 
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"

@@ -1,0 +1,107 @@
+---
+name: sharp-help
+description: 提供 pi-sharp-agents 的当前用户帮助，解释 Agent 委派、模型与 agent 选路、resume、配置文件、内置 agent、随包 skill 和斜杠命令；用户询问如何使用、配置、排查或恢复 pi-sharp-agents 时使用。
+disable-model-invocation: false
+---
+
+# pi-sharp-agents 使用帮助
+
+本 skill 面向 pi-sharp-agents 用户，说明当前扩展的使用方法。Pi 会在问题匹配时自动加载它，也可以显式调用：
+
+```text
+/skill:sharp-help
+/skill:sharp-help 如何配置项目级模型池？
+```
+
+回答配置路径、字段、合并规则、scope 或自定义 agent 文件的问题前，先阅读 `references/configuration.md`。回答内置 agent 默认职责、默认工具或随包 skill 的问题前，先阅读 `references/agents-and-skills.md`。问题同时涉及两类内容时，阅读对应的两份文件。
+
+## 委派由谁决策、由谁执行
+
+主 Agent 负责理解需求、拆分独立任务并选择路由。它根据扩展注入的“当前启用的 Agent”“当前可用模型（委派候选）”目录和 routing 规则，为每个新任务明确选择：
+
+- 精确的 `agent_type`；
+- 完整的 `provider/modelId`；
+- 单值 `thinking`；
+- 与用户语言一致的任务标题 `label`；
+- 自包含的任务说明 `prompt`。
+
+`Agent` 工具负责校验这些参数、执行子进程并返回结果。扩展不会根据任务内容自动分类后更换模型，不会省略显式路由参数，也不会在失败后自动替换模型、重试或升级难度。
+
+修改任务默认按 `explore`、专业实现 agent、`reviewer` 的顺序执行；纯读取、检索、解释和调研只进行只读委派。文档撰写、修改、重构和审校交给 `documentalist`，源代码、测试和运行配置交给 `coder`，没有更合适的专业类型时才使用 `generalist`。子 agent 不得继续委派。
+
+## 新建委派的模型候选
+
+合并后的 `model_pool.toml` 含任何有效配置条目时，新建候选必须同时满足三个条件：
+
+1. 基础模型位于 Pi 当前运行时可用列表；
+2. 基础模型被当前 `scopedModels` 允许；
+3. 精确的 `model + thinking` 已配置，且 Pi 运行时支持该 thinking。
+
+空 scope 表示不限制基础模型。非空 scope 也只限制基础模型，scope 条目附带的 `thinkingLevel` 不是委派的 thinking 白名单。只要模型池含配置条目，即使其中暂时没有可执行候选，也不会启用主 Agent 回退。
+
+合并后的模型池确实为空时，才可能使用主 Agent 回退。唯一候选是当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel`，并且该模型仍须运行时可用、位于 scope 内、支持该强度。目录以 `source=main-agent-fallback` 标记它；它没有用户配置的 `difficulty` 或 `signature_capabilities`，不能改用主 Agent 的其他强度。
+
+扩展另注入“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”。该目录不受 scope 和模型池限制，只用于配置候选展示，不是可执行委派目录。
+
+## 难度、标志性能力与硬限制
+
+`difficulty` 描述任务，不描述模型规模，也不等于 thinking：
+
+| 值 | 含义 |
+| --- | --- |
+| `L0` | 简单信息检索、日志筛选与统计、文本翻译等不太依赖思考能力的任务 |
+| `L1` | 风险低、规则明确或实现路径清晰的工程任务 |
+| `L2` | 需要较强推理、综合分析或架构判断的任务 |
+| `L3` | 极高难度或极高风险的任务 |
+
+普通路由优先同难度组合，没有同档时才向更高难度组合兜底，较低难度组合不能越级承接较高难度任务。
+
+`signature_capabilities` 只记录图片识别等确有区分度的标记，不是普通任务类型清单。任务需要某项标志性能力时，先筛选能覆盖该需求的组合。高难度组合可以下沉承接低难度任务，例如 `difficulty=L2` 且有“图片识别”的组合可以承接 `L0` 图片任务；低难度组合不能凭标记承接高难度任务。
+
+目录中的 `modalities` 是模型池配置与 Pi 运行时输入模态的交集，`thinking_supported` 是运行时支持范围。能力和难度选路不能绕过 scope、模态、thinking 支持、精确配置或 agent 启用状态等硬限制。
+
+## 新建与 resume
+
+新建模式使用 `subagent_arr`。数组可以包含一个任务，也可以包含多个相互独立的任务；同一数组内的任务标题必须唯一。每个任务都必须提供以下字段：
+
+```json
+{
+  "subagent_arr": [
+    {
+      "label": "梳理认证模块",
+      "agent_type": "explore",
+      "prompt": "只读调查认证模块，返回相关文件、入口函数和调用关系。",
+      "model": "provider-a/small-model",
+      "thinking": "low"
+    }
+  ]
+}
+```
+
+这里的 `label` 是任务标题，不是模型池的派生组合 label。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。
+
+resume 每次只恢复一个已经结束的 agent：
+
+```json
+{
+  "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
+  "prompt": "根据最新错误继续修复，并返回本轮改动和验证结果。"
+}
+```
+
+resume 沿用创建时的 agent 定义快照、工具、模型、thinking 和任务标题，只返回本轮新增结果。它忽略模型池条目和空池回退，但重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、工作目录、项目信任和项目 agent 确认。后续修改模型池不会单独阻止 resume，也不会改写旧快照；配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
+
+## 命令与配置入口
+
+| 命令 | 用途 |
+| --- | --- |
+| `/agents` | 在对话中添加一次性诊断，显示配置路径、agent 来源与启停状态、模型候选、scope、运行数量、持久 agent ID 和子会话位置；不是常驻面板 |
+| `/scoped-agents` | 在交互式 TUI 中编辑用户级 `scoped_agents.enabled`；单独保存只写磁盘，不取消任务，执行 `/reload` 后新名单才影响当前会话的新建与 resume |
+| `/scoped-models` | Pi 内置命令，交互调整当前模型 scope；扩展在生成候选和执行校验时使用该 scope |
+| `/reload` | 重新加载扩展及配置快照；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |
+| `/skill:sharp-write-model-pool` | 全量重建用户级模型池；不能在自动选路中代替用户触发 |
+| `/skill:sharp-help` | 显式加载本帮助 |
+
+需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从完整运行时候选中全量重建；它不是增量追加命令。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。
+
+所有路径、运行配置字段、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及四个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。
