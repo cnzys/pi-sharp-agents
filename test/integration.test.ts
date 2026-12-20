@@ -1,0 +1,380 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import {
+	ModelRegistry,
+	ModelRuntime,
+	SessionManager,
+	type ExtensionAPI,
+	type ExtensionToolContext,
+} from "@earendil-works/pi-coding-agent";
+import { discoverAgents } from "../src/agents.ts";
+import { getConfigPaths } from "../src/config.ts";
+import { ExecutionManager } from "../src/execution-manager.ts";
+import { PiProcessExecutor } from "../src/process-executor.ts";
+import { RecordStore } from "../src/record-store.ts";
+import { SessionStore } from "../src/session-store.ts";
+import { createAgentTool } from "../src/tool.ts";
+import type { ConfigSnapshot, ModelEvaluation } from "../src/types.ts";
+import { faux } from "./fixtures/faux-provider.ts";
+
+const RUN_REAL_PI = process.env.SHARP_AGENTS_REAL_PI_TESTS !== "0";
+
+function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
+	return result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+}
+
+test(
+	"real Pi child: create, reload the parent record, and resume with only new output",
+	{ skip: !RUN_REAL_PI, timeout: 120_000 },
+	async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-agents-real-pi-"));
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		const previousChildMarker = process.env.PI_SHARP_AGENTS_SUBAGENT;
+		const previousScript = process.argv[1];
+		let manager: ExecutionManager | undefined;
+		try {
+			const agentDir = path.join(root, "agent");
+			const cwd = path.join(root, "workspace");
+			const parentSessionDir = path.join(root, "parent-sessions");
+			fs.mkdirSync(cwd, { recursive: true });
+			fs.mkdirSync(agentDir, { recursive: true });
+			const fixturePath = fileURLToPath(new URL("./fixtures/faux-provider.ts", import.meta.url));
+			const calibratePath = fileURLToPath(new URL("./fixtures/model-calibrate.ts", import.meta.url));
+			const extensions = [fixturePath, calibratePath];
+			fs.writeFileSync(path.join(agentDir, "settings.json"), `${JSON.stringify({ extensions }, null, 2)}\n`);
+			fs.mkdirSync(path.join(agentDir, "agents"), { recursive: true });
+			fs.writeFileSync(
+				path.join(agentDir, "agents", "marker.md"),
+				"---\nname: marker\ndescription: marker test agent\ntools: read\n---\n\nUNIQUE_AGENT_ADDENDUM\n",
+			);
+			const calibrationFile = path.join(agentDir, "model-calibrate", "model-a.md");
+			fs.mkdirSync(path.dirname(calibrationFile), { recursive: true });
+			fs.writeFileSync(calibrationFile, "SUBAGENT_CALIBRATION_V1\n");
+			fs.writeFileSync(path.join(agentDir, "model-calibrate", "main-model.md"), "MAIN_CALIBRATION\n");
+			process.env.PI_CODING_AGENT_DIR = agentDir;
+			delete process.env.PI_SHARP_AGENTS_SUBAGENT;
+			const packageEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+			process.argv[1] = path.join(path.dirname(packageEntry), "bundle", "cli.js");
+
+			const runtime = await ModelRuntime.create({
+				authPath: path.join(agentDir, "auth.json"),
+				modelsPath: null,
+				refreshOnCreate: false,
+			});
+			const models = new ModelRegistry(runtime);
+			models.registerProvider(faux.provider);
+			// Native providers start with a synchronous catalog and an asynchronous
+			// authentication snapshot. Wait for the same refresh used by Pi startup.
+			await models.refresh({ allowNetwork: false });
+			assert.ok(models.getAvailable().some((model) => model.provider === "sharp-test" && model.id === "model-a"));
+
+			const paths = getConfigPaths(cwd, agentDir);
+			const config: ConfigSnapshot = {
+				version: 1,
+				execution: {
+					maxTasksPerCall: 8,
+					maxConcurrency: 2,
+					taskTimeoutSec: 30,
+					agentScope: "user",
+					confirmProjectAgents: true,
+				},
+				paths,
+			};
+			const registry = discoverAgents(config, { projectTrusted: false });
+			let activeRegistry = registry;
+			const sessions = new SessionStore(paths.storageRoot);
+			const records = new RecordStore(sessions);
+			const parent = SessionManager.create(cwd, parentSessionDir, { id: "parent-test" });
+			parent.appendMessage({ role: "user", content: "parent conversation", timestamp: Date.now() });
+			const parentFile = parent.getSessionFile();
+			assert.ok(parentFile);
+			const fakePi = {
+				appendEntry: (customType: string, data?: unknown) => {
+					parent.appendCustomEntry(customType, data);
+				},
+			} as unknown as ExtensionAPI;
+			const ctx = {
+				cwd,
+				sessionManager: parent,
+				modelRegistry: models,
+				scopedModels: [],
+				hasUI: false,
+				isProjectTrusted: () => false,
+				ui: { confirm: async () => false },
+			} as unknown as ExtensionToolContext;
+			manager = new ExecutionManager(new PiProcessExecutor(), records, 2);
+			const tool = createAgentTool({
+				pi: fakePi,
+				records,
+				manager,
+				getConfig: () => config,
+				getConfigError: () => undefined,
+				getRegistry: () => activeRegistry,
+				getEvaluations: () => ({}),
+			});
+
+			const created = await tool.execute(
+				"create-call",
+				{
+					subagent_arr: [
+						{
+							aid: "first",
+							agent_type: "marker",
+							prompt: "Remember ALPHA and answer with the local marker.",
+							model: "sharp-test/model-a",
+							thinking: "low",
+						},
+					],
+				},
+				undefined,
+				undefined,
+				ctx,
+			);
+			assert.equal(created.details.results[0]?.status, "completed", textOf(created));
+			assert.match(textOf(created), /users=1/);
+			assert.match(textOf(created), /UNIQUE_AGENT_ADDENDUM/);
+			assert.doesNotMatch(textOf(created), /MAIN_CALIBRATION/);
+			assert.match(textOf(created), /SUBAGENT_CALIBRATION_V1/);
+			const agentId = created.details.results[0]?.agentId;
+			assert.ok(agentId);
+			const persistedRecord = records.get(agentId);
+			assert.ok(persistedRecord?.sessionFile && fs.existsSync(persistedRecord.sessionFile));
+
+			fs.writeFileSync(calibrationFile, "SUBAGENT_CALIBRATION_V2\n");
+			fs.writeFileSync(
+				path.join(agentDir, "agents", "marker.md"),
+				"---\nname: marker\ndescription: changed marker agent\ntools: read\n---\n\nCHANGED_AGENT_DEFINITION\n",
+			);
+			activeRegistry = discoverAgents(config, { projectTrusted: false });
+
+			const reopened = SessionManager.open(parentFile, parentSessionDir, cwd);
+			const reopenedRecords = new RecordStore(sessions);
+			const reopenedCtx = { ...ctx, sessionManager: reopened } as ExtensionToolContext;
+			reopenedRecords.rebuild(reopenedCtx);
+			assert.ok(reopenedRecords.get(agentId));
+			const reopenedPi = {
+				appendEntry: (customType: string, data?: unknown) => {
+					reopened.appendCustomEntry(customType, data);
+				},
+			} as unknown as ExtensionAPI;
+			manager = new ExecutionManager(new PiProcessExecutor(), reopenedRecords, 2);
+			const resumedTool = createAgentTool({
+				pi: reopenedPi,
+				records: reopenedRecords,
+				manager,
+				getConfig: () => config,
+				getConfigError: () => undefined,
+				getRegistry: () => activeRegistry,
+				getEvaluations: () => ({}),
+			});
+			const resumed = await resumedTool.execute(
+				"resume-call",
+				{ resume: agentId, prompt: "Continue and report the current user-message count." },
+				undefined,
+				undefined,
+				reopenedCtx,
+			);
+			const resumeRun = resumed.details.results[0];
+			assert.equal(resumeRun?.status, "completed", textOf(resumed));
+			assert.equal(resumeRun?.agentId, agentId);
+			assert.equal(resumeRun?.runIndex, 2);
+			assert.match(resumeRun?.output ?? "", /users=2/);
+			assert.doesNotMatch(resumeRun?.output ?? "", /users=1/);
+			assert.match(resumeRun?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
+			assert.doesNotMatch(resumeRun?.output ?? "", /MAIN_CALIBRATION/);
+			assert.match(resumeRun?.output ?? "", /SUBAGENT_CALIBRATION_V2/);
+			assert.doesNotMatch(resumeRun?.output ?? "", /SUBAGENT_CALIBRATION_V1/);
+			assert.ok(resumed.usage && resumed.usage.output > 0);
+
+			fs.writeFileSync(calibrationFile, "  \n");
+			const third = await resumedTool.execute(
+				"third-resume-call",
+				{ resume: agentId, prompt: "Continue once more after the calibration change." },
+				undefined,
+				undefined,
+				reopenedCtx,
+			);
+			assert.equal(third.details.results[0]?.status, "completed", textOf(third));
+			assert.equal(third.details.results[0]?.runIndex, 3);
+			assert.match(third.details.results[0]?.output ?? "", /users=3/);
+			assert.match(third.details.results[0]?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
+			assert.doesNotMatch(third.details.results[0]?.output ?? "", /SUBAGENT_CALIBRATION/);
+			assert.doesNotMatch(third.details.results[0]?.output ?? "", /MAIN_CALIBRATION/);
+
+			const originalSessionFile = reopenedRecords.get(agentId)?.sessionFile;
+			assert.ok(originalSessionFile);
+			const originalSessionBeforeFork = fs.readFileSync(originalSessionFile, "utf8");
+			const forkedParent = SessionManager.forkFrom(
+				parentFile,
+				cwd,
+				path.join(root, "forked-parent-sessions"),
+				{ id: "parent-fork" },
+			);
+			const forkedRecords = new RecordStore(sessions);
+			const forkedCtx = { ...reopenedCtx, sessionManager: forkedParent } as ExtensionToolContext;
+			forkedRecords.rebuild(forkedCtx);
+			const forkedPi = {
+				appendEntry: (customType: string, data?: unknown) => {
+					forkedParent.appendCustomEntry(customType, data);
+				},
+			} as unknown as ExtensionAPI;
+			manager = new ExecutionManager(new PiProcessExecutor(), forkedRecords, 2);
+			const forkedTool = createAgentTool({
+				pi: forkedPi,
+				records: forkedRecords,
+				manager,
+				getConfig: () => config,
+				getConfigError: () => undefined,
+				getRegistry: () => activeRegistry,
+				getEvaluations: () => ({}),
+			});
+			const branched = await forkedTool.execute(
+				"fork-resume-call",
+				{ resume: agentId, prompt: "Continue independently on the forked parent branch." },
+				undefined,
+				undefined,
+				forkedCtx,
+			);
+			const branchedRun = branched.details.results[0];
+			assert.equal(branchedRun?.status, "completed", textOf(branched));
+			assert.ok(branchedRun?.agentId && branchedRun.agentId !== agentId);
+			assert.equal(branchedRun?.runIndex, 4);
+			assert.match(branchedRun?.output ?? "", /users=4/);
+			const clonedRecord = forkedRecords.get(branchedRun.agentId);
+			assert.equal(clonedRecord?.sourceAgentId, agentId);
+			assert.equal(clonedRecord?.ownerParentSessionId, "parent-fork");
+			assert.ok(clonedRecord?.sessionFile && clonedRecord.sessionFile !== originalSessionFile);
+			assert.equal(fs.readFileSync(originalSessionFile, "utf8"), originalSessionBeforeFork);
+			assert.equal(reopenedRecords.get(agentId)?.runCount, 3);
+
+			const mixed = await resumedTool.execute(
+				"mixed-parallel-call",
+				{
+					subagent_arr: [
+						{
+							aid: "valid",
+							agent_type: "marker",
+							prompt: "Complete the valid side of the parallel call.",
+							model: "sharp-test/model-a",
+							thinking: "low",
+						},
+						{
+							aid: "invalid",
+							agent_type: "explore",
+							prompt: "This must not start.",
+							model: "sharp-test/missing",
+							thinking: "low",
+						},
+					],
+				},
+				undefined,
+				undefined,
+				reopenedCtx,
+			);
+			assert.equal(mixed.details.results[0]?.status, "completed", textOf(mixed));
+			assert.match(mixed.details.results[0]?.output ?? "", /CHANGED_AGENT_DEFINITION/);
+			assert.equal(mixed.details.results[1]?.status, "failed");
+			assert.equal(mixed.details.results[1]?.error?.kind, "model_unavailable");
+
+			const validationManager = new ExecutionManager(new PiProcessExecutor(), reopenedRecords, 2);
+			const disabledTool = createAgentTool({
+				pi: reopenedPi,
+				records: reopenedRecords,
+				manager: validationManager,
+				getConfig: () => ({ ...config, scopedAgents: [] }),
+				getConfigError: () => undefined,
+				getRegistry: () => activeRegistry,
+				getEvaluations: () => ({}),
+			});
+			const disabledCreate = await disabledTool.execute(
+				"disabled-create",
+				{
+					subagent_arr: [
+						{ agent_type: "marker", prompt: "Do not start", model: "sharp-test/model-a", thinking: "low" },
+					],
+				},
+				undefined,
+				undefined,
+				reopenedCtx,
+			);
+			assert.equal(disabledCreate.details.results[0]?.error?.kind, "agent_disabled");
+			const disabledResume = await disabledTool.execute(
+				"disabled-resume",
+				{ resume: agentId, prompt: "Do not bypass the disabled type" },
+				undefined,
+				undefined,
+				reopenedCtx,
+			);
+			assert.equal(disabledResume.details.results[0]?.error?.kind, "agent_disabled");
+			assert.equal(reopenedRecords.get(agentId)?.runCount, 3);
+
+			const outOfScopeCtx = {
+				...reopenedCtx,
+				scopedModels: [{ model: { ...faux.models[0], provider: "other", id: "other" } }],
+			} as ExtensionToolContext;
+			const scopedTool = createAgentTool({
+				pi: reopenedPi,
+				records: reopenedRecords,
+				manager: validationManager,
+				getConfig: () => config,
+				getConfigError: () => undefined,
+				getRegistry: () => activeRegistry,
+				getEvaluations: () => ({}),
+			});
+			const outOfScope = await scopedTool.execute(
+				"out-of-scope-resume",
+				{ resume: agentId, prompt: "Do not bypass scoped models" },
+				undefined,
+				undefined,
+				outOfScopeCtx,
+			);
+			assert.equal(outOfScope.details.results[0]?.error?.kind, "model_unavailable");
+			assert.equal(validationManager.activeCount(), 0);
+
+			const changedEvaluation: ModelEvaluation = {
+				billingType: "local",
+				size: "small",
+				modalities: ["text"],
+				difficulties: ["L1"],
+				strengths: [],
+				excludedTasks: [],
+				thinkingLevels: ["high"],
+				notes: "This new restriction must not rewrite an existing resume snapshot",
+			};
+			const evaluationTool = createAgentTool({
+				pi: reopenedPi,
+				records: reopenedRecords,
+				manager: validationManager,
+				getConfig: () => config,
+				getConfigError: () => undefined,
+				getRegistry: () => activeRegistry,
+				getEvaluations: () => ({ "sharp-test/model-a": changedEvaluation }),
+			});
+			const resumedWithChangedEvaluation = await evaluationTool.execute(
+				"changed-evaluation-resume",
+				{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot." },
+				undefined,
+				undefined,
+				reopenedCtx,
+			);
+			assert.equal(resumedWithChangedEvaluation.details.results[0]?.status, "completed", textOf(resumedWithChangedEvaluation));
+			assert.equal(resumedWithChangedEvaluation.details.results[0]?.runIndex, 4);
+			assert.equal(resumedWithChangedEvaluation.details.results[0]?.requestedThinking, "low");
+			assert.match(resumedWithChangedEvaluation.details.results[0]?.output ?? "", /users=4/);
+			manager = validationManager;
+		} finally {
+			await manager?.cancelAll();
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+			if (previousChildMarker === undefined) delete process.env.PI_SHARP_AGENTS_SUBAGENT;
+			else process.env.PI_SHARP_AGENTS_SUBAGENT = previousChildMarker;
+			if (previousScript === undefined) process.argv.splice(1, 1);
+			else process.argv[1] = previousScript;
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	},
+);

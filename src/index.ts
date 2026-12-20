@@ -1,0 +1,111 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { discoverAgents } from "./agents.ts";
+import { getConfigPaths, loadConfiguration } from "./config.ts";
+import { SUBAGENT_ENV } from "./constants.ts";
+import { registerDiagnosticsCommand, type DiagnosticsState } from "./diagnostics.ts";
+import { ExecutionManager } from "./execution-manager.ts";
+import { PiProcessExecutor } from "./process-executor.ts";
+import { RecordStore } from "./record-store.ts";
+import { buildRoutingSection } from "./routing-context.ts";
+import { runScopedAgentsCommand } from "./scoped-agents.ts";
+import { SessionStore } from "./session-store.ts";
+import { createAgentTool } from "./tool.ts";
+import type { AgentRegistry, ConfigSnapshot, ModelEvaluation } from "./types.ts";
+
+const EMPTY_REGISTRY: AgentRegistry = { agents: new Map(), diagnostics: [] };
+
+export default function sharpAgents(pi: ExtensionAPI): void {
+	// Only this extension is suppressed. Other extensions, including pi-model-calibrate,
+	// still load normally in the child process.
+	if (process.env[SUBAGENT_ENV] === "1") return;
+
+	let config: ConfigSnapshot | undefined;
+	let configError: string | undefined;
+	let evaluations: Record<string, ModelEvaluation> = {};
+	let registry: AgentRegistry = EMPTY_REGISTRY;
+	let records: RecordStore | undefined;
+	let manager: ExecutionManager | undefined;
+	let toolRegistered = false;
+
+	const initialize = (ctx: ExtensionContext) => {
+		const loaded = loadConfiguration(ctx.cwd, { projectTrusted: ctx.isProjectTrusted() });
+		configError = loaded.error;
+		if (loaded.snapshot) {
+			config = loaded.snapshot;
+			evaluations = loaded.evaluations;
+			registry = discoverAgents(config, { projectTrusted: ctx.isProjectTrusted() });
+		} else {
+			evaluations = {};
+			registry = EMPTY_REGISTRY;
+		}
+
+		// A valid storage path is independent of TOML execution settings. Use the
+		// conventional location for read-only diagnostics after a config failure.
+		const storageRoot = config?.paths.storageRoot ?? getConfigPaths(ctx.cwd).storageRoot;
+		records = new RecordStore(new SessionStore(storageRoot));
+		records.rebuild(ctx);
+		manager = new ExecutionManager(
+			new PiProcessExecutor(),
+			records,
+			config?.execution.maxConcurrency ?? 1,
+		);
+
+		if (!toolRegistered && records && manager) {
+			const activeRecords = records;
+			const activeManager = manager;
+			pi.registerTool(
+				createAgentTool({
+					pi,
+					records: activeRecords,
+					manager: activeManager,
+					getConfig: () => config,
+					getConfigError: () => configError,
+					getRegistry: () => registry,
+					getEvaluations: () => evaluations,
+				}),
+			);
+			toolRegistered = true;
+		}
+	};
+
+	pi.on("session_start", async (_event, ctx) => {
+		initialize(ctx);
+	});
+
+	pi.on("session_tree", async (_event, ctx) => {
+		records?.rebuild(ctx);
+	});
+
+	pi.on("before_agent_start", async (event, ctx) => {
+		const section = config && !configError
+			? buildRoutingSection(config, registry, ctx, evaluations)
+			: `# Sharp Agents\n\nThe Agent tool is unavailable because configuration failed: ${configError ?? "not initialized"}`;
+		event.systemPromptOptions.sections.sharp_agents = section;
+	});
+
+	pi.on("session_shutdown", async () => {
+		await manager?.cancelAll();
+	});
+
+	pi.registerCommand("scoped-agents", {
+		description: "Edit the global agent_type enable list; run /reload afterwards to apply it",
+		handler: async (_args, ctx) => {
+			if (!config) {
+				ctx.ui.notify(`Sharp Agents is not configured: ${configError ?? "not initialized"}`, "error");
+				return;
+			}
+			await runScopedAgentsCommand(ctx, config, registry);
+		},
+	});
+
+	registerDiagnosticsCommand(pi, (): DiagnosticsState => ({
+		...(config ? { config } : {}),
+		...(configError ? { configError } : {}),
+		registry,
+		evaluations,
+		records: records?.all() ?? [],
+		recordDiagnostics: records?.diagnostics ?? [],
+		activeCount: manager?.activeCount() ?? 0,
+		queuedCount: manager?.queuedCount() ?? 0,
+	}));
+}

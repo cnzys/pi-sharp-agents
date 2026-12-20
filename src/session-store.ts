@@ -1,0 +1,214 @@
+import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { RECORD_VERSION } from "./constants.ts";
+import type { AgentDefinition, AgentRecord, AgentSnapshot, ThinkingLevel } from "./types.ts";
+
+const SESSION_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+const BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+function encodeBase32(value: number, length: number): string {
+	let result = "";
+	for (let index = 0; index < length; index++) {
+		result = BASE32[value % 32] + result;
+		value = Math.floor(value / 32);
+	}
+	return result;
+}
+
+/** Generate a sortable, CLI-safe agent ID without adding a runtime dependency. */
+export function newAgentId(now = Date.now()): string {
+	const random = randomBytes(12);
+	let value = 0n;
+	for (const byte of random) value = (value << 8n) | BigInt(byte);
+	let suffix = "";
+	for (let index = 0; index < 16; index++) {
+		suffix = BASE32[Number(value % 32n)] + suffix;
+		value /= 32n;
+	}
+	return `agent-${encodeBase32(now, 10)}${suffix}`;
+}
+
+export function assertStorageId(value: string, label: string): void {
+	if (!SESSION_ID_PATTERN.test(value)) throw new Error(`${label} contains unsupported characters: ${value}`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requireString(value: unknown, field: string): string {
+	if (typeof value !== "string" || value.length === 0) throw new Error(`Invalid agent record: ${field} is missing`);
+	return value;
+}
+
+export function validateAgentRecord(value: unknown, expectedPath?: string): AgentRecord {
+	if (!isRecord(value)) throw new Error("Invalid agent record: expected an object");
+	if (value.version !== RECORD_VERSION) throw new Error(`Unsupported agent record version: ${String(value.version)}`);
+	const record = value as unknown as AgentRecord;
+	requireString(record.id, "id");
+	assertStorageId(record.id, "agent ID");
+	requireString(record.ownerParentSessionId, "ownerParentSessionId");
+	assertStorageId(record.ownerParentSessionId, "parent session ID");
+	requireString(record.agentType, "agentType");
+	requireString(record.requestedModel, "requestedModel");
+	requireString(record.requestedThinking, "requestedThinking");
+	requireString(record.cwd, "cwd");
+	requireString(record.snapshotPath, "snapshotPath");
+	requireString(record.recordPath, "recordPath");
+	requireString(record.sessionDir, "sessionDir");
+	if (!Number.isInteger(record.runCount) || record.runCount < 0) throw new Error("Invalid agent record: runCount");
+	if (!Array.isArray(record.runs)) throw new Error("Invalid agent record: runs");
+	if (!isRecord(record.agentSnapshot)) throw new Error("Invalid agent record: agentSnapshot");
+	requireString(record.agentSnapshot.systemPrompt, "agentSnapshot.systemPrompt");
+	if (expectedPath && path.resolve(record.recordPath) !== path.resolve(expectedPath)) {
+		throw new Error("Invalid agent record: recordPath does not match its storage location");
+	}
+	return record;
+}
+
+function atomicWrite(filePath: string, content: string): void {
+	const directory = path.dirname(filePath);
+	fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+	const temporary = path.join(directory, `.${path.basename(filePath)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+	try {
+		fs.writeFileSync(temporary, content, { encoding: "utf8", mode: 0o600 });
+		fs.renameSync(temporary, filePath);
+		try {
+			fs.chmodSync(filePath, 0o600);
+		} catch {
+			// Windows ACLs do not map exactly to POSIX modes.
+		}
+	} finally {
+		try {
+			if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+		} catch {
+			// Preserve the original write error, if any.
+		}
+	}
+}
+
+export function atomicWriteText(filePath: string, content: string): void {
+	atomicWrite(filePath, content);
+}
+
+export interface CreateRecordInput {
+	parentSessionId: string;
+	parentSessionFile?: string;
+	aid: string;
+	definition: AgentDefinition;
+	model: string;
+	thinking: ThinkingLevel;
+	contextWindow?: number;
+	cwd: string;
+	projectTrusted: boolean;
+	id?: string;
+}
+
+export class SessionStore {
+	readonly root: string;
+
+	constructor(root: string) {
+		this.root = path.resolve(root);
+	}
+
+	private agentDirectory(parentSessionId: string, agentId: string): string {
+		assertStorageId(parentSessionId, "parent session ID");
+		assertStorageId(agentId, "agent ID");
+		return path.join(this.root, parentSessionId, "agents", agentId);
+	}
+
+	createRecord(input: CreateRecordInput): AgentRecord {
+		const id = input.id ?? newAgentId();
+		const sessionDir = this.agentDirectory(input.parentSessionId, id);
+		if (fs.existsSync(sessionDir)) throw new Error(`Agent ID collision: ${id}`);
+		fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+		const snapshotPath = path.join(sessionDir, "prompt.md");
+		const recordPath = path.join(sessionDir, "record.json");
+		const snapshot: AgentSnapshot = {
+			name: input.definition.name,
+			description: input.definition.description,
+			...(input.definition.tools ? { tools: [...input.definition.tools] } : {}),
+			systemPrompt: input.definition.systemPrompt,
+			source: input.definition.source,
+			filePath: input.definition.filePath,
+		};
+		atomicWrite(snapshotPath, input.definition.systemPrompt);
+		const record: AgentRecord = {
+			version: RECORD_VERSION,
+			id,
+			ownerParentSessionId: input.parentSessionId,
+			...(input.parentSessionFile ? { ownerParentSessionFile: input.parentSessionFile } : {}),
+			aid: input.aid,
+			agentType: input.definition.name,
+			requestedModel: input.model,
+			requestedThinking: input.thinking,
+			...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
+			cwd: input.cwd,
+			snapshotPath,
+			recordPath,
+			sessionDir,
+			runCount: 0,
+			createdAt: new Date().toISOString(),
+			agentSnapshot: snapshot,
+			runs: [],
+			projectTrusted: input.projectTrusted,
+		};
+		this.saveRecord(record);
+		return record;
+	}
+
+	loadRecord(recordPath: string): AgentRecord {
+		const resolved = path.resolve(recordPath);
+		const relative = path.relative(this.root, resolved);
+		if (relative.startsWith("..") || path.isAbsolute(relative)) {
+			throw new Error("Agent record is outside the sharp-agents storage root");
+		}
+		const parsed: unknown = JSON.parse(fs.readFileSync(resolved, "utf8"));
+		return validateAgentRecord(parsed, resolved);
+	}
+
+	saveRecord(record: AgentRecord): void {
+		validateAgentRecord(record, record.recordPath);
+		atomicWrite(record.recordPath, `${JSON.stringify(record, null, 2)}\n`);
+	}
+
+	cloneForParent(source: AgentRecord, parentSessionId: string, parentSessionFile?: string): AgentRecord {
+		if (!fs.existsSync(source.snapshotPath)) throw new Error("The immutable agent prompt snapshot is missing");
+		const id = newAgentId();
+		const sessionDir = this.agentDirectory(parentSessionId, id);
+		if (fs.existsSync(sessionDir)) throw new Error(`Agent ID collision: ${id}`);
+		fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+		const snapshotPath = path.join(sessionDir, "prompt.md");
+		const recordPath = path.join(sessionDir, "record.json");
+		fs.copyFileSync(source.snapshotPath, snapshotPath, fs.constants.COPYFILE_EXCL);
+		try {
+			fs.chmodSync(snapshotPath, 0o600);
+		} catch {
+			// Best effort on Windows.
+		}
+		const {
+			sessionFile: _sessionFile,
+			ownerParentSessionFile: _ownerParentSessionFile,
+			...sourceWithoutSession
+		} = source;
+		const record: AgentRecord = {
+			...sourceWithoutSession,
+			id,
+			ownerParentSessionId: parentSessionId,
+			...(parentSessionFile ? { ownerParentSessionFile: parentSessionFile } : {}),
+			snapshotPath,
+			recordPath,
+			sessionDir,
+			createdAt: new Date().toISOString(),
+			agentSnapshot: {
+				...source.agentSnapshot,
+				...(source.agentSnapshot.tools ? { tools: [...source.agentSnapshot.tools] } : {}),
+			},
+			runs: source.runs.map((run) => ({ ...run, activities: [...run.activities] })),
+			sourceAgentId: source.id,
+		};
+		this.saveRecord(record);
+		return record;
+	}
+}

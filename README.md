@@ -1,0 +1,150 @@
+# pi-sharp-agents
+
+pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派独立子任务，并在每次调用中显式选择 agent 类型、精确的 `provider/modelId` 和推理强度。扩展负责校验配置、执行子进程、持久化会话和回收结果，不会静默更换模型或自动升级任务难度。
+
+## 功能
+
+- 支持单个委派，以及一次调用提交多个相互独立的任务并行执行。
+- 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果。
+- 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
+- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围，再合并可选的模型评价信息。
+- 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
+- 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
+- 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
+- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill。
+- 子进程沿用正常扩展发现机制，兼容可选的 pi-model-calibrate。
+
+本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或底部运行时面板。
+
+## 环境与安装
+
+需要 Node.js 22.19 或更高版本，以及与扩展 API 兼容的 Pi。当前开发和测试基线是 Pi 1.10.0。
+
+从本地目录安装：
+
+```bash
+pi install .
+```
+
+开发时可以直接加载入口：
+
+```bash
+pi -e ./src/index.ts
+```
+
+`Agent` 工具名与 pi-subagents 冲突。本扩展以替换 pi-subagents 为目标，不要同时启用两者；安装后可以通过 `pi config` 禁用另一个扩展。
+
+## 配置
+
+用户级配置位于 `getAgentDir()/sharp-agents/`：
+
+```text
+config.toml
+model_evaluation.toml
+```
+
+受信任项目可以在 `.pi/sharp-agents/` 中提供同名文件。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents`。项目级模型评价按精确的 `provider/modelId` 覆盖用户级条目。
+
+从示例开始：
+
+```bash
+mkdir -p ~/.pi/agent/sharp-agents
+cp examples/config.toml ~/.pi/agent/sharp-agents/config.toml
+cp examples/model_evaluation.toml ~/.pi/agent/sharp-agents/model_evaluation.toml
+```
+
+`config.toml` 的默认值如下：
+
+| 字段 | 类型 | 默认值 | 约束 |
+| --- | --- | --- | --- |
+| `version` | integer | `1` | 只接受 `1` |
+| `execution.max_tasks_per_call` | integer | `8` | `1..8` |
+| `execution.max_concurrency` | integer | `4` | `1..8`，所有 `Agent` 调用共享上限 |
+| `execution.task_timeout_sec` | integer | `900` | `1..86400` |
+| `execution.agent_scope` | string | `"user"` | `"user"`、`"project"`、`"both"` |
+| `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前请求确认 |
+| `scoped_agents.enabled` | string[] | 未设置 | 省略表示全部启用；空数组表示全部禁用；只能出现在用户级文件 |
+
+模型评价文件不是模型启用名单。Pi 当前可用且位于 scoped models 内的模型即使没有评价条目，也能进入候选目录。评价条目一旦存在，就必须提供 `billing_type`、`size`、`difficulties` 和 `thinking_levels`；完整示例见 `examples/model_evaluation.toml`。
+
+## Agent 定义
+
+内置定义位于 `resources/agents/`。用户级定义位于 `getAgentDir()/agents/*.md`，项目级定义位于 `.pi/agents/*.md`。同名覆盖顺序是内置、用户级、受信任项目级。
+
+```markdown
+---
+name: explore
+description: 只读探索项目结构并返回压缩后的调查结果
+tools: read, grep, find, ls
+---
+
+你是项目探索 agent。只读调查指定范围，返回相关文件、关键符号、调用关系和未解决问题。
+```
+
+`name`、`description` 和正文必填，`tools` 可选。省略 `tools` 表示使用子进程默认工具。`model`、`thinking` 和 `thinkingLevel` 不会生效；模型和推理强度只能来自 `Agent` 调用。
+
+项目级同名覆盖不能扩大前一层定义的工具权限。两层都省略 `tools` 时可以继续继承；两层都显式声明时，项目列表必须是前一层列表的子集。由于父会话的活动工具不等于子进程默认工具，一层省略而另一层显式声明的非对称覆盖会被保守拒绝。新发现的项目级 agent 仍按项目信任和执行确认流程处理。
+
+## 委派任务
+
+新建模式使用 `subagent_arr`。数组长度为 1 时是单个委派，大于 1 时共享全局限流队列并行执行：
+
+```json
+{
+  "subagent_arr": [
+    {
+      "aid": "inspect-auth",
+      "agent_type": "explore",
+      "prompt": "只读调查认证模块。说明相关文件、入口函数、调用关系和测试位置，不要修改文件。",
+      "model": "provider-a/small-model",
+      "thinking": "low"
+    }
+  ]
+}
+```
+
+每个任务都必须提供 `agent_type`、非空 `prompt`、精确 `model` 和 `thinking`。`aid` 可选，默认是 `task-<序号>`，在一次调用内必须唯一。
+
+恢复模式使用 `resume` 和 `prompt`，每次只恢复一个 agent：
+
+```json
+{
+  "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
+  "prompt": "根据最新类型错误继续修复。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
+}
+```
+
+resume 沿用创建时的 agent、工具、模型和推理强度，但会重新检查当前启用名单、模型可用性、scoped models、Pi 对原推理强度的支持、工作目录和项目信任。后来修改模型评价文件不会改写旧快照，也不会单独阻止 resume。需要改变执行配置时，新建 agent 并传递必要的 handoff。
+
+模型不可用、agent 被禁用、配置损坏、超时或 provider 报错都会作为结构化失败返回。扩展不会自动重试、替换模型或把失败解释为需要升级难度。
+
+## 命令
+
+### `/scoped-agents`
+
+编辑用户级 `config.toml` 中的全局 `scoped_agents.enabled`。选择全部启用时删除该字段，全部禁用时写入空数组，部分启用时保留暂时未发现的已有条目。
+
+保存只修改磁盘，不改变当前会话已经生效的快照。执行 `/reload` 后，新名单才会影响路由目录、新建和 resume。禁用类型不会取消已经运行的任务。
+
+### `/agents`
+
+在对话中添加一次性的文本诊断，包括配置路径、agent 来源和启停状态、模型范围、运行数量、持久 agent ID 和子会话位置。该命令不会打开常驻面板，也不能用于直接消息或脚本编排。
+
+## 持久数据与安全
+
+子会话、不可变提示词快照、运行记录和事件诊断保存在 `getAgentDir()/sharp-agents/sessions/` 下，并按父会话和 agent ID 分目录。普通 `/resume` 不会列出这些私有子会话。
+
+记录会跨 `/reload` 和进程重启保留。本版本不自动清理记录；删除前请确认对应父会话分支不再需要 resume。会话和事件流可能包含敏感代码或用户内容，应限制目录访问并谨慎分享。
+
+子进程拥有当前用户的操作系统权限，不是沙箱。工具 allowlist 只限制工具暴露；显式列表还会排除 `mcp__*`，避免 MCP 工具绕过只读边界。项目级 agent 是仓库控制的提示词，必须同时通过项目信任、配置允许范围和执行确认。不要在不可信仓库中启用项目级 agent。
+
+## 开发与验证
+
+```bash
+npm install
+npm run check
+```
+
+测试包括配置、agent 覆盖、模型目录、并发与取消、持久记录、JSONL 执行器、指标格式，以及使用本地受控 provider 的真实 Pi 子进程集成测试。真实子进程测试默认运行，不访问外部模型服务；需要只跑其他测试时，可以设置 `SHARP_AGENTS_REAL_PI_TESTS=0`。
+
+主要模块位于 `src/`：配置和目录加载与执行管理分离，`tool.ts` 只接受显式路由结果，`execution-manager.ts` 不再根据任务内容改选模型。

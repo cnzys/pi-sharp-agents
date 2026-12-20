@@ -1,0 +1,23 @@
+version = 1
+
+# Entries supplement Pi's runtime model catalog; they do not enable models.
+# Every key is an exact provider/modelId.
+[models."provider-a/small-model"]
+billing_type = "local"
+size = "small"
+modalities = ["text"]
+difficulties = ["L1"]
+strengths = ["信息检索", "日志筛选与统计", "文档编写", "翻译"]
+excluded_tasks = ["方案规划", "代码审查"]
+thinking_levels = ["off", "low", "medium"]
+notes = "适合规则明确、输出结构固定的任务"
+
+[models."provider-a/large-model"]
+billing_type = "plan"
+size = "large"
+modalities = ["text", "image"]
+difficulties = ["L2", "L3"]
+strengths = ["方案规划", "代码审查", "代码实现"]
+excluded_tasks = []
+thinking_levels = ["medium", "high", "max"]
+notes = "用于需要综合推理或图像输入的任务"

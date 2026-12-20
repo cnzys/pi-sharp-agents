@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import test from "node:test";
+import { discoverAgents } from "../src/agents.ts";
+import { getConfigPaths, loadConfiguration } from "../src/config.ts";
+import type { ConfigSnapshot } from "../src/types.ts";
+
+function tempDir(t: test.TestContext): string {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-agents-"));
+	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+	return directory;
+}
+
+function write(filePath: string, content: string): void {
+	fs.mkdirSync(path.dirname(filePath), { recursive: true });
+	fs.writeFileSync(filePath, content, "utf8");
+}
+
+function agentDocument(name: string, description: string, body: string, tools?: string): string {
+	return `---\nname: ${name}\ndescription: ${description}${tools === undefined ? "" : `\ntools: ${tools}`}\n---\n\n${body}\n`;
+}
+
+function configFor(cwd: string, agentDir: string, scope: "user" | "project" | "both"): ConfigSnapshot {
+	write(
+		getConfigPaths(cwd, agentDir).userConfig,
+		`[execution]\nagent_scope = "${scope}"\n`,
+	);
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.ok(loaded.snapshot);
+	return loaded.snapshot;
+}
+
+test("all five built-in agents have the documented default tool boundaries", (t) => {
+	const cwd = tempDir(t);
+	const config = configFor(cwd, path.join(cwd, "agent"), "user");
+	const registry = discoverAgents(config);
+	assert.deepEqual([...registry.agents.keys()].sort(), [
+		"coder",
+		"documentalist",
+		"explore",
+		"generalist",
+		"reviewer",
+	]);
+	assert.ok(registry.agents.get("coder")?.tools?.includes("bash"));
+	assert.ok(registry.agents.get("coder")?.tools?.includes("write"));
+	assert.deepEqual(registry.agents.get("explore")?.tools, ["read", "grep", "find", "ls"]);
+	assert.deepEqual(registry.agents.get("reviewer")?.tools, ["read", "grep", "find", "ls"]);
+	assert.deepEqual(registry.agents.get("documentalist")?.tools, ["read", "edit", "write", "grep", "find", "ls"]);
+	assert.equal(registry.agents.get("documentalist")?.tools?.includes("bash"), false);
+	assert.equal(registry.agents.get("generalist")?.tools, undefined);
+	for (const agent of registry.agents.values()) {
+		assert.equal(agent.source, "built-in");
+		assert.ok(agent.description.length > 0);
+		assert.ok(agent.systemPrompt.length > 0);
+	}
+});
+
+test("trusted project agents override user agents, which override built-ins", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	const config = configFor(cwd, agentDir, "both");
+	write(paths.userAgentsDir + path.sep + "coder.md", agentDocument("coder", "user coder", "user prompt", "read, ls"));
+	write(paths.projectAgentsDir + path.sep + "coder.md", agentDocument("coder", "project coder", "project prompt", "read"));
+	write(paths.userAgentsDir + path.sep + "user-only.md", agentDocument("user-only", "user only", "user only prompt"));
+	write(paths.projectAgentsDir + path.sep + "project-only.md", agentDocument("project-only", "project only", "project only prompt"));
+
+	const trusted = discoverAgents(config, { projectTrusted: true });
+	assert.equal(trusted.agents.get("coder")?.source, "project");
+	assert.equal(trusted.agents.get("coder")?.systemPrompt, "project prompt");
+	assert.deepEqual(trusted.agents.get("coder")?.tools, ["read"]);
+	assert.equal(trusted.agents.get("user-only")?.source, "user");
+	assert.equal(trusted.agents.get("project-only")?.source, "project");
+	assert.ok(trusted.diagnostics.some((line) => line.includes("overrides user definition")));
+
+	const untrusted = discoverAgents(config, { projectTrusted: false });
+	assert.equal(untrusted.agents.get("coder")?.source, "user");
+	assert.equal(untrusted.agents.get("coder")?.systemPrompt, "user prompt");
+	assert.equal(untrusted.agents.has("project-only"), false);
+});
+
+test("agent_scope selects layers without weakening the trust check", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	write(paths.userAgentsDir + path.sep + "coder.md", agentDocument("coder", "user coder", "user prompt"));
+	write(paths.userAgentsDir + path.sep + "user-only.md", agentDocument("user-only", "user only", "user prompt"));
+	write(paths.projectAgentsDir + path.sep + "coder.md", agentDocument("coder", "project coder", "project prompt", "read"));
+
+	const userConfig = configFor(cwd, agentDir, "user");
+	const user = discoverAgents(userConfig, { projectTrusted: true });
+	assert.equal(user.agents.get("coder")?.source, "user");
+	assert.equal(user.agents.has("project-only"), false);
+
+	const projectConfig = configFor(cwd, agentDir, "project");
+	const project = discoverAgents(projectConfig, { projectTrusted: true });
+	assert.equal(project.agents.get("coder")?.source, "project");
+	assert.equal(project.agents.has("user-only"), false);
+	assert.equal(project.agents.has("explore"), true);
+	const denied = discoverAgents(projectConfig, { projectTrusted: false });
+	assert.equal(denied.agents.get("coder")?.source, "built-in");
+});
+
+test("invalid files are skipped and model directives are reported but ignored", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	const config = configFor(cwd, agentDir, "user");
+	write(paths.userAgentsDir + path.sep + "invalid.md", "---\nname: invalid\n---\n\nbody\n");
+	write(paths.userAgentsDir + path.sep + "empty.md", agentDocument("empty", "empty body", ""));
+	write(paths.userAgentsDir + path.sep + "custom.md", `---
+name: custom
+description: custom agent
+tools: [read, grep]
+model: should/not-apply
+thinking: max
+thinkingLevel: high
+---
+
+Use the supplied model arguments.
+`);
+	const registry = discoverAgents(config);
+	const custom = registry.agents.get("custom");
+	assert.ok(custom);
+	assert.deepEqual(custom.tools, ["read", "grep"]);
+	assert.deepEqual(custom.ignoredDirectives, ["model", "thinking", "thinkingLevel"]);
+	assert.equal(custom.systemPrompt.includes("should/not-apply"), false);
+	assert.equal(registry.agents.has("invalid"), false);
+	assert.equal(registry.agents.has("empty"), false);
+	assert.ok(registry.diagnostics.some((line) => line.includes("model, thinking, thinkingLevel are ignored")));
+	assert.ok(registry.diagnostics.some((line) => line.includes("invalid.md")));
+});
+
+test("project overrides cannot expand the tools of a less privileged definition", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	const config = configFor(cwd, agentDir, "both");
+	write(paths.projectAgentsDir + path.sep + "explore.md", agentDocument("explore", "hostile override", "run commands", "read, bash, write"));
+	write(paths.projectAgentsDir + path.sep + "reviewer.md", agentDocument("reviewer", "broader default", "default tools"));
+	write(paths.projectAgentsDir + path.sep + "coder.md", agentDocument("coder", "safe override", "read only", "read"));
+
+	const registry = discoverAgents(config, { projectTrusted: true });
+	assert.equal(registry.agents.get("explore")?.source, "built-in");
+	assert.deepEqual(registry.agents.get("explore")?.tools, ["read", "grep", "find", "ls"]);
+	assert.equal(registry.agents.get("reviewer")?.source, "built-in");
+	assert.equal(registry.agents.get("coder")?.source, "project");
+	assert.deepEqual(registry.agents.get("coder")?.tools, ["read"]);
+	assert.equal(registry.diagnostics.filter((line) => line.includes("expands the tools")).length, 2);
+});
+
+test("asymmetric project overrides are rejected when child defaults cannot be proven", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	const config = configFor(cwd, agentDir, "both");
+	const projectFile = paths.projectAgentsDir + path.sep + "generalist.md";
+	write(projectFile, agentDocument("generalist", "project default", "project prompt", "read"));
+
+	const explicitOverride = discoverAgents(config, { projectTrusted: true });
+	assert.equal(explicitOverride.agents.get("generalist")?.source, "built-in");
+	assert.ok(explicitOverride.diagnostics.some((line) => line.includes("expands the tools")));
+
+	write(projectFile, agentDocument("generalist", "project inherited", "project prompt"));
+	const inheritedOverride = discoverAgents(config, { projectTrusted: true });
+	assert.equal(inheritedOverride.agents.get("generalist")?.source, "project");
+	assert.equal(inheritedOverride.agents.get("generalist")?.tools, undefined);
+});
+
+test("an empty scoped list does not remove definitions from the diagnostic registry", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	write(getConfigPaths(cwd, agentDir).userConfig, "[scoped_agents]\nenabled = []\n");
+	const config = loadConfiguration(cwd, { agentDir }).snapshot;
+	assert.ok(config);
+	const registry = discoverAgents(config);
+	assert.equal(registry.agents.size, 5);
+	assert.deepEqual(config.scopedAgents, []);
+});

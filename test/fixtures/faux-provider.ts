@@ -1,0 +1,86 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+	type FauxResponseFactory,
+	fauxAssistantMessage,
+	fauxProvider,
+	fauxToolCall,
+	getCurrentSystemPrompt,
+	getCurrentTools,
+} from "@earendil-works/pi-ai";
+
+export const faux = fauxProvider({
+	provider: "sharp-test",
+	models: [
+		{
+			id: "model-a",
+			name: "Sharp Test A",
+			reasoning: true,
+			input: ["text"],
+			contextWindow: 128000,
+			maxTokens: 4096,
+		},
+	],
+});
+
+const respond: FauxResponseFactory = async (context, options, state) => {
+		const users = context.messages.filter((message) => message.role === "user");
+		const last = users.at(-1);
+		const text = last
+			? typeof last.content === "string"
+				? last.content
+				: last.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+			: "";
+		if (text.includes("SLOW_RESPONSE")) {
+			await new Promise((resolve) => setTimeout(resolve, 5000));
+		}
+		const system = getCurrentSystemPrompt(context.messages);
+		const toolResults = context.messages.filter((message) => message.role === "toolResult");
+		if (text.includes("DELEGATE_VIA_TOOL") && toolResults.length === 0) {
+			return {
+				...fauxAssistantMessage(
+					fauxToolCall("Agent", {
+						subagent_arr: [
+							{
+								aid: "e2e-child",
+								agent_type: "marker",
+								prompt: "Complete the E2E child task.",
+								model: "sharp-test/model-a",
+								thinking: "low",
+							},
+						],
+					}),
+					{ stopReason: "toolUse" },
+				),
+				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
+			};
+		}
+		if (text.includes("DELEGATE_VIA_TOOL") && toolResults.length > 0) {
+			return {
+				...fauxAssistantMessage(
+					`E2E_DONE tools=${getCurrentTools(context.messages).map((tool) => tool.name).join(",")}`,
+				),
+				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
+			};
+		}
+		const markers = [
+			"SUBAGENT_CALIBRATION_V1",
+			"SUBAGENT_CALIBRATION_V2",
+			"MAIN_CALIBRATION",
+			"UNIQUE_AGENT_ADDENDUM",
+			"CHANGED_AGENT_DEFINITION",
+		].filter((marker) => system.includes(marker));
+		return {
+			...fauxAssistantMessage(
+				`call=${state.callCount}; users=${users.length}; last=${text}; markers=${markers.join(",") || "none"}`,
+			),
+			...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
+		};
+};
+
+// A host run can need one response for its Agent tool call and another for the
+// final answer. Each isolated child normally consumes only the first response.
+faux.setResponses([respond, respond]);
+
+export default function sharpTestProvider(pi: ExtensionAPI): void {
+	pi.registerProvider(faux.provider);
+}

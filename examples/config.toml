@@ -1,0 +1,13 @@
+version = 1
+
+[execution]
+max_tasks_per_call = 8
+max_concurrency = 4
+task_timeout_sec = 900
+agent_scope = "user"
+confirm_project_agents = true
+
+# Omit scoped_agents.enabled to enable every discovered agent type.
+# Use enabled = [] to disable all types, or list the enabled types explicitly.
+[scoped_agents]
+# enabled = ["coder", "explore", "reviewer", "documentalist", "generalist"]

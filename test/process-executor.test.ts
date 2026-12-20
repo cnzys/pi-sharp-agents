@@ -1,0 +1,696 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, test } from "node:test";
+import type { Usage } from "@earendil-works/pi-ai";
+import { CHILD_EXCLUDED_TOOLS } from "../src/constants.ts";
+import {
+	PiProcessExecutor,
+	type PiProcessExecutorOptions,
+	type PiSpawnFunction,
+} from "../src/process-executor.ts";
+import type { AgentRecord, AgentRun, ExecutionRequest } from "../src/types.ts";
+
+const directories: string[] = [];
+afterEach(() => {
+	for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
+});
+
+class Clock {
+	value = 1_700_000_000_000;
+	now = () => this.value;
+}
+
+class FakeChild extends EventEmitter {
+	stdin = new PassThrough();
+	stdout = new PassThrough();
+	stderr = new PassThrough();
+	pid: number | undefined = 4321;
+	exitCode: number | null = null;
+	signalCode: NodeJS.Signals | null = null;
+	input = "";
+
+	constructor() {
+		super();
+		this.stdin.on("data", (chunk) => {
+			this.input += chunk.toString();
+		});
+	}
+
+	close(code: number | null = 0, signal: NodeJS.Signals | null = null): void {
+		if (this.exitCode !== null || this.signalCode !== null) return;
+		this.exitCode = code;
+		this.signalCode = signal;
+		this.stdout.end();
+		this.stderr.end();
+		this.emit("close", code, signal);
+	}
+}
+
+interface Fixture {
+	record: AgentRecord;
+	run: AgentRun;
+	request: ExecutionRequest;
+	writeSession: () => string;
+}
+
+function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: string[]; prompt?: string } = {}): Fixture {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-agents-executor-"));
+	directories.push(root);
+	const id = options.id ?? "agent-1";
+	const snapshotPath = path.join(root, "snapshot.md");
+	fs.writeFileSync(snapshotPath, "immutable system prompt", "utf8");
+	const sessionDir = path.join(root, "sessions");
+	fs.mkdirSync(sessionDir, { recursive: true });
+	const record: AgentRecord = {
+		version: 1,
+		id,
+		ownerParentSessionId: "parent",
+		aid: "task",
+		agentType: "coder",
+		requestedModel: "provider/model",
+		requestedThinking: "low",
+		contextWindow: 1000,
+		cwd: root,
+		snapshotPath,
+		recordPath: path.join(root, "record.json"),
+		sessionDir,
+		runCount: 1,
+		createdAt: new Date().toISOString(),
+		agentSnapshot: {
+			name: "coder",
+			description: "test agent",
+			...(options.tools ? { tools: options.tools } : {}),
+			systemPrompt: "immutable system prompt",
+			source: "built-in",
+			filePath: "built-in",
+		},
+		runs: [],
+	};
+	const kind = options.kind ?? "create";
+	const run: AgentRun = {
+		agentId: id,
+		runIndex: kind === "create" ? 1 : 2,
+		kind,
+		aid: record.aid,
+		agentType: record.agentType,
+		requestedModel: record.requestedModel,
+		requestedThinking: record.requestedThinking,
+		prompt: options.prompt ?? "test prompt",
+		status: "queued",
+		output: "",
+		turns: 0,
+		metrics: { executionMs: 0, generationMs: 0, outputTokens: 0 },
+		activities: [],
+	};
+	const request: ExecutionRequest = {
+		record,
+		run,
+		prompt: run.prompt,
+		timeoutSec: 30,
+		...(kind === "resume" ? { forkFromSessionFile: path.join(root, "source.jsonl") } : {}),
+	};
+	return {
+		record,
+		run,
+		request,
+		writeSession: () => {
+			const file = path.join(sessionDir, `2026-01-02T03-04-05-000Z_${id}.jsonl`);
+			fs.writeFileSync(
+				file,
+				`${JSON.stringify({ type: "session", version: 3, id, timestamp: "2026-01-02T03:04:05.000Z", cwd: root })}\n`,
+				"utf8",
+			);
+			return file;
+		},
+	};
+}
+
+function usage(values: Partial<Usage> & Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "totalTokens">): Usage {
+	return {
+		...values,
+		cost: {
+			input: values.cost?.input ?? 0,
+			output: values.cost?.output ?? 0,
+			cacheRead: values.cost?.cacheRead ?? 0,
+			cacheWrite: values.cost?.cacheWrite ?? 0,
+			total: values.cost?.total ?? 0,
+			...(values.cost?.totalFromProvider !== undefined
+				? { totalFromProvider: values.cost.totalFromProvider }
+				: {}),
+		},
+	};
+}
+
+function assistant(text: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		role: "assistant",
+		content: [{ type: "text", text }],
+		provider: "provider",
+		model: "model",
+		thinkingLevel: "low",
+		usage: usage({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 }),
+		stopReason: "stop",
+		timestamp: 1,
+		...overrides,
+	};
+}
+
+function line(event: unknown): string {
+	return `${JSON.stringify(event)}\n`;
+}
+
+function complete(child: FakeChild, events: unknown[], code = 0): void {
+	for (const event of events) child.stdout.write(line(event));
+	child.close(code);
+}
+
+function harness(options: PiProcessExecutorOptions = {}) {
+	const children: FakeChild[] = [];
+	const calls: Array<{ command: string; args: string[]; options: Parameters<PiSpawnFunction>[2] }> = [];
+	const terminations: Array<{ child: FakeChild; signal: "SIGTERM" | "SIGKILL" }> = [];
+	const spawn: PiSpawnFunction = (command, args, spawnOptions) => {
+		calls.push({ command, args, options: spawnOptions });
+		const child = new FakeChild();
+		children.push(child);
+		return child as unknown as ReturnType<PiSpawnFunction>;
+	};
+	const executor = new PiProcessExecutor({
+		spawn,
+		resolveInvocation: (args) => ({ command: "current-pi", args }),
+		platform: "linux",
+		terminate: (child, signal) => {
+			terminations.push({ child: child as unknown as FakeChild, signal });
+		},
+		...options,
+	});
+	return { executor, children, calls, terminations };
+}
+
+async function waitForSpawn(children: FakeChild[], count = 1): Promise<void> {
+	const deadline = Date.now() + 2000;
+	while (children.length < count && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	assert.ok(children.length >= count, `expected ${count} spawned subprocesses, got ${children.length}`);
+}
+
+test("create uses the persistent snapshot and exact invocation, with prompt on stdin", async () => {
+	const current = fixture({ tools: ["read", "grep"], prompt: "  @not-a-file\n-do-not-parse  " });
+	const { executor, children, calls } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	complete(child, [
+		{ type: "session", version: 3, id: current.record.id, cwd: current.record.cwd },
+		{ type: "message_end", message: assistant("done") },
+	]);
+	const sessionFile = current.writeSession();
+	const run = await pending;
+
+	assert.equal(calls.length, 1);
+	const call = calls[0]!;
+	assert.equal(call.command, "current-pi");
+	assert.deepEqual(call.args.slice(0, 3), ["--mode", "json", "-p"]);
+	assert.deepEqual(call.args.slice(3, 7), ["--session-dir", current.record.sessionDir, "--session-id", current.record.id]);
+	assert.deepEqual(call.args.slice(7, 11), ["--model", "provider/model", "--thinking", "low"]);
+	assert.deepEqual(call.args.slice(11, 13), ["--tools", "read,grep"]);
+	assert.equal(call.args.includes("--fork"), false);
+	assert.equal(call.args.includes("--approve"), false);
+	assert.equal(call.args.includes("--agent-dir"), false);
+	assert.equal(call.args.includes("--no-extensions"), false);
+	assert.equal(call.args.includes(current.request.prompt), false);
+	assert.equal(call.args.includes("--"), false);
+	assert.equal(call.args[call.args.indexOf("--append-system-prompt") + 1], current.record.snapshotPath);
+	assert.equal(call.args[call.args.indexOf("--exclude-tools") + 1], CHILD_EXCLUDED_TOOLS.join(","));
+	assert.match(call.args[call.args.indexOf("--exclude-tools") + 1]!, /(?:^|,)mcp__\*(?:,|$)/);
+	assert.equal((call.options.env as NodeJS.ProcessEnv).PI_SHARP_AGENTS_SUBAGENT, "1");
+	assert.deepEqual(call.options.stdio, ["pipe", "pipe", "pipe"]);
+	assert.equal(call.options.detached, true);
+	assert.equal(child.input, "@not-a-file\n-do-not-parse");
+	assert.equal(run.status, "completed");
+	assert.equal(run.output, "done");
+	assert.equal(run.effectiveModel, "provider/model");
+	assert.equal(run.effectiveThinking, "low");
+	assert.equal(run.sessionFile, sessionFile);
+	assert.equal(path.dirname(run.diagnosticPath!), path.join(current.record.sessionDir, "runs"));
+	assert.equal(executor.activeCount(), 0);
+	assert.equal(fs.readFileSync(run.diagnosticPath!, "utf8").includes('"message_end"'), true);
+});
+
+test("a trusted project snapshot adds approve without replacing normal resource discovery", async () => {
+	const current = fixture();
+	current.record.projectTrusted = true;
+	const { executor, children, calls } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	complete(children[0]!, [{ type: "message_end", message: assistant("done") }]);
+	await pending;
+	const args = calls[0]!.args;
+	assert.equal(args.includes("--approve"), true);
+	assert.equal(args.includes("--agent-dir"), false);
+	assert.equal(args.includes("--no-extensions"), false);
+});
+
+test("resume forks into a new session ID without passing the prompt as an argument", async () => {
+	const current = fixture({ kind: "resume", id: "agent-new", prompt: "  continue exactly  " });
+	const { executor, children, calls } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	complete(children[0]!, [{ type: "message_end", message: assistant("new answer") }]);
+	current.writeSession();
+	const run = await pending;
+	const args = calls[0]!.args;
+
+	assert.deepEqual(args.slice(11, 13), ["--fork", current.request.forkFromSessionFile]);
+	assert.equal(args[args.indexOf("--session-id") + 1], "agent-new");
+	assert.equal(args.some((arg) => arg.includes("continue exactly")), false);
+	assert.equal(children[0]!.input, "continue exactly");
+	assert.equal(run.kind, "resume");
+	assert.equal(run.output, "new answer");
+});
+
+test("JSONL decoding is UTF-8 and LF-only, diagnostics retain bad input, and output is not truncated", async () => {
+	const current = fixture();
+	const { executor, children } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	const finalText = `雪🙂\u2028 authoritative ${"x".repeat(60 * 1024)}`;
+	const events = [
+		{ type: "message_start", message: assistant("") },
+		{
+			type: "message_update",
+			usage: usage({ input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 }),
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "stale draft" },
+		},
+		{ type: "message_end", message: assistant(finalText) },
+	];
+	const bytes = Buffer.from(`not-json\n${events.map(line).join("")}`, "utf8");
+	for (const byte of bytes) child.stdout.write(Buffer.from([byte]));
+	child.stderr.write("warning only\n");
+	current.writeSession();
+	child.close();
+	const run = await pending;
+
+	assert.equal(run.status, "completed");
+	assert.equal(run.output, finalText);
+	assert.equal(Buffer.byteLength(run.output, "utf8") > 50 * 1024, true);
+	assert.equal(fs.readFileSync(run.diagnosticPath!, "utf8"), bytes.toString("utf8"));
+	const details = fs
+		.readFileSync(path.join(current.record.sessionDir, "runs", "run-1.diagnostics.jsonl"), "utf8")
+		.trim()
+		.split("\n")
+		.map((entry) => JSON.parse(entry) as { kind: string });
+	assert.equal(details.some((entry) => entry.kind === "malformed_jsonl"), true);
+	assert.equal(details.some((entry) => entry.kind === "stderr"), true);
+});
+
+test("authoritative messages produce per-run usage, generation timing, latest snapshots and tool activity", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const updates: string[] = [];
+	current.request.onUpdate = (run) => updates.push(run.output);
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	const firstUsage = usage({
+		input: 100,
+		output: 20,
+		cacheRead: 50,
+		cacheWrite: 50,
+		totalTokens: 400,
+		cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 },
+	});
+	const secondUsage = usage({
+		input: 100,
+		output: 30,
+		cacheRead: 0,
+		cacheWrite: 100,
+		totalTokens: 500,
+		cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 5 },
+	});
+
+	clock.value += 100;
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 100;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			usage: firstUsage,
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "live first" },
+		}),
+	);
+	assert.equal(updates.at(-1), "live first");
+	assert.equal(current.run.metrics.generationMs, 100);
+	assert.equal(current.run.metrics.tokensPerSecond, 200);
+	clock.value += 400;
+	child.stdout.write(line({ type: "message_end", message: assistant("first", { usage: firstUsage }) }));
+	child.stdout.write(line({ type: "turn_end", message: assistant("first", { usage: firstUsage }), toolResults: [] }));
+	child.stdout.write(line({ type: "tool_execution_start", toolCallId: "call-1", toolName: "read", args: { path: "a" } }));
+	child.stdout.write(
+		line({
+			type: "tool_execution_update",
+			toolCallId: "call-1",
+			toolName: "read",
+			args: { path: "a" },
+			partialResult: { content: [{ type: "text", text: "partial" }] },
+		}),
+	);
+	child.stdout.write(
+		line({
+			type: "tool_execution_end",
+			toolCallId: "call-1",
+			toolName: "read",
+			result: { content: [{ type: "text", text: "complete" }] },
+			isError: false,
+		}),
+	);
+	clock.value += 1000;
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 500;
+	child.stdout.write(line({ type: "message_end", message: assistant("second", { usage: secondUsage }) }));
+	child.stdout.write(line({ type: "turn_end", message: assistant("second", { usage: secondUsage }), toolResults: [] }));
+	child.stdout.write(
+		line({
+			type: "compaction_end",
+			reason: "threshold",
+			aborted: false,
+			result: { estimatedTokensAfter: 200 },
+		}),
+	);
+	clock.value += 1000;
+	current.writeSession();
+	child.close();
+	const run = await pending;
+
+	assert.equal(run.output, "second");
+	assert.equal(run.turns, 2);
+	assert.equal(run.usage?.input, 200);
+	assert.equal(run.usage?.output, 50);
+	assert.equal(run.usage?.cacheRead, 50);
+	assert.equal(run.usage?.cacheWrite, 150);
+	assert.equal(run.usage?.totalTokens, 900);
+	assert.equal(run.usage?.cost.total, 15);
+	assert.equal(run.metrics.executionMs, 3100);
+	assert.equal(run.metrics.generationMs, 1000);
+	assert.equal(run.metrics.outputTokens, 50);
+	assert.equal(run.metrics.tokensPerSecond, 50);
+	assert.equal(run.metrics.promptTokens, 200);
+	assert.equal(run.metrics.cacheRead, 0);
+	assert.equal(run.metrics.cachePercent, 0);
+	assert.equal(run.metrics.contextTokens, 200);
+	assert.equal(run.metrics.contextWindow, 1000);
+	assert.equal(run.metrics.contextPercent, 20);
+	assert.deepEqual(run.activities, [
+		{ toolCallId: "call-1", toolName: "read", args: { path: "a" }, status: "completed", output: "complete" },
+	]);
+});
+
+test("a missing context window leaves only the context token snapshot available", async () => {
+	const current = fixture();
+	delete current.record.contextWindow;
+	const { executor, children } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	complete(children[0]!, [
+		{
+			type: "message_end",
+			message: assistant("done", {
+				usage: usage({ input: 10, output: 5, cacheRead: 2, cacheWrite: 3, totalTokens: 20 }),
+			}),
+		},
+	]);
+	const run = await pending;
+	assert.equal(run.metrics.contextTokens, 20);
+	assert.equal(run.metrics.contextWindow, undefined);
+	assert.equal(run.metrics.contextPercent, undefined);
+});
+
+for (const scenario of [
+	{ stopReason: "error", kind: "provider_error", status: "failed" },
+	{ stopReason: "length", kind: "output_limit", status: "failed" },
+	{ stopReason: "aborted", kind: "aborted", status: "aborted" },
+] as const) {
+	test(`stopReason ${scenario.stopReason} determines the run outcome even with exit code zero`, async () => {
+		const current = fixture();
+		const { executor, children } = harness();
+		const pending = executor.execute(current.request, undefined);
+		await waitForSpawn(children);
+		children[0]!.stderr.write("provider diagnostics");
+		complete(children[0]!, [
+			{
+				type: "message_end",
+				message: assistant("partial answer", { stopReason: scenario.stopReason, errorMessage: "model stopped" }),
+			},
+		]);
+		const run = await pending;
+		assert.equal(run.status, scenario.status);
+		assert.equal(run.error?.kind, scenario.kind);
+		assert.equal(run.error?.message, "model stopped");
+		assert.equal(run.error?.stopReason, scenario.stopReason);
+		assert.equal(run.error?.stderr, "provider diagnostics");
+		assert.equal(run.output, "partial answer");
+	});
+}
+
+test("strict model identity mismatches and nonzero exits are failures", async (t) => {
+	await t.test("model mismatch", async () => {
+		const current = fixture();
+		const { executor, children } = harness();
+		const pending = executor.execute(current.request, undefined);
+		await waitForSpawn(children);
+		complete(children[0]!, [
+			{ type: "message_end", message: assistant("wrong", { provider: "other", model: "model" }) },
+		]);
+		const run = await pending;
+		assert.equal(run.status, "failed");
+		assert.equal(run.error?.kind, "model_mismatch");
+		assert.equal(run.effectiveModel, "other/model");
+	});
+
+	await t.test("exit code and stderr", async () => {
+		const current = fixture();
+		const { executor, children } = harness();
+		const pending = executor.execute(current.request, undefined);
+		await waitForSpawn(children);
+		children[0]!.stderr.write("cannot start provider");
+		children[0]!.close(17);
+		const run = await pending;
+		assert.equal(run.status, "failed");
+		assert.equal(run.error?.kind, "unknown_failure");
+		assert.match(run.error?.message ?? "", /17/);
+		assert.equal(run.error?.stderr, "cannot start provider");
+	});
+});
+
+test("spawn errors and unreadable snapshots return structured failures without hiding the diagnostic path", async (t) => {
+	await t.test("spawn error", async () => {
+		const current = fixture();
+		const { executor, children } = harness();
+		const pending = executor.execute(current.request, undefined);
+		await waitForSpawn(children);
+		const child = children[0]!;
+		child.pid = undefined;
+		child.emit("error", new Error("ENOENT"));
+		const run = await pending;
+		assert.equal(run.status, "failed");
+		assert.equal(run.error?.kind, "spawn_failed");
+		assert.match(run.error?.message ?? "", /ENOENT/);
+		assert.equal(run.error?.diagnosticPath, run.diagnosticPath);
+		assert.equal(executor.activeCount(), 0);
+	});
+
+	for (const kind of ["create", "resume"] as const) {
+		await t.test(`missing ${kind} snapshot`, async () => {
+			const current = fixture({ kind });
+			fs.unlinkSync(current.record.snapshotPath);
+			const { executor, calls } = harness();
+			const run = await executor.execute(current.request, undefined);
+			assert.equal(calls.length, 0);
+			assert.equal(run.status, "failed");
+			assert.equal(run.error?.kind, kind === "resume" ? "resume_unavailable" : "configuration_error");
+			assert.equal(fs.existsSync(run.diagnosticPath!), true);
+		});
+	}
+});
+
+test("a text response without a persistent session cannot report resumable success", async () => {
+	const current = fixture();
+	const { executor, children } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	complete(children[0]!, [{ type: "message_end", message: assistant("unpersisted answer") }]);
+	const run = await pending;
+	assert.equal(run.status, "failed");
+	assert.equal(run.error?.kind, "resume_unavailable");
+	assert.equal(run.output, "unpersisted answer");
+});
+
+test("cancel waits for process close, preserves partial output and escalates a stuck process tree", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const signals: string[] = [];
+	const { executor, children } = harness({
+		now: clock.now,
+		killGraceMs: 5,
+		terminate: (child, signal) => {
+			signals.push(signal);
+			const fake = child as unknown as FakeChild;
+			if (signal === "SIGTERM") return;
+			fake.close(null, "SIGKILL");
+		},
+	});
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	clock.value += 100;
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 100;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			usage: usage({ input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 }),
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "partial" },
+		}),
+	);
+	assert.equal(executor.activeCount(), 1);
+	const cancelled = executor.cancel(current.record.id);
+	const run = await cancelled.then(() => pending);
+	assert.equal(run.status, "aborted");
+	assert.equal(run.error?.kind, "aborted");
+	assert.equal(run.output, "partial");
+	assert.equal(run.metrics.generationMs, 100);
+	assert.equal(executor.activeCount(), 0);
+	assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+});
+
+test("timeout uses the failure kind timeout and cancelAll terminates every owned process", async (t) => {
+	await t.test("timeout", async () => {
+		const current = fixture();
+		current.request.timeoutSec = 0.01;
+		const signals: string[] = [];
+		const { executor, children } = harness({
+			killGraceMs: 50,
+			terminate: (child, signal) => {
+				signals.push(signal);
+				(child as unknown as FakeChild).close(143, null);
+			},
+		});
+		const run = await executor.execute(current.request, undefined);
+		assert.equal(children.length, 1);
+		assert.equal(run.status, "failed");
+		assert.equal(run.error?.kind, "timeout");
+		assert.deepEqual(signals, ["SIGTERM"]);
+		assert.equal(executor.activeCount(), 0);
+	});
+
+	await t.test("cancelAll", async () => {
+		const first = fixture({ id: "agent-one" });
+		const second = fixture({ id: "agent-two" });
+		const { executor, children } = harness({
+			terminate: (child) => (child as unknown as FakeChild).close(null, "SIGTERM"),
+		});
+		const firstRun = executor.execute(first.request, undefined);
+		const secondRun = executor.execute(second.request, undefined);
+		await waitForSpawn(children, 2);
+		assert.equal(executor.activeCount(), 2);
+		await executor.cancelAll();
+		const runs = await Promise.all([firstRun, secondRun]);
+		assert.deepEqual(runs.map((run) => run.status), ["aborted", "aborted"]);
+		assert.equal(executor.activeCount(), 0);
+	});
+});
+
+test("an external abort signal terminates only the associated process", async () => {
+	const current = fixture();
+	const controller = new AbortController();
+	const { executor, children } = harness({
+		terminate: (child) => (child as unknown as FakeChild).close(null, "SIGTERM"),
+	});
+	const pending = executor.execute(current.request, controller.signal);
+	await waitForSpawn(children);
+	controller.abort();
+	const run = await pending;
+	assert.equal(run.status, "aborted");
+	assert.equal(run.error?.kind, "aborted");
+	assert.equal(executor.activeCount(), 0);
+});
+
+test("an already aborted signal does not spawn a process", async () => {
+	const current = fixture();
+	const controller = new AbortController();
+	controller.abort();
+	const { executor, calls } = harness();
+	const run = await executor.execute(current.request, controller.signal);
+	assert.equal(run.status, "aborted");
+	assert.equal(run.error?.kind, "aborted");
+	assert.equal(calls.length, 0);
+	assert.equal(executor.activeCount(), 0);
+});
+
+test("authoritative assistant duration controls generation metrics", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 10_000;
+	child.stdout.write(line({
+		type: "message_end",
+		message: assistant("answer", {
+			durationMs: 250,
+			usage: usage({ input: 1, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 6 }),
+		}),
+	}));
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.metrics.generationMs, 250);
+	assert.equal(run.metrics.tokensPerSecond, 20);
+	assert.equal(run.metrics.executionMs, 10_000);
+});
+
+test("deferred responses fail without inventing effective thinking or erasing earlier output", async () => {
+	const current = fixture();
+	const { executor, children } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	child.stdout.write(line({
+		type: "message_end",
+		message: assistant("useful partial output", { thinkingLevel: undefined }),
+	}));
+	child.stdout.write(line({ type: "thinking_level_changed", level: "high" }));
+	child.stdout.write(line({
+		type: "message_end",
+		message: assistant("", { stopReason: "deferred", thinkingLevel: undefined }),
+	}));
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.status, "failed");
+	assert.equal(run.error?.kind, "unknown_failure");
+	assert.equal(run.effectiveThinking, undefined);
+	assert.equal(run.output, "useful partial output");
+});
+
+test("synchronous spawn throws use spawn_failed", async () => {
+	const current = fixture();
+	const { executor } = harness({
+		spawn: () => {
+			throw new Error("synchronous spawn failure");
+		},
+	});
+	const run = await executor.execute(current.request, undefined);
+	assert.equal(run.status, "failed");
+	assert.equal(run.error?.kind, "spawn_failed");
+	assert.match(run.error?.message ?? "", /synchronous spawn failure/);
+	assert.equal(executor.activeCount(), 0);
+});
