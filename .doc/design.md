@@ -1,6 +1,6 @@
 # pi-sharp-agents 设计草案
 
-> 状态：讨论稿。本文只确定功能边界和核心设计，不代表相关能力已经实现。
+> 状态：讨论稿。本文只确定功能边界和核心设计，不代表相关能力已经实现。当前配置契约、字段取值和命令行为以 `README.md` 与实际代码为准。
 
 ## 1. 设计目标
 
@@ -23,7 +23,7 @@ pi-sharp-agents 是一个 Pi 扩展。它帮助主模型把可独立执行的子
 | --- | --- |
 | 委派入口 | 主模型显式调用扩展工具；扩展不拦截普通用户输入并自动接管任务 |
 | 任务分析 | 主模型依据扩展注入的提示词拆分任务、理解任务性质并评估难度 |
-| 模型目录 | 直接复用 Pi 当前模型列表和 `/scoped-models`，再按精确的 `provider/modelId` 合并 `model_evaluation.toml` 中的评价信息；评价文件不决定模型是否可选 |
+| 模型目录 | 直接复用 Pi 当前模型列表和 `/scoped-models`，再按精确的 `provider/modelId` 合并 `model_info.toml` 中的模型信息；模型信息文件不决定模型是否可选 |
 | Agent 可用范围 | `/scoped-agents` 修改用户级 `sharp-agents/config.toml` 中的全局启用名单；已开启会话需要 `/reload` 后生效，未启用会阻止新建和 resume，但不取消运行中任务 |
 | 模型选择 | 主模型在调用工具时给出精确的 `provider/modelId`，扩展不使用模糊匹配 |
 | 推理强度 | 主模型在每次调用中显式给出，不从 agent 文件继承 |
@@ -43,8 +43,8 @@ pi-sharp-agents 是一个 Pi 扩展。它帮助主模型把可独立执行的子
 1. 注册一个供主模型调用的 `Agent` 工具。
 2. 注入任务拆分、常见任务参考、难度评估、模型选择和失败升级提示词。
 3. 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent Markdown 定义。
-4. 加载并校验通用 `config.toml` 和模型评价 `model_evaluation.toml`。
-5. 直接复用 Pi 当前可用模型和会话模型范围（scoped models），并合并模型评价信息。
+4. 加载并校验通用 `config.toml` 和模型信息 `model_info.toml`。
+5. 直接复用 Pi 当前可用模型和会话模型范围（scoped models），并合并模型信息信息。
 6. 支持一次执行一个任务，或一次提交多个相互独立的任务并行执行。
 7. 为每个新 agent 返回稳定 ID，并持久化子会话与创建时的配置快照。
 8. 支持通过 agent ID 恢复已经结束的子会话，只返回本轮 resume 新增的结果。
@@ -198,30 +198,30 @@ pi-model-calibrate 是独立的可选扩展，pi-sharp-agents 不复制其实现
 
 ### 5.3 模型池
 
-模型候选范围直接由 **Pi 当前可用模型列表与当前会话的 `/scoped-models` 配置**决定。扩展读取 Pi 的模型注册表和 scoped models 状态，不在 `config.toml` 或 `model_evaluation.toml` 中复制另一份模型启用名单，也不要求模型必须先登记在评价文件中。
+模型候选范围直接由 **Pi 当前可用模型列表与当前会话的 `/scoped-models` 配置**决定。扩展读取 Pi 的模型注册表和 scoped models 状态，不在 `config.toml` 或 `model_info.toml` 中复制另一份模型启用名单，也不要求模型必须先登记在模型信息文件中。
 
-扩展对每个候选模型按精确的 `provider/modelId` 查找 `model_evaluation.toml` 条目，再将两部分信息合并为主模型看到的完整模型信息：
+扩展对每个候选模型按精确的 `provider/modelId` 查找 `model_info.toml` 条目，再将两部分信息合并为主模型看到的完整模型信息：
 
-1. **Pi 提供运行时事实。** 包括 provider、model ID、当前可用性、上下文窗口和实际支持的推理能力等。可用性与 scoped models 以 Pi 当前状态为准。
-2. **评价文件提供补充信息。** 包括用户声明的使用或计费方式、能力档位、推荐难度、擅长或排除的任务、模态补充说明、允许使用的推理强度和备注。评价信息用于帮助主模型判断，不把一个 Pi 当前不可用的模型变成候选模型。
-3. **没有评价条目不阻止使用。** 只要模型位于 Pi 当前可用范围内，就可以进入候选目录；界面将评价标为缺失，不虚构能力档位或任务适配结论。没有评价条目时，推理强度直接按 Pi 运行时支持情况校验。
-4. **孤立评价条目不扩大范围。** 评价文件中存在、但不在 Pi 当前可用列表或 scoped models 内的条目，只能用于诊断，不能进入委派目录。
-5. **技术能力冲突时以 Pi 为准。** 评价文件中的 `modalities` 和 `thinking_levels` 只能补充描述或进一步收窄选择，不能声称模型具备 Pi 未报告的能力。
+1. **Pi 提供运行时事实。** 包括 provider、model ID、当前可用性、上下文窗口、输入模态和实际支持的推理强度等。目录始终输出 `thinking_supported`，可用性与 scoped models 以 Pi 当前状态为准。
+2. **模型信息文件提供补充信息。** 包括用户声明的使用或计费方式、能力档位、擅长或排除的任务、模态补充说明、允许使用的推理强度和备注。任务难度仍由主 Agent 根据具体任务判断，不进入模型信息文件。模型信息用于帮助主模型判断，不把一个 Pi 当前不可用的模型变成候选模型。
+3. **没有模型信息条目不阻止使用。** 只要模型位于 Pi 当前可用范围内，就可以进入候选目录；界面将信息标为缺失，不虚构能力档位或任务适配结论。没有模型信息条目时，推理强度直接按 Pi 运行时支持情况校验。
+4. **孤立模型信息条目不扩大范围。** 模型信息文件中存在、但不在 Pi 当前可用列表或 scoped models 内的条目，只能用于诊断，不能进入委派目录。
+5. **技术能力冲突时以 Pi 为准。** 模型信息文件中的 `modalities` 和 `thinking_levels` 只能补充描述或进一步收窄选择，不能声称模型具备 Pi 未报告的能力。
 
-主模型根据任务内容和合并后的模型信息，自主选择任务与模型的搭配，扩展不自动评分或改派。新建委派使用主模型显式指定的模型；resume 沿用创建时的模型，但每轮都重新检查该模型是否仍在 Pi 当前可用列表和 scoped models 内。`/scoped-models` 的变化不需要修改模型评价文件，主模型仍指定不可用模型时返回 `model_unavailable`，不选择替代模型。
+主模型根据任务内容和合并后的模型信息，自主选择任务与模型的搭配，扩展不自动评分或改派。新建委派使用主模型显式指定的模型；resume 沿用创建时的模型，但每轮都重新检查该模型是否仍在 Pi 当前可用列表和 scoped models 内。`/scoped-models` 的变化不需要修改模型信息文件，主模型仍指定不可用模型时返回 `model_unavailable`，不选择替代模型。
 
 ## 6. TOML 配置设计
 
 ### 6.1 配置位置与合并
 
-通用配置与模型评价分别存储，两个文件都支持用户级和受信任项目级配置：
+通用配置与模型信息分别存储，两个文件都支持用户级和受信任项目级配置：
 
 | 文件 | 范围 | 路径 | 规则 |
 | --- | --- | --- | --- |
 | `config.toml` | 用户级 | `getAgentDir()/sharp-agents/config.toml` | 保存执行参数和全局 Agent 启停设置；`/scoped-agents` 修改此文件 |
 | `config.toml` | 项目级 | `<CONFIG_DIR_NAME>/sharp-agents/config.toml`（默认是 `.pi/sharp-agents/config.toml`） | 仅在项目受信任时读取；允许覆盖执行参数，不允许设置 `scoped_agents` |
-| `model_evaluation.toml` | 用户级 | `getAgentDir()/sharp-agents/model_evaluation.toml` | 默认模型评价来源，不作为模型启用名单 |
-| `model_evaluation.toml` | 项目级 | `<CONFIG_DIR_NAME>/sharp-agents/model_evaluation.toml`（默认是 `.pi/sharp-agents/model_evaluation.toml`） | 仅在项目受信任时读取；同名模型条目覆盖用户级配置 |
+| `model_info.toml` | 用户级 | `getAgentDir()/sharp-agents/model_info.toml` | 默认模型信息来源，不作为模型启用名单 |
+| `model_info.toml` | 项目级 | `<CONFIG_DIR_NAME>/sharp-agents/model_info.toml`（默认是 `.pi/sharp-agents/model_info.toml`） | 仅在项目受信任时读取；同名模型条目覆盖用户级配置 |
 
 全局 Agent 启停只在用户级 `config.toml` 中设置。项目级配置出现 `scoped_agents` 时按配置错误处理，避免项目重新启用用户已经禁用的类型，也避免 `/scoped-agents` 的全局语义随工作目录改变。其他项目级配置不能绕过 scoped models，也不能扩大 agent 的工具权限。
 
@@ -254,9 +254,9 @@ confirm_project_agents = true
 | `execution.confirm_project_agents` | boolean | 否 | `true` | 运行需要确认的项目级 agent 前是否请求用户确认 |
 | `scoped_agents.enabled` | string[] | 否 | 未设置 | 全局启用的 `agent_type` 名单；省略时启用所有已发现类型，空数组表示禁用所有类型，非空数组只启用列出的类型，只允许出现在用户级文件中 |
 
-### 6.3 模型评价 `model_evaluation.toml`
+### 6.3 模型信息 `model_info.toml`
 
-模型评价以精确的 `provider/modelId` 为键。条目只补充主模型做选择时所需的评价信息，不设置 `enabled`，也不决定模型是否进入候选范围。模型没有对应条目时仍可使用；一旦为某个模型建立条目，表中标记为必填的字段就必须完整提供。
+模型信息以精确的 `provider/modelId` 为键。条目只补充主模型做选择时所需的模型信息，不设置 `enabled`，也不决定模型是否进入候选范围。模型没有对应条目时仍可使用；一旦为某个模型建立条目，表中标记为必填的字段就必须完整提供。
 
 ```toml
 version = 1
@@ -265,7 +265,6 @@ version = 1
 billing_type = "local"
 size = "small"
 modalities = ["text"]
-difficulties = ["L1"]
 strengths = ["信息检索", "日志筛选与统计", "文档编写", "翻译"]
 excluded_tasks = ["方案规划", "代码审查"]
 thinking_levels = ["off", "low", "medium"]
@@ -275,7 +274,6 @@ notes = "适合规则明确、输出结构固定的任务"
 billing_type = "plan"
 size = "large"
 modalities = ["text", "image"]
-difficulties = ["L2", "L3"]
 strengths = ["方案规划", "代码审查", "代码实现"]
 excluded_tasks = []
 thinking_levels = ["medium", "high", "max"]
@@ -284,17 +282,18 @@ notes = "用于需要综合推理或图像输入的任务"
 
 | 字段 | 类型 | 必填 | 默认值 | 约束与含义 |
 | --- | --- | --- | --- | --- |
-| `version` | integer | 否 | `1` | 模型评价文件首版只接受 `1`，其他值报错 |
-| `billing_type` | string | 是 | 无 | 使用或计费方式：`"local"` 表示本地部署，`"plan"` 表示套餐订阅，`"api"` 表示 API 计费 |
-| `size` | string | 是 | 无 | `"small"`、`"medium"`、`"large"`；这是用户声明的相对能力档位，不是扩展测得的参数规模 |
+| `version` | integer | 否 | `1` | 模型信息文件首版只接受 `1`，其他值报错 |
+| `billing_type` | string | 是 | `""` | 使用或计费方式：`"local"` 表示本地部署，`"plan"` 表示套餐订阅，`"api"` 表示 API 计费；无法确认时写空字符串 |
+| `size` | string | 是 | `""` | `"small"`、`"medium"`、`"large"`；这是用户声明的相对能力档位，不是扩展测得的参数规模；无法确认时写空字符串 |
 | `modalities` | string[] | 否 | `["text"]` | 支持的输入模态；首版至少识别 `"text"`、`"image"`，其他值保留但不能被当作已支持 |
-| `difficulties` | string[] | 是 | 无 | 推荐承担的难度集合，可包含 `L1`、`L2`、`L3` |
 | `strengths` | string[] | 否 | `[]` | 优先处理的任务，使用自然语言描述；可参考第 5.1 节，但不使用固定任务编码 |
 | `excluded_tasks` | string[] | 否 | `[]` | 不应承担的任务，使用自然语言描述，仅供主模型判断 |
 | `thinking_levels` | string[] | 是 | 无 | 调用时允许选择的推理强度；`["off"]` 表示不启用推理 |
 | `notes` | string | 否 | `""` | 给主模型看的简短补充，不写凭据或秘密 |
 
 `billing_type` 是用户声明的分类信息，扩展不验证实际部署、订阅合同或费用，也不用它判断模型可用性。`size` 只用于在多个合格模型之间避免过度分配，不能覆盖明确的任务限制。`strengths` 和 `excluded_tasks` 是主模型的路由参考，扩展不把它们解析成固定任务编码，也不实现自动评分或调度。模型实际是否能完成某项任务，以运行结果是否满足用户需求为准，不要求主模型通过重复执行同一子任务进行验收。
+
+用户级 `model_info.toml` 不存在时，扩展在主 Agent 系统提示中提供当前 scoped models 的运行时信息和 TOML 草稿，引导主 Agent 自动创建文件。草稿填写可确认的模型 ID、输入模态和思考强度，无法确认的 `billing_type`、`size` 写空字符串，`strengths`、`excluded_tasks` 写空数组，`notes` 写空字符串。文件创建后提示消失，执行 `/reload` 后新信息进入路由目录。
 
 ### 6.4 内置 `agent_type` 与 agent 定义
 
@@ -371,14 +370,14 @@ agent 的 `name`、`description` 和正文是必填内容，`tools` 可选。省
 5. 信息不足以定级时，先委派只读探索，再根据结果拆分和定级。
 6. 每次委派都必须显式选择当前已启用的 `agent_type`，不得省略或默认回退到 `generalist`。参考第 5 节的常见任务示例和难度说明，自主判断模型和推理强度；任务匹配专业类型时优先使用 `coder`、`explore`、`reviewer` 或 `documentalist`。只读日志分析属于探索任务，选择 `explore`，不使用 `generalist`。只有当前没有更合适的专业类型时才使用 `generalist`，主模型不评估或建议新增专业类型，新增与否由用户决定。任务性质、难度和选择原因不作为工具参数传递。
 7. 只使用当前注入目录中的精确模型 ID，不猜测模型名称。
-8. 先排除模态、难度和任务限制不满足要求的模型，再在合格模型中选择能力足够且相对较小的模型。常规只读检索、代码库探索和日志读取分析不需要默认使用大模型，应优先选择评价信息中能力足够的小模型。
-9. 推理强度也应与任务相匹配，不能把所有任务都设为最高档。常规日志读取分析和只读探索优先使用 `off` 或 `low` 等较低强度；只有任务本身表现出复杂因果分析、广泛上下文或其他更高要求时，才提高模型档位或推理强度。
+8. 先排除模态、难度和任务限制不满足要求的模型，再在合格模型中选择能力足够且相对较小的模型。常规只读检索、代码库探索和日志读取分析不需要默认使用大模型，应优先选择模型信息中能力足够的小模型。
+9. 推理强度也应与任务相匹配，不能把所有任务都设为最高档。常规日志读取分析和只读探索优先使用该模型 `thinking_supported` 中的最低可用等级；只有任务本身表现出复杂因果分析、广泛上下文或其他更高要求时，才提高模型档位或推理强度。
 10. 主模型拿到 `explore` 的结果后，直接基于这些事实进行汇总、必要解释和回答，不自动重复读取相同文件或日志，也不再以复核为名发起相同探索。只有结果存在明确缺漏、相互矛盾或用户提出新问题时，才通过 resume 追加具体的探索目标，避免重复消耗 token。
 11. 日志探索子任务只做非格式化内容的读取、筛选和统计，不做根因分析、主观评价或修复建议。subagent 返回实际看到的内容和统计结果，不把事实改写为原因或结论；必要的归因和解释由主模型完成。
 12. 日志结果要忠实保留关键原文措辞、时间戳、数量、明确字段和所有不同的相关事实，同时使用紧凑列表或表格减少文本。相同或仅有明确字段差异的重复消息可以聚合，但要保留出现次数、首尾时间和少量代表原文；无法归并的不同事实逐项保留，不得为了简短而省略异常项。不要倾倒大段原始日志，并注明读取范围、筛选条件、无法读取或截断的部分。这里的“原汁原味”指不加入 subagent 自己的分析，而不是返回大量文本。
 13. 日志探索只提供事实采集结果，不自动创建 `coder` 或进入修复流程。只有用户明确要求实施修复时才允许新增修复任务；用户目标包含“暂时不修改代码”等限制时，严禁修改代码或委派修改任务。
 14. `coder` 负责完成指定问题点的实现和自身验证。需要独立代码评审时，后续新建 `reviewer`，把原始目标、改动范围和已有验证结果传给它；`reviewer` 不只重复检查问题点是否改对，还要审查相关功能影响、跨模块契约和回归风险。
-15. 独立 `reviewer` 通常使用与 `coder` 不同或更强的模型进行交叉审核，具体选择仍由主模型依据任务和评价信息决定，不自动升级，也不把主模型自己的重复阅读当作替代品。
+15. 独立 `reviewer` 通常使用与 `coder` 不同或更强的模型进行交叉审核，具体选择仍由主模型依据任务和模型信息决定，不自动升级，也不把主模型自己的重复阅读当作替代品。
 16. 不自动改派或升级。收到失败后，先判断失败来自模型、上下文、工具、任务拆分、环境还是权限。
 17. 同一 agent 的配置仍然足够、只需根据新反馈继续修复时，优先使用 resume，保留原子会话。
 18. 需要更换模型、agent、工具或升级难度时，通过新调用传递旧任务的 handoff 和必要上下文，并沿难度链逐级升级。
@@ -443,7 +442,7 @@ provider-a/small-model | billing=local | size=small | modalities=text | difficul
 | `subagent_arr[].agent_type` | string | 是 | 无 | 强制指定使用哪个 agent 执行，没有默认值；可取内置或已发现的自定义类型，例如 `coder`、`explore`、`reviewer`、`documentalist`、`generalist` |
 | `subagent_arr[].prompt` | string | 是 | 无 | 主 Agent 交给 subagent 的自包含任务说明，去除首尾空白后不能为空 |
 | `subagent_arr[].model` | string | 是 | 无 | 精确的 `provider/modelId`；没有裸模型名或模糊匹配 |
-| `subagent_arr[].thinking` | enum | 是 | 无 | Pi 支持的推理强度，包括 `off`；模型有评价条目时，还必须在 `thinking_levels` 允许集合内 |
+| `subagent_arr[].thinking` | enum | 是 | 无 | Pi 支持的推理强度；主模型必须从该模型的 `thinking_supported` 中选择，模型有信息条目时还必须位于 `thinking_levels` 允许集合内 |
 
 任务类型、任务难度和路由原因只用于主模型选择执行配置，不属于工具参数，也不进入 subagent 的运行配置。
 
@@ -462,8 +461,8 @@ resume 是主模型继续原任务的结构化执行模式，不是通用聊天 
 1. 参数数量、枚举值、label 唯一性、任务文本，以及每个新建任务是否显式提供非空 `agent_type`；
 2. agent 是否存在，项目级 agent 是否获准运行；
 3. `agent_type` 是否在当前生效的全局启用范围内；
-4. 模型是否在 Pi 当前可用列表中，并且位于 scoped models 内；模型评价条目不作为可用性的前置条件；
-5. 请求的推理强度是否被 Pi 运行时模型接受；存在评价条目时，是否同时位于 `thinking_levels` 内。
+4. 模型是否在 Pi 当前可用列表中，并且位于 scoped models 内；模型信息条目不作为可用性的前置条件；
+5. 请求的推理强度是否被 Pi 运行时模型接受；存在模型信息条目时，是否同时位于 `thinking_levels` 内。
 
 恢复模式依次校验：
 
@@ -487,7 +486,7 @@ src/index.ts                 扩展组合根，注册工具、事件、诊断和
 src/config.ts                TOML 发现、解析、校验和配置快照
 src/scoped-agents.ts         `/scoped-agents` 多选界面和用户级配置写入
 src/agents.ts                agent 发现、覆盖规则和项目信任处理
-src/catalog.ts               合并 Pi 可用模型、scoped models 和模型评价信息
+src/catalog.ts               合并 Pi 可用模型、scoped models 和模型信息信息
 src/routing-context.ts       生成并注入任务路由提示词与模型目录
 src/tool.ts                  工具 schema、参数校验和结果协议
 src/execution-manager.ts     会话级队列、全局并发、取消、超时和 agent 互斥锁
@@ -815,14 +814,14 @@ contextPercent = contextTokens / contextWindow × 100
 ### 14.1 单元测试
 
 - TOML 缺省值、非法枚举、未知版本和原子重载；
-- `config.toml` 与 `model_evaluation.toml` 分文件解析，项目级 `scoped_agents` 配置被明确拒绝；
+- `config.toml` 与 `model_info.toml` 分文件解析，项目级 `scoped_agents` 配置被明确拒绝；
 - `scoped_agents.enabled` 省略时启用全部类型、空数组禁用全部类型、非空数组只启用列出类型，并验证空白元素、去重、精确匹配、未发现条目保留、全部启用时删除字段和其他配置项不被命令覆盖；
 - `/scoped-agents` 保存后当前会话仍使用旧快照，`/reload` 后才切换名单，写入失败不修改内存状态；
 - 内置五种 `agent_type` 的定义和默认工具边界，以及内置、用户级与项目级 agent 的覆盖和冲突；
 - 新建任务缺少 `agent_type` 时在 schema 边界直接拒绝，未知或禁用类型不会回退到 `generalist`；
 - 路由提示词明确日志读取、筛选与统计使用 `explore`、常规探索优先小模型和较低推理强度、日志 subagent 只返回忠实且压缩的事实而不做归因、主模型不自动复核、日志发现不自动触发修复，以及代码改动由独立 `reviewer` 交叉审核相关影响；
 - 模型 ID 精确匹配，禁止模糊回退；
-- Pi 当前可用模型与 scoped models 直接决定候选范围，模型评价按 `provider/modelId` 正确合并；无评价条目的可用模型仍可候选，孤立评价条目不扩大范围，技术能力冲突时以 Pi 为准；
+- Pi 当前可用模型与 scoped models 直接决定候选范围，模型信息按 `provider/modelId` 正确合并；无模型信息条目的可用模型仍可候选，孤立模型信息条目不扩大范围，技术能力冲突时以 Pi 为准；
 - 推理强度支持校验；
 - 新建与 resume 两种模式互斥，单个与并行参数、label 唯一性和任务数上限正确；
 - resume 拒绝运行中 agent、未知 ID、缺失快照和跨无关父会话的访问；
@@ -863,9 +862,9 @@ contextPercent = contextTokens / contextWindow × 100
 21. 通过 `/scoped-agents` 禁用某类型后，当前会话在 `/reload` 前仍按旧名单处理；`/reload` 后该类型从路由目录移除，新建和已有 agent 的 resume 都返回 `agent_disabled`，且没有启动新子进程。
 22. 禁用并 `/reload` 不会取消该类型已经运行的任务，任务仍能完成；用户显式取消时，现有取消流程仍能终止对应子进程。
 23. 重新启用并 `/reload` 后，该类型恢复新建和 resume，resume 继续使用原执行快照；新会话无需额外 `/reload` 即可读取最新全局名单。
-24. Pi 当前可用且位于 scoped models 内的模型即使没有评价条目，也能被主模型选择并成功执行；调整 `/scoped-models` 后，后续新建和 resume 按 Pi 最新状态校验，评价文件中的孤立条目不会启动模型。
+24. Pi 当前可用且位于 scoped models 内的模型即使没有模型信息条目，也能被主模型选择并成功执行；调整 `/scoped-models` 后，后续新建和 resume 按 Pi 最新状态校验，模型信息文件中的孤立条目不会启动模型。
 25. 五种内置类型无需用户创建文件即可进入可用目录；启动后的工具范围与内置定义一致，`explore` 和 `reviewer` 不获得写文件或命令执行工具，路由提示词包含专业类型优先和谨慎使用 `generalist` 的规则。
-26. 常规日志读取、筛选与统计使用 `explore`、评价信息中能力足够的小模型和 `off` 或 `low` 推理强度；subagent 只返回关键原文、计数、时间范围和不同事实，通过重复项聚合减少文本，不输出根因推测。主模型根据这些事实直接解释和回答，不自动重复探索、发起 `reviewer` 或创建 `coder` 修复任务。
+26. 常规日志读取、筛选与统计使用 `explore`、模型信息中能力足够的小模型和该模型 `thinking_supported` 中的最低可用等级；subagent 只返回关键原文、计数、时间范围和不同事实，通过重复项聚合减少文本，不输出根因推测。主模型根据这些事实直接解释和回答，不自动重复探索、发起 `reviewer` 或创建 `coder` 修复任务。
 27. 代码实现完成后需要独立评审时，新建 `reviewer` 并传递原始目标、改动范围和已有验证结果；评审任务覆盖相关功能和回归风险，且不与 `coder` 自检或主模型重复阅读混为一谈。
 
 ### 14.3 首版验收场景
@@ -883,7 +882,7 @@ contextPercent = contextTokens / contextWindow × 100
 
 ### 阶段一：配置与只读诊断
 
-实现通用配置、模型评价、五种内置 agent、用户与项目级 agent 发现、模型目录、`/agents` 和 `/scoped-agents`。先确认主模型看到的模型与可用 Agent 目录准确，并验证全局启用名单只在 `/reload` 后影响已开启会话，再启动真实委派。
+实现通用配置、模型信息、五种内置 agent、用户与项目级 agent 发现、模型目录、`/agents` 和 `/scoped-agents`。先确认主模型看到的模型与可用 Agent 目录准确，并验证全局启用名单只在 `/reload` 后影响已开启会话，再启动真实委派。
 
 ### 阶段二：单个委派与 resume
 
@@ -920,7 +919,7 @@ contextPercent = contextTokens / contextWindow × 100
 ### 16.4 仍需确认的产品选择
 
 1. 首版是否同时提供项目级 TOML 覆盖，还是先只允许用户级配置。
-2. `size`、`difficulties` 和 `thinking_levels` 是否足够描述你的模型池，是否还需要成本和速度档位。
+2. `size` 和 `thinking_levels` 是否足够描述你的模型池，是否还需要成本和速度档位。
 3. 持久子会话采用永久保留直到用户删除，还是提供可配置但默认关闭的自动清理策略。
 
 这些选择不妨碍先实现配置与单个委派，但会影响公开工具和文档的稳定承诺。

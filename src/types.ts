@@ -35,8 +35,8 @@ export interface ExecutionConfig {
 export interface ConfigPaths {
 	userConfig: string;
 	projectConfig: string;
-	userEvaluation: string;
-	projectEvaluation: string;
+	userModelInfo: string;
+	projectModelInfo: string;
 	userAgentsDir: string;
 	projectAgentsDir: string;
 	storageRoot: string;
@@ -50,11 +50,10 @@ export interface ConfigSnapshot {
 	paths: ConfigPaths;
 }
 
-export interface ModelEvaluation {
-	billingType: "local" | "plan" | "api";
-	size: "small" | "medium" | "large";
+export interface ModelInfo {
+	billingType: "local" | "plan" | "api" | "";
+	size: "small" | "medium" | "large" | "";
 	modalities: string[];
-	difficulties: Array<"L1" | "L2" | "L3">;
 	strengths: string[];
 	excludedTasks: string[];
 	thinkingLevels: ThinkingLevel[];
@@ -63,7 +62,7 @@ export interface ModelEvaluation {
 
 export interface LoadedConfiguration {
 	snapshot?: ConfigSnapshot;
-	evaluations: Record<string, ModelEvaluation>;
+	modelInfos: Record<string, ModelInfo>;
 	error?: string;
 }
 
@@ -186,7 +185,7 @@ export interface ModelRuntimeInfo {
 
 export interface CatalogEntry extends ModelRuntimeInfo {
 	key: string;
-	evaluation?: ModelEvaluation;
+	info?: ModelInfo;
 }
 
 export interface NewTaskInput {

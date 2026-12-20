@@ -18,7 +18,7 @@ import { PiProcessExecutor } from "../src/process-executor.ts";
 import { RecordStore } from "../src/record-store.ts";
 import { SessionStore } from "../src/session-store.ts";
 import { createAgentTool } from "../src/tool.ts";
-import type { ConfigSnapshot, ModelEvaluation } from "../src/types.ts";
+import type { ConfigSnapshot, ModelInfo } from "../src/types.ts";
 import { faux } from "./fixtures/faux-provider.ts";
 
 const RUN_REAL_PI = process.env.SHARP_AGENTS_REAL_PI_TESTS !== "0";
@@ -114,7 +114,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getEvaluations: () => ({}),
+				getModelInfos: () => ({}),
 			});
 
 			const created = await tool.execute(
@@ -169,7 +169,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getEvaluations: () => ({}),
+				getModelInfos: () => ({}),
 			});
 			const resumed = await resumedTool.execute(
 				"resume-call",
@@ -230,7 +230,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getEvaluations: () => ({}),
+				getModelInfos: () => ({}),
 			});
 			const branched = await forkedTool.execute(
 				"fork-resume-call",
@@ -288,7 +288,7 @@ test(
 				getConfig: () => ({ ...config, scopedAgents: [] }),
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getEvaluations: () => ({}),
+				getModelInfos: () => ({}),
 			});
 			const disabledCreate = await disabledTool.execute(
 				"disabled-create",
@@ -323,7 +323,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getEvaluations: () => ({}),
+				getModelInfos: () => ({}),
 			});
 			const outOfScope = await scopedTool.execute(
 				"out-of-scope-resume",
@@ -335,36 +335,35 @@ test(
 			assert.equal(outOfScope.details.results[0]?.error?.kind, "model_unavailable");
 			assert.equal(validationManager.activeCount(), 0);
 
-			const changedEvaluation: ModelEvaluation = {
+			const changedInfo: ModelInfo = {
 				billingType: "local",
 				size: "small",
 				modalities: ["text"],
-				difficulties: ["L1"],
 				strengths: [],
 				excludedTasks: [],
 				thinkingLevels: ["high"],
 				notes: "This new restriction must not rewrite an existing resume snapshot",
 			};
-			const evaluationTool = createAgentTool({
+			const infoTool = createAgentTool({
 				pi: reopenedPi,
 				records: reopenedRecords,
 				manager: validationManager,
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getEvaluations: () => ({ "sharp-test/model-a": changedEvaluation }),
+				getModelInfos: () => ({ "sharp-test/model-a": changedInfo }),
 			});
-			const resumedWithChangedEvaluation = await evaluationTool.execute(
-				"changed-evaluation-resume",
+			const resumedWithChangedInfo = await infoTool.execute(
+				"changed-info-resume",
 				{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot." },
 				undefined,
 				undefined,
 				reopenedCtx,
 			);
-			assert.equal(resumedWithChangedEvaluation.details.results[0]?.status, "completed", textOf(resumedWithChangedEvaluation));
-			assert.equal(resumedWithChangedEvaluation.details.results[0]?.runIndex, 4);
-			assert.equal(resumedWithChangedEvaluation.details.results[0]?.requestedThinking, "low");
-			assert.match(resumedWithChangedEvaluation.details.results[0]?.output ?? "", /users=4/);
+			assert.equal(resumedWithChangedInfo.details.results[0]?.status, "completed", textOf(resumedWithChangedInfo));
+			assert.equal(resumedWithChangedInfo.details.results[0]?.runIndex, 4);
+			assert.equal(resumedWithChangedInfo.details.results[0]?.requestedThinking, "low");
+			assert.match(resumedWithChangedInfo.details.results[0]?.output ?? "", /users=4/);
 			manager = validationManager;
 		} finally {
 			await manager?.cancelAll();

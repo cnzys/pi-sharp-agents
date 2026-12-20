@@ -20,8 +20,8 @@ function write(filePath: string, content: string): void {
 	fs.writeFileSync(filePath, content, "utf8");
 }
 
-function validEvaluation(extra = ""): string {
-	return `[models."provider/model"]\nbilling_type = "api"\nsize = "small"\ndifficulties = ["L1"]\nthinking_levels = ["off", "low"]\n${extra}`;
+function validModelInfo(extra = ""): string {
+	return `[models."provider/model"]\nbilling_type = "api"\nsize = "small"\nthinking_levels = ["off", "low"]\n${extra}`;
 }
 
 function testAgent(name: string): AgentDefinition {
@@ -64,15 +64,17 @@ test("loadConfiguration applies defaults and preserves an omitted enabled list",
 		confirmProjectAgents: true,
 	});
 	assert.equal(Object.prototype.hasOwnProperty.call(loaded.snapshot, "scopedAgents"), false);
-	assert.deepEqual(loaded.evaluations, {});
+	assert.deepEqual(loaded.modelInfos, {});
 	assert.equal(loaded.snapshot.paths.userConfig, getConfigPaths(cwd, agentDir).userConfig);
 	assert.equal(loaded.snapshot.paths.projectConfig, path.join(cwd, ".pi", "sharp-agents", "config.toml"));
+	assert.equal(loaded.snapshot.paths.userModelInfo, path.join(agentDir, "sharp-agents", "model_info.toml"));
+	assert.equal(loaded.snapshot.paths.projectModelInfo, path.join(cwd, ".pi", "sharp-agents", "model_info.toml"));
 	assert.equal(loaded.snapshot.paths.userAgentsDir, path.join(agentDir, "agents"));
 	assert.equal(loaded.snapshot.paths.projectAgentsDir, path.join(cwd, ".pi", "agents"));
 	assert.equal(loaded.snapshot.paths.storageRoot, path.join(agentDir, "sharp-agents", "sessions"));
 });
 
-test("configuration normalizes scoped agents and evaluation defaults", (t) => {
+test("configuration normalizes scoped agents and info defaults", (t) => {
 	const cwd = tempDir(t);
 	const paths = getConfigPaths(cwd, path.join(cwd, "agent"));
 	write(paths.userConfig, `
@@ -86,7 +88,7 @@ confirm_project_agents = false
 [scoped_agents]
 enabled = [" coder ", "coder", "explore"]
 `);
-	write(paths.userEvaluation, validEvaluation());
+	write(paths.userModelInfo, validModelInfo());
 	const loaded = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent") });
 	assert.ok(loaded.snapshot);
 	assert.deepEqual(loaded.snapshot.scopedAgents, ["coder", "explore"]);
@@ -97,11 +99,47 @@ enabled = [" coder ", "coder", "explore"]
 		agentScope: "both",
 		confirmProjectAgents: false,
 	});
-	assert.deepEqual(loaded.evaluations["provider/model"], {
+	assert.deepEqual(loaded.modelInfos["provider/model"], {
 		billingType: "api",
 		size: "small",
 		modalities: ["text"],
-		difficulties: ["L1"],
+		strengths: [],
+		excludedTasks: [],
+		thinkingLevels: ["off", "low"],
+		notes: "",
+	});
+});
+
+test("model info accepts empty values for unknown descriptive fields", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	write(
+		getConfigPaths(cwd, agentDir).userModelInfo,
+		validModelInfo().replace('billing_type = "api"', 'billing_type = ""').replace('size = "small"', 'size = ""'),
+	);
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.ok(loaded.snapshot);
+	assert.deepEqual(loaded.modelInfos["provider/model"], {
+		billingType: "",
+		size: "",
+		modalities: ["text"],
+		strengths: [],
+		excludedTasks: [],
+		thinkingLevels: ["off", "low"],
+		notes: "",
+	});
+});
+
+test("legacy difficulties fields are ignored", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	write(getConfigPaths(cwd, agentDir).userModelInfo, validModelInfo('difficulties = ["L1", "L4"]'));
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.ok(loaded.snapshot);
+	assert.deepEqual(loaded.modelInfos["provider/model"], {
+		billingType: "api",
+		size: "small",
+		modalities: ["text"],
 		strengths: [],
 		excludedTasks: [],
 		thinkingLevels: ["off", "low"],
@@ -115,28 +153,28 @@ test("trusted project files override exact entries and untrusted files are ignor
 	const paths = getConfigPaths(cwd, agentDir);
 	write(paths.userConfig, "[execution]\nmax_concurrency = 2\nagent_scope = \"user\"\n");
 	write(paths.projectConfig, "[execution]\nmax_concurrency = 6\nagent_scope = \"both\"\n");
-	write(paths.userEvaluation, validEvaluation().replace('size = "small"', 'size = "medium"'));
-	write(paths.projectEvaluation, validEvaluation().replace('size = "small"', 'size = "large"').replace('billing_type = "api"', 'billing_type = "plan"'));
+	write(paths.userModelInfo, validModelInfo().replace('size = "small"', 'size = "medium"'));
+	write(paths.projectModelInfo, validModelInfo().replace('size = "small"', 'size = "large"').replace('billing_type = "api"', 'billing_type = "plan"'));
 
 	const untrusted = loadConfiguration(cwd, { agentDir, projectTrusted: false });
 	assert.equal(untrusted.snapshot?.execution.maxConcurrency, 2);
-	assert.equal(untrusted.evaluations["provider/model"]?.size, "medium");
+	assert.equal(untrusted.modelInfos["provider/model"]?.size, "medium");
 	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(trusted.snapshot?.execution.maxConcurrency, 6);
 	assert.equal(trusted.snapshot?.execution.agentScope, "both");
-	assert.equal(trusted.evaluations["provider/model"]?.size, "large");
-	assert.equal(trusted.evaluations["provider/model"]?.billingType, "plan");
+	assert.equal(trusted.modelInfos["provider/model"]?.size, "large");
+	assert.equal(trusted.modelInfos["provider/model"]?.billingType, "plan");
 });
 
 test("project scoped_agents is rejected without exposing a partial snapshot", (t) => {
 	const cwd = tempDir(t);
 	const paths = getConfigPaths(cwd, path.join(cwd, "agent"));
 	write(paths.userConfig, "[execution]\nmax_concurrency = 2\n");
-	write(paths.userEvaluation, validEvaluation());
+	write(paths.userModelInfo, validModelInfo());
 	write(paths.projectConfig, "[scoped_agents]\nenabled = []\n");
 	const loaded = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent"), projectTrusted: true });
 	assert.equal(loaded.snapshot, undefined);
-	assert.deepEqual(loaded.evaluations, {});
+	assert.deepEqual(loaded.modelInfos, {});
 	assert.match(loaded.error ?? "", /project-level scoped_agents is not allowed/);
 });
 
@@ -164,35 +202,33 @@ test("execution constraints reject invalid values", async (t) => {
 			write(filePath, document);
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
-			assert.deepEqual(loaded.evaluations, {});
+			assert.deepEqual(loaded.modelInfos, {});
 			assert.equal(typeof loaded.error, "string");
 		});
 	}
 });
 
-test("evaluation constraints reject incomplete or invalid entries atomically", async (t) => {
+test("info constraints reject incomplete or invalid entries atomically", async (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
-	const filePath = getConfigPaths(cwd, agentDir).userEvaluation;
+	const filePath = getConfigPaths(cwd, agentDir).userModelInfo;
 	const invalidDocuments = [
 		"version = 2",
-		'[models."provider/model"]\nsize = "small"\ndifficulties = ["L1"]\nthinking_levels = ["off"]',
-		validEvaluation().replace('billing_type = "api"', 'billing_type = "free"'),
-		validEvaluation().replace('size = "small"', 'size = "tiny"'),
-		validEvaluation().replace('difficulties = ["L1"]', 'difficulties = ["L4"]'),
-		validEvaluation().replace('thinking_levels = ["off", "low"]', 'thinking_levels = ["maximum"]'),
-		validEvaluation('modalities = "text"'),
-		validEvaluation("notes = 1"),
-		validEvaluation().replace('models."provider/model"', 'models."bare-model"'),
-		validEvaluation().replace('difficulties = ["L1"]\n', ""),
-		validEvaluation().replace('thinking_levels = ["off", "low"]\n', ""),
+		'[models."provider/model"]\nsize = "small"\nthinking_levels = ["off"]',
+		validModelInfo().replace('billing_type = "api"', 'billing_type = "free"'),
+		validModelInfo().replace('size = "small"', 'size = "tiny"'),
+		validModelInfo().replace('thinking_levels = ["off", "low"]', 'thinking_levels = ["maximum"]'),
+		validModelInfo('modalities = "text"'),
+		validModelInfo("notes = 1"),
+		validModelInfo().replace('models."provider/model"', 'models."bare-model"'),
+		validModelInfo().replace('thinking_levels = ["off", "low"]\n', ""),
 	];
 	for (const document of invalidDocuments) {
-		await t.test(document.split("\n")[0] ?? "invalid evaluation", () => {
+		await t.test(document.split("\n")[0] ?? "invalid info", () => {
 			write(filePath, document);
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
-			assert.deepEqual(loaded.evaluations, {});
+			assert.deepEqual(loaded.modelInfos, {});
 			assert.equal(typeof loaded.error, "string");
 		});
 	}

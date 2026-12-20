@@ -6,11 +6,11 @@ import { registerDiagnosticsCommand, type DiagnosticsState } from "./diagnostics
 import { ExecutionManager } from "./execution-manager.ts";
 import { PiProcessExecutor } from "./process-executor.ts";
 import { RecordStore } from "./record-store.ts";
-import { buildRoutingSection } from "./routing-context.ts";
+import { buildModelInfoBootstrapSection, buildRoutingSection } from "./routing-context.ts";
 import { runScopedAgentsCommand } from "./scoped-agents.ts";
 import { SessionStore } from "./session-store.ts";
 import { createAgentTool } from "./tool.ts";
-import type { AgentRegistry, ConfigSnapshot, ModelEvaluation } from "./types.ts";
+import type { AgentRegistry, ConfigSnapshot, ModelInfo } from "./types.ts";
 
 const EMPTY_REGISTRY: AgentRegistry = { agents: new Map(), diagnostics: [] };
 
@@ -21,7 +21,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 
 	let config: ConfigSnapshot | undefined;
 	let configError: string | undefined;
-	let evaluations: Record<string, ModelEvaluation> = {};
+	let modelInfos: Record<string, ModelInfo> = {};
 	let registry: AgentRegistry = EMPTY_REGISTRY;
 	let records: RecordStore | undefined;
 	let manager: ExecutionManager | undefined;
@@ -32,10 +32,10 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		configError = loaded.error;
 		if (loaded.snapshot) {
 			config = loaded.snapshot;
-			evaluations = loaded.evaluations;
+			modelInfos = loaded.modelInfos;
 			registry = discoverAgents(config, { projectTrusted: ctx.isProjectTrusted() });
 		} else {
-			evaluations = {};
+			modelInfos = {};
 			registry = EMPTY_REGISTRY;
 		}
 
@@ -61,7 +61,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 					getConfig: () => config,
 					getConfigError: () => configError,
 					getRegistry: () => registry,
-					getEvaluations: () => evaluations,
+					getModelInfos: () => modelInfos,
 				}),
 			);
 			toolRegistered = true;
@@ -77,8 +77,9 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
+		const bootstrap = config && !configError ? buildModelInfoBootstrapSection(config, ctx) : undefined;
 		const section = config && !configError
-			? buildRoutingSection(config, registry, ctx, evaluations)
+			? [buildRoutingSection(config, registry, ctx, modelInfos), bootstrap].filter(Boolean).join("\n\n")
 			: `# Sharp Agents\n\nThe Agent tool is unavailable because configuration failed: ${configError ?? "not initialized"}`;
 		event.systemPromptOptions.sections.sharp_agents = section;
 	});
@@ -102,7 +103,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		...(config ? { config } : {}),
 		...(configError ? { configError } : {}),
 		registry,
-		evaluations,
+		modelInfos,
 		records: records?.all() ?? [],
 		recordDiagnostics: records?.diagnostics ?? [],
 		activeCount: manager?.activeCount() ?? 0,

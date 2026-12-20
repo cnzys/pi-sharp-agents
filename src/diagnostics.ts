@@ -5,7 +5,7 @@ import type {
 	AgentRecord,
 	AgentRegistry,
 	ConfigSnapshot,
-	ModelEvaluation,
+	ModelInfo,
 } from "./types.ts";
 
 export const DIAGNOSTICS_ENTRY_TYPE = "sharp-agents/diagnostics";
@@ -14,7 +14,7 @@ export interface DiagnosticsState {
 	config?: ConfigSnapshot;
 	configError?: string;
 	registry: AgentRegistry;
-	evaluations: Record<string, ModelEvaluation>;
+	modelInfos: Record<string, ModelInfo>;
 	records: AgentRecord[];
 	recordDiagnostics: string[];
 	activeCount: number;
@@ -34,8 +34,8 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 			"## Configuration",
 			`user: ${config.paths.userConfig}`,
 			`project: ${config.paths.projectConfig}${ctx.isProjectTrusted() ? " (trusted)" : " (not trusted)"}`,
-			`evaluations: ${config.paths.userEvaluation}`,
-			`project evaluations: ${config.paths.projectEvaluation}`,
+			`model info: ${config.paths.userModelInfo}`,
+			`project model info: ${config.paths.projectModelInfo}`,
 			`storage: ${config.paths.storageRoot}`,
 			`execution: maxTasks=${config.execution.maxTasksPerCall}, concurrency=${config.execution.maxConcurrency}, timeout=${config.execution.taskTimeoutSec}s, agentScope=${config.execution.agentScope}`,
 			`scoped models: ${ctx.scopedModels.length === 0 ? "all available models" : ctx.scopedModels.map((entry) => modelKey(entry.model)).join(", ")}`,
@@ -61,7 +61,7 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 	}
 	for (const diagnostic of state.registry.diagnostics) lines.push(`- diagnostic: ${diagnostic}`);
 
-	const catalog = buildModelCatalog(ctx, state.evaluations);
+	const catalog = buildModelCatalog(ctx, state.modelInfos);
 	const candidateKeys = new Set(catalog.map((entry) => entry.key));
 	lines.push("", "## Available models");
 	if (catalog.length === 0) lines.push("- none");
@@ -74,12 +74,12 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 	lines.push("", "## Unavailable or out-of-scope models");
 	if (unavailable.length === 0) lines.push("- none");
 	else for (const key of unavailable) lines.push(`- ${key}`);
-	const orphanedEvaluations = Object.keys(state.evaluations)
+	const orphanedModelInfos = Object.keys(state.modelInfos)
 		.filter((key) => !candidateKeys.has(key))
 		.sort();
-	lines.push("", "## Orphaned evaluation entries (not candidates)");
-	if (orphanedEvaluations.length === 0) lines.push("- none");
-	else for (const key of orphanedEvaluations) lines.push(`- ${key}`);
+	lines.push("", "## Orphaned model info entries (not candidates)");
+	if (orphanedModelInfos.length === 0) lines.push("- none");
+	else for (const key of orphanedModelInfos) lines.push(`- ${key}`);
 
 	lines.push("", "## Persistent agents");
 	if (state.records.length === 0) lines.push("- none");

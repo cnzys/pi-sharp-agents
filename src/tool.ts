@@ -30,7 +30,7 @@ import type {
 	ConfigSnapshot,
 	ExecutionRequest,
 	FailureKind,
-	ModelEvaluation,
+	ModelInfo,
 	NewTaskInput,
 } from "./types.ts";
 
@@ -71,7 +71,7 @@ export interface AgentToolRuntime {
 	getConfig(): ConfigSnapshot | undefined;
 	getConfigError(): string | undefined;
 	getRegistry(): AgentRegistry;
-	getEvaluations(): Record<string, ModelEvaluation>;
+	getModelInfos(): Record<string, ModelInfo>;
 }
 
 interface PreparedTask {
@@ -137,10 +137,10 @@ function resolveTaskModel(
 	ctx: ExtensionToolContext,
 	model: string,
 	thinking: NewTaskInput["thinking"],
-	evaluations: Record<string, ModelEvaluation>,
-	respectEvaluation = true,
+	modelInfos: Record<string, ModelInfo>,
+	respectInfo = true,
 ): { entry?: CatalogEntry; kind?: FailureKind; message?: string } {
-	const resolved = resolveModel(ctx, model, evaluations);
+	const resolved = resolveModel(ctx, model, modelInfos);
 	if (!resolved.entry) {
 		return { kind: "model_unavailable", message: resolved.error ?? `Model is not available: ${model}` };
 	}
@@ -150,11 +150,11 @@ function resolveTaskModel(
 			message: `${model} does not support thinking=${thinking}; Pi supports: ${resolved.entry.thinkingLevels.join(", ")}`,
 		};
 	}
-	const evaluation = respectEvaluation ? resolved.entry.evaluation : undefined;
-	if (evaluation && !evaluation.thinkingLevels.includes(thinking)) {
+	const info = respectInfo ? resolved.entry.info : undefined;
+	if (info && !info.thinkingLevels.includes(thinking)) {
 		return {
 			kind: "unsupported_thinking",
-			message: `${model} evaluation does not allow thinking=${thinking}; allowed: ${evaluation.thinkingLevels.join(", ")}`,
+			message: `${model} model info does not allow thinking=${thinking}; allowed: ${info.thinkingLevels.join(", ")}`,
 		};
 	}
 	return { entry: resolved.entry };
@@ -319,7 +319,7 @@ async function executeCreate(
 			);
 			continue;
 		}
-		const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getEvaluations());
+		const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getModelInfos());
 		if (!resolved.entry) {
 			results[index] = createFailureRun(
 				failureInput(task, index),
@@ -447,7 +447,7 @@ async function executeResume(
 		ctx,
 		existing.requestedModel,
 		existing.requestedThinking,
-		runtime.getEvaluations(),
+		runtime.getModelInfos(),
 		false,
 	);
 	if (!resolved.entry) return fail(resolved.kind ?? "model_unavailable", resolved.message ?? "Model validation failed");

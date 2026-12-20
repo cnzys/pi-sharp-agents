@@ -7,11 +7,11 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 支持单个委派，以及一次调用提交多个相互独立的任务并行执行。
 - 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果。
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
-- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围，再合并可选的模型评价信息。
+- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围，为每个模型查询实际支持的思考强度，再合并可选的模型信息。提示词始终包含 `thinking_supported` 完整支持列表；存在模型信息时，`thinking` 仅表示信息文件允许的子集。
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
-- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill 与 `sharp-review-standard` 代码评审 skill。
+- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-review-standard` 代码评审 skill 与 `sharp-write-model-evaluation` 模型信息配置 skill。
 - 子进程沿用正常扩展发现机制，兼容可选的 pi-model-calibrate。
 
 本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或底部运行时面板。
@@ -40,17 +40,17 @@ pi -e ./src/index.ts
 
 ```text
 config.toml
-model_evaluation.toml
+model_info.toml
 ```
 
-受信任项目可以在 `.pi/sharp-agents/` 中提供同名文件。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents`。项目级模型评价按精确的 `provider/modelId` 覆盖用户级条目。
+受信任项目可以在 `.pi/sharp-agents/` 中提供同名文件。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents`。项目级模型信息按精确的 `provider/modelId` 覆盖用户级条目。
 
 从示例开始：
 
 ```bash
 mkdir -p ~/.pi/agent/sharp-agents
 cp examples/config.toml ~/.pi/agent/sharp-agents/config.toml
-cp examples/model_evaluation.toml ~/.pi/agent/sharp-agents/model_evaluation.toml
+cp examples/model_info.toml ~/.pi/agent/sharp-agents/model_info.toml
 ```
 
 `config.toml` 的默认值如下：
@@ -65,7 +65,9 @@ cp examples/model_evaluation.toml ~/.pi/agent/sharp-agents/model_evaluation.toml
 | `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前请求确认 |
 | `scoped_agents.enabled` | string[] | 未设置 | 省略表示全部启用；空数组表示全部禁用；只能出现在用户级文件 |
 
-模型评价文件不是模型启用名单。Pi 当前可用且位于 scoped models 内的模型即使没有评价条目，也能进入候选目录。评价条目一旦存在，就必须提供 `billing_type`、`size`、`difficulties` 和 `thinking_levels`；完整示例见 `examples/model_evaluation.toml`。
+模型信息文件不是模型启用名单。Pi 当前可用且位于 scoped models 内的模型即使没有信息条目，也能进入候选目录。信息条目一旦存在，就必须提供 `billing_type`、`size` 和 `thinking_levels`；完整示例见 `examples/model_info.toml`。`billing_type` 和 `size` 无法确认时写空字符串，`strengths`、`excluded_tasks` 和 `notes` 默认使用空值。任务难度 `L1`、`L2`、`L3` 由主 Agent 根据具体任务判断，不放入模型信息文件。
+
+用户级 `model_info.toml` 不存在时，扩展会在主 Agent 的系统提示中附上当前 scoped models 的运行时信息和一份 TOML 草稿，引导主 Agent 自动创建文件。草稿只填写可确认的模型 ID、输入模态和思考强度，其余描述字段留空。文件创建后提示消失；执行 `/reload` 后模型信息进入路由目录。
 
 ## Agent 定义
 
@@ -114,7 +116,7 @@ tools: read, grep, find, ls
 }
 ```
 
-resume 沿用创建时的 agent、工具、模型和推理强度，但会重新检查当前启用名单、模型可用性、scoped models、Pi 对原推理强度的支持、工作目录和项目信任。后来修改模型评价文件不会改写旧快照，也不会单独阻止 resume。需要改变执行配置时，新建 agent 并传递必要的 handoff。
+resume 沿用创建时的 agent、工具、模型和推理强度，但会重新检查当前启用名单、模型可用性、scoped models、Pi 对原推理强度的支持、工作目录和项目信任。后来修改模型信息文件不会改写旧快照，也不会单独阻止 resume。需要改变执行配置时，新建 agent 并传递必要的 handoff。
 
 模型不可用、agent 被禁用、配置损坏、超时或 provider 报错都会作为结构化失败返回。扩展不会自动重试、替换模型或把失败解释为需要升级难度。
 

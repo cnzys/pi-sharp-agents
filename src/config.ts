@@ -16,7 +16,7 @@ import type {
 	ConfigSnapshot,
 	ExecutionConfig,
 	LoadedConfiguration,
-	ModelEvaluation,
+	ModelInfo,
 	ThinkingLevel,
 } from "./types.ts";
 
@@ -27,7 +27,6 @@ export interface LoadConfigurationOptions {
 
 const BILLING_TYPES = ["local", "plan", "api"] as const;
 const MODEL_SIZES = ["small", "medium", "large"] as const;
-const DIFFICULTIES = ["L1", "L2", "L3"] as const;
 const AGENT_SCOPES = ["user", "project", "both"] as const;
 
 function isTable(value: unknown): value is Record<string, unknown> {
@@ -188,7 +187,7 @@ function stringArray(
 	return [...value] as string[];
 }
 
-function parseEvaluationFile(filePath: string): Record<string, ModelEvaluation> {
+function parseModelInfoFile(filePath: string): Record<string, ModelInfo> {
 	const table = readToml(filePath);
 	if (!table) return {};
 	validateVersion(table, filePath);
@@ -197,27 +196,23 @@ function parseEvaluationFile(filePath: string): Record<string, ModelEvaluation> 
 		throw new Error(`${filePath}: models must be a table`);
 	}
 
-	const models: Record<string, ModelEvaluation> = {};
+	const models: Record<string, ModelInfo> = {};
 	for (const [modelKey, rawEntry] of Object.entries(table.models)) {
 		const firstSlash = modelKey.indexOf("/");
 		if (modelKey.trim() !== modelKey || firstSlash <= 0 || firstSlash === modelKey.length - 1) {
-			throw new Error(`${filePath}: model evaluation keys must use a non-empty provider/modelId`);
+			throw new Error(`${filePath}: model info keys must use a non-empty provider/modelId`);
 		}
 		if (!isTable(rawEntry)) {
 			throw new Error(`${filePath}: models."${modelKey}" must be a table`);
 		}
 
 		const billingType = requireString(rawEntry, "billing_type", modelKey, filePath);
-		if (!BILLING_TYPES.includes(billingType as (typeof BILLING_TYPES)[number])) {
-			throw new Error(`${filePath}: models."${modelKey}".billing_type must be local, plan, or api`);
+		if (billingType !== "" && !BILLING_TYPES.includes(billingType as (typeof BILLING_TYPES)[number])) {
+			throw new Error(`${filePath}: models."${modelKey}".billing_type must be empty, local, plan, or api`);
 		}
 		const size = requireString(rawEntry, "size", modelKey, filePath);
-		if (!MODEL_SIZES.includes(size as (typeof MODEL_SIZES)[number])) {
-			throw new Error(`${filePath}: models."${modelKey}".size must be small, medium, or large`);
-		}
-		const difficulties = stringArray(rawEntry, "difficulties", undefined, modelKey, filePath);
-		if (difficulties.some((level) => !DIFFICULTIES.includes(level as (typeof DIFFICULTIES)[number]))) {
-			throw new Error(`${filePath}: models."${modelKey}".difficulties contains an unsupported difficulty`);
+		if (size !== "" && !MODEL_SIZES.includes(size as (typeof MODEL_SIZES)[number])) {
+			throw new Error(`${filePath}: models."${modelKey}".size must be empty, small, medium, or large`);
 		}
 		const thinkingLevels = stringArray(rawEntry, "thinking_levels", undefined, modelKey, filePath);
 		if (thinkingLevels.some((level) => !THINKING_LEVELS.includes(level as ThinkingLevel))) {
@@ -228,10 +223,9 @@ function parseEvaluationFile(filePath: string): Record<string, ModelEvaluation> 
 		}
 
 		models[modelKey] = {
-			billingType: billingType as ModelEvaluation["billingType"],
-			size: size as ModelEvaluation["size"],
+			billingType: billingType as ModelInfo["billingType"],
+			size: size as ModelInfo["size"],
 			modalities: stringArray(rawEntry, "modalities", ["text"], modelKey, filePath),
-			difficulties: difficulties as ModelEvaluation["difficulties"],
 			strengths: stringArray(rawEntry, "strengths", [], modelKey, filePath),
 			excludedTasks: stringArray(rawEntry, "excluded_tasks", [], modelKey, filePath),
 			thinkingLevels: thinkingLevels as ThinkingLevel[],
@@ -247,8 +241,8 @@ export function getConfigPaths(cwd: string, agentDir: string = getAgentDir()): C
 	return {
 		userConfig: path.join(userRoot, "config.toml"),
 		projectConfig: path.join(projectRoot, "config.toml"),
-		userEvaluation: path.join(userRoot, "model_evaluation.toml"),
-		projectEvaluation: path.join(projectRoot, "model_evaluation.toml"),
+		userModelInfo: path.join(userRoot, "model_info.toml"),
+		projectModelInfo: path.join(projectRoot, "model_info.toml"),
 		userAgentsDir: path.join(path.resolve(agentDir), "agents"),
 		projectAgentsDir: path.join(path.resolve(cwd), CONFIG_DIR_NAME, "agents"),
 		storageRoot: path.join(userRoot, "sessions"),
@@ -284,9 +278,9 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 			}
 		}
 
-		const evaluations = parseEvaluationFile(paths.userEvaluation);
+		const modelInfos = parseModelInfoFile(paths.userModelInfo);
 		if (options.projectTrusted) {
-			Object.assign(evaluations, parseEvaluationFile(paths.projectEvaluation));
+			Object.assign(modelInfos, parseModelInfoFile(paths.projectModelInfo));
 		}
 
 		const snapshot: ConfigSnapshot = {
@@ -295,10 +289,10 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 			paths,
 			...(scopedAgents !== undefined ? { scopedAgents } : {}),
 		};
-		return { snapshot, evaluations };
+		return { snapshot, modelInfos };
 	} catch (error) {
 		return {
-			evaluations: {},
+			modelInfos: {},
 			error: error instanceof Error ? error.message : String(error),
 		};
 	}
