@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { formatModelThinking, formatRunList, formatRunMetrics, formatRunSummary, formatTokens, renderAgentCall } from "../src/renderer.ts";
 import { createFailureRun } from "../src/run-record.ts";
 import type { AgentRun } from "../src/types.ts";
@@ -36,7 +37,7 @@ test("legacy tool results fall back to aid for display", () => {
 	assert.doesNotMatch(summary, /undefined/);
 });
 
-test("wide and narrow summaries retain every core metric", () => {
+test("summaries stay on one left-aligned line and ellipsis-truncate overflow", () => {
 	const value = run();
 	value.status = "completed";
 	value.startedAt = new Date(0).toISOString();
@@ -51,23 +52,26 @@ test("wide and narrow summaries retain every core metric", () => {
 		contextPercent: 3.68,
 	};
 	const metrics = "28 tok/s · 97% · 36.8k/1.0M (4%) · 12.7s";
-	const wide = formatRunSummary(value, 140);
-	assert.match(wide, /explore · inspect · model \(low\)/);
-	assert.equal(wide.slice(-metrics.length), metrics);
-	assert.equal(wide.indexOf(metrics), 140 - metrics.length);
-	const narrow = formatRunSummary(value, 60);
-	const narrowLine = narrow.split("\n")[1]!;
-	assert.match(narrowLine, /^   model \(low\)/);
-	assert.equal(narrowLine.slice(-metrics.length), metrics);
-	assert.equal(narrowLine.indexOf(metrics), 60 - metrics.length);
-	assert.match(narrow, /36\.8k\/1\.0M/);
+	const expected = `Agent ✓  explore · inspect · model (low) · ${metrics}`;
+	const wide = formatRunSummary(value, 200);
+	assert.equal(wide, expected);
+	assert.equal(formatRunSummary(value, visibleWidth(expected)), expected);
 
-	const fallback = formatRunSummary(value, 40);
-	assert.match(fallback, /model \(low\) · 28 tok\/s/);
+	const narrowWidth = visibleWidth(expected) - 1;
+	const narrow = formatRunSummary(value, narrowWidth);
+	assert.equal(narrow.split("\n").length, 1);
+	assert.equal(visibleWidth(narrow), narrowWidth);
+	assert.ok(stripTerminalSequences(narrow).endsWith("..."));
+	assert.ok(narrow.startsWith("Agent ✓  explore · inspect · model (low)"));
+
+	const veryNarrow = formatRunSummary(value, 40);
+	assert.equal(veryNarrow.split("\n").length, 1);
+	assert.equal(visibleWidth(veryNarrow), 40);
+	assert.ok(stripTerminalSequences(veryNarrow).endsWith("..."));
 
 	value.effectiveModel = "provider/actual-model";
 	value.effectiveThinking = "high";
-	assert.match(formatRunSummary(value, 140), /actual-model \(high\)/);
+	assert.match(formatRunSummary(value, 200), /actual-model \(high\)/);
 });
 
 test("run summaries omit the wrench icon", () => {
@@ -92,20 +96,22 @@ test("model display removes only the provider prefix and keeps the model id", ()
 	assert.equal(formatModelThinking("step-5", "medium"), "step-5 (medium)");
 });
 
-test("parallel results use tree branches and preserve narrow continuations", () => {
+test("parallel results keep one tree row per subagent at narrow widths", () => {
 	const first = run();
 	const second = { ...run(), label: "research" };
 	const third = { ...run(), label: "policy" };
-	const wide = formatRunList([first, second, third], 140).split("\n");
+	const wide = formatRunList([first, second, third], 200).split("\n");
 	assert.equal(wide.length, 3);
 	assert.match(wide[0]!, /^├─ /);
 	assert.match(wide[1]!, /^├─ /);
 	assert.match(wide[2]!, /^└─ /);
 
 	const narrow = formatRunList([first, second], 60).split("\n");
-	assert.equal(narrow.length, 4);
-	assert.match(narrow[0]!, /^├─ /);
-	assert.match(narrow[1]!, /^│     model \(low\)/);
-	assert.match(narrow[2]!, /^└─ /);
-	assert.match(narrow[3]!, /^      model \(low\)/);
+	assert.equal(narrow.length, 2);
+	assert.match(narrow[0]!, /^├─ Agent/);
+	assert.match(narrow[1]!, /^└─ Agent/);
+	for (const line of narrow) {
+		assert.equal(visibleWidth(line), 60);
+		assert.ok(stripTerminalSequences(line).endsWith("..."));
+	}
 });

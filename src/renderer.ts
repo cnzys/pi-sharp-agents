@@ -1,6 +1,6 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, Spacer, Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, Markdown, Spacer, Text, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import type { AgentRun, AgentToolDetails, AgentToolInput } from "./types.ts";
 
 export interface AgentRendererState {
@@ -64,17 +64,6 @@ function runLabel(run: AgentRun): string {
 	return "task";
 }
 
-function alignMetrics(left: string, metrics: string, width: number): string {
-	const minimumGap = 2;
-	const leftWidth = visibleWidth(left);
-	const metricsWidth = visibleWidth(metrics);
-	if (leftWidth + minimumGap + metricsWidth <= width) {
-		const gap = " ".repeat(width - leftWidth - metricsWidth);
-		return truncateToWidth(`${left}${gap}${metrics}`, width);
-	}
-	return `${left} · ${metrics}`;
-}
-
 export function formatRunSummary(run: AgentRun, width = 100, now = Date.now()): string {
 	const icons: Record<AgentRun["status"], string> = {
 		queued: "⋯",
@@ -88,10 +77,7 @@ export function formatRunSummary(run: AgentRun, width = 100, now = Date.now()): 
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
 	const execution = formatModelThinking(model, thinking);
 	const metrics = formatRunMetrics(run, now);
-	if (width < 100) {
-		return `${title}\n${alignMetrics(`   ${execution}`, metrics, width)}`;
-	}
-	return alignMetrics(`${title} · ${execution}`, metrics, width);
+	return truncateToWidth(`${title} · ${execution} · ${metrics}`, width);
 }
 
 function prefixTreeItem(summary: string, last: boolean): string {
