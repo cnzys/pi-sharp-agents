@@ -8,7 +8,7 @@ import {
 	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { resolveModel } from "./catalog.ts";
+import { resolveModel, resolveRuntimeModel } from "./catalog.ts";
 import { MAX_TASKS_PER_CALL, SUBAGENT_ENV, THINKING_LEVELS } from "./constants.ts";
 import type { ExecutionManager } from "./execution-manager.ts";
 import type { RecordStore } from "./record-store.ts";
@@ -38,7 +38,7 @@ const TaskItem = Type.Object(
 	{
 		label: Type.Optional(
 			Type.String({
-				description: "Short task label in the language of the user's input; defaults to task-<index>",
+				description: "For new delegation, copy the selected configuration label exactly from the injected catalog; defaults to task-<index>",
 			}),
 		),
 		agent_type: Type.String({ description: "Exact enabled agent type. No implicit fallback." }),
@@ -102,7 +102,10 @@ function validateTaskShape(tasks: NewTaskInput[], config: ConfigSnapshot): strin
 	for (const [index, task] of tasks.entries()) {
 		const label = task.label?.trim() || `task-${index + 1}`;
 		if (!label || label.length > 80 || /[\r\n\0]/.test(label)) return `Invalid label at task ${index + 1}`;
-		if (labels.has(label)) return `Duplicate label: ${label}`;
+		if (labels.has(label)) {
+			return `Duplicate label: ${label}. A configuration label identifies one reusable model + thinking combination; ` +
+				"when multiple tasks select the same combination, split them into separate Agent calls without changing or suffixing the label";
+		}
 		labels.add(label);
 		if (!task.agent_type?.trim()) return `agent_type is required at task ${index + 1}`;
 		if (!task.prompt?.trim()) return `prompt is required for ${label}`;
@@ -139,8 +142,10 @@ function resolveTaskModel(
 	thinking: NewTaskInput["thinking"],
 	modelInfos: Record<string, ModelInfo>,
 	respectInfo = true,
-): { entry?: CatalogEntry; kind?: FailureKind; message?: string } {
-	const resolved = resolveModel(ctx, model, modelInfos);
+): { entry?: Omit<CatalogEntry, "info">; kind?: FailureKind; message?: string } {
+	const resolved = respectInfo
+		? resolveModel(ctx, model, thinking, modelInfos)
+		: resolveRuntimeModel(ctx, model);
 	if (!resolved.entry) {
 		return { kind: "model_unavailable", message: resolved.error ?? `Model is not available: ${model}` };
 	}
@@ -148,13 +153,6 @@ function resolveTaskModel(
 		return {
 			kind: "unsupported_thinking",
 			message: `${model} does not support thinking=${thinking}; Pi supports: ${resolved.entry.thinkingLevels.join(", ")}`,
-		};
-	}
-	const info = respectInfo ? resolved.entry.info : undefined;
-	if (info && !info.thinkingLevels.includes(thinking)) {
-		return {
-			kind: "unsupported_thinking",
-			message: `${model} model info does not allow thinking=${thinking}; allowed: ${info.thinkingLevels.join(", ")}`,
 		};
 	}
 	return { entry: resolved.entry };
@@ -198,7 +196,8 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		label: "Agent",
 		description:
 			"Delegate one task or independent parallel tasks with explicit agent_type, exact provider/modelId and thinking level. " +
-			"Each task label must use the language of the user's input. " +
+			"For new tasks, copy the selected configuration label exactly from the injected catalog. " +
+			"The same combination label may be reused across calls, but tasks selecting the same combination must be split into separate Agent calls. " +
 			"Use subagent_arr to create agents, or resume plus prompt to continue one completed agent. " +
 			"No automatic model fallback, direct chat, steering, or JavaScript workflow orchestration.",
 		promptSnippet: "Delegate isolated tasks with explicit agent and model configuration",
@@ -324,7 +323,7 @@ async function executeCreate(
 	}
 	const registry = runtime.getRegistry();
 	const results: Array<AgentRun | undefined> = new Array(tasks.length);
-	const candidates: Array<{ index: number; task: NewTaskInput; definition: AgentDefinition; entry: CatalogEntry }> = [];
+	const candidates: Array<{ index: number; task: NewTaskInput; definition: AgentDefinition; entry: Omit<CatalogEntry, "info"> }> = [];
 	for (const [index, task] of tasks.entries()) {
 		const definition = registry.agents.get(task.agent_type);
 		if (!definition) {

@@ -51,14 +51,16 @@ export interface ConfigSnapshot {
 	paths: ConfigPaths;
 }
 
+export type TaskDifficulty = "L0" | "L1" | "L2" | "L3";
+
+/** One exact, routable model + thinking combination. The map key equals label. */
 export interface ModelInfo {
-	billingType: "local" | "plan" | "api" | "";
-	size: "small" | "medium" | "large" | "";
+	model: string;
+	thinking: ThinkingLevel;
+	difficulty: TaskDifficulty;
+	label: string;
+	signatureCapabilities: string[];
 	modalities: string[];
-	strengths: string[];
-	excludedTasks: string[];
-	thinkingLevels: ThinkingLevel[];
-	notes: string;
 }
 
 export interface LoadedConfiguration {
@@ -185,8 +187,9 @@ export interface ModelRuntimeInfo {
 }
 
 export interface CatalogEntry extends ModelRuntimeInfo {
+	/** Exact base provider/modelId, shared by entries for different thinking levels. */
 	key: string;
-	info?: ModelInfo;
+	info: ModelInfo;
 }
 
 export interface NewTaskInput {

@@ -1,21 +1,30 @@
-version = 1
+version = 2
 
-# Entries supplement Pi's runtime model catalog; they do not enable models.
-# Every key is an exact provider/modelId.
-[models."provider-a/small-model"]
-billing_type = "local"
-size = "small"
+# One table per exact model + thinking combination. The table key and label are
+# the full modelId without its first provider/ prefix, followed by "-" + thinking.
+# New delegation requires a configured combination; this file does not enable models.
+# modalities copy the model's complete Pi runtime input modalities.
+# signature_capabilities are distinctive markers, not ordinary task categories;
+# leave [] unless a capability genuinely distinguishes this combination.
+[models."small-model-low"]
+model = "provider-a/small-model"
+thinking = "low"
+difficulty = "L0"
+label = "small-model-low"
 modalities = ["text"]
-strengths = ["信息检索", "日志筛选与统计", "文档编写", "翻译"]
-excluded_tasks = ["方案规划", "代码审查"]
-thinking_levels = ["off", "low", "medium"]
-notes = "适合规则明确、输出结构固定的任务"
+signature_capabilities = []
 
-[models."provider-a/large-model"]
-billing_type = "plan"
-size = "large"
+[models."k3.1-pro-low"]
+model = "kimi-coding/k3.1-pro"
+thinking = "low"
+difficulty = "L1"
+label = "k3.1-pro-low"
 modalities = ["text", "image"]
-strengths = ["方案规划", "代码审查", "代码实现"]
-excluded_tasks = []
-thinking_levels = ["medium", "high", "max"]
-notes = "用于需要综合推理或图像输入的任务"
+
+[models."k3.1-pro-high"]
+model = "kimi-coding/k3.1-pro"
+thinking = "high"
+difficulty = "L2"
+label = "k3.1-pro-high"
+modalities = ["text", "image"]
+signature_capabilities = ["图片识别"]

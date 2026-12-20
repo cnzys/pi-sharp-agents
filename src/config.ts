@@ -9,6 +9,8 @@ import {
 	DEFAULT_TASK_TIMEOUT_SEC,
 	MAX_CONCURRENCY,
 	MAX_TASKS_PER_CALL,
+	MODEL_INFO_VERSION,
+	TASK_DIFFICULTIES,
 	THINKING_LEVELS,
 } from "./constants.ts";
 import type {
@@ -17,6 +19,7 @@ import type {
 	ExecutionConfig,
 	LoadedConfiguration,
 	ModelInfo,
+	TaskDifficulty,
 	ThinkingLevel,
 } from "./types.ts";
 
@@ -25,9 +28,11 @@ export interface LoadConfigurationOptions {
 	projectTrusted?: boolean;
 }
 
-const BILLING_TYPES = ["local", "plan", "api"] as const;
-const MODEL_SIZES = ["small", "medium", "large"] as const;
 const AGENT_SCOPES = ["user", "project", "both"] as const;
+const MODEL_INFO_FIELDS = new Set([
+	"model", "thinking", "difficulty", "label", "signature_capabilities", "modalities",
+]);
+const REMOVED_MODEL_INFO_FIELDS = ["billing_type", "size", "strengths", "excluded_tasks", "notes", "thinking_levels"] as const;
 
 function isTable(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
@@ -53,10 +58,22 @@ function readToml(filePath: string): Record<string, unknown> | undefined {
 	}
 }
 
-function validateVersion(table: Record<string, unknown>, filePath: string): void {
-	const version = table.version ?? CONFIG_VERSION;
-	if (typeof version !== "number" || !Number.isInteger(version) || version !== CONFIG_VERSION) {
-		throw new Error(`${filePath}: version must be the integer ${CONFIG_VERSION}`);
+function validateVersion(
+	table: Record<string, unknown>,
+	filePath: string,
+	expectedVersion: number,
+	requireExplicit = false,
+): void {
+	if (!hasOwn(table, "version")) {
+		if (requireExplicit) throw new Error(`${filePath}: version is required; schema v1 must be migrated to v2 (one exact model + thinking per entry)`);
+		return;
+	}
+	const version = table.version;
+	if (expectedVersion === MODEL_INFO_VERSION && version === 1) {
+		throw new Error(`${filePath}: model_info version 1 is no longer supported; migrate to version 2 with exact model + thinking entries`);
+	}
+	if (typeof version !== "number" || !Number.isInteger(version) || version !== expectedVersion) {
+		throw new Error(`${filePath}: version must be the integer ${expectedVersion}`);
 	}
 }
 
@@ -100,7 +117,7 @@ function applyConfig(
 	table: Record<string, unknown>,
 	filePath: string,
 ): { scopedAgents: string[]; hasScopedAgents: true } | { hasScopedAgents: false } {
-	validateVersion(table, filePath);
+	validateVersion(table, filePath, CONFIG_VERSION);
 
 	let hasScopedAgents = false;
 	let scopedAgents: string[] | undefined;
@@ -156,33 +173,25 @@ function applyConfig(
 		: { hasScopedAgents: false };
 }
 
-function requireString(
-	table: Record<string, unknown>,
-	key: string,
-	modelKey: string,
-	filePath: string,
-): string {
+/** Only remove the first provider prefix; modelId may itself contain slashes and hyphens. */
+export function modelInfoLabel(model: string, thinking: ThinkingLevel): string {
+	const firstSlash = model.indexOf("/");
+	return `${model.slice(firstSlash + 1)}-${thinking}`;
+}
+
+function requireNonEmptyString(table: Record<string, unknown>, key: string, modelKey: string, filePath: string): string {
 	const value = table[key];
-	if (typeof value !== "string") {
-		throw new Error(`${filePath}: models."${modelKey}".${key} is required and must be a string`);
+	if (typeof value !== "string" || value.trim().length === 0 || value !== value.trim() || /[\r\n\0]/.test(value)) {
+		throw new Error(`${filePath}: models."${modelKey}".${key} is required and must be a non-empty, trimmed string`);
 	}
 	return value;
 }
 
-function stringArray(
-	table: Record<string, unknown>,
-	key: string,
-	fallback: string[] | undefined,
-	modelKey: string,
-	filePath: string,
-): string[] {
-	if (!hasOwn(table, key)) {
-		if (fallback) return [...fallback];
-		throw new Error(`${filePath}: models."${modelKey}".${key} is required and must be a string array`);
-	}
+function stringArray(table: Record<string, unknown>, key: string, fallback: string[], modelKey: string, filePath: string): string[] {
+	if (!hasOwn(table, key)) return [...fallback];
 	const value = table[key];
-	if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-		throw new Error(`${filePath}: models."${modelKey}".${key} must be a string array`);
+	if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.trim().length === 0 || item !== item.trim() || /[\r\n\0]/.test(item))) {
+		throw new Error(`${filePath}: models."${modelKey}".${key} must be a string array of non-empty, trimmed strings`);
 	}
 	return [...value] as string[];
 }
@@ -190,49 +199,62 @@ function stringArray(
 function parseModelInfoFile(filePath: string): Record<string, ModelInfo> {
 	const table = readToml(filePath);
 	if (!table) return {};
-	validateVersion(table, filePath);
+	validateVersion(table, filePath, MODEL_INFO_VERSION, true);
 	if (!hasOwn(table, "models")) return {};
-	if (!isTable(table.models)) {
-		throw new Error(`${filePath}: models must be a table`);
-	}
+	if (!isTable(table.models)) throw new Error(`${filePath}: models must be a table`);
 
 	const models: Record<string, ModelInfo> = {};
-	for (const [modelKey, rawEntry] of Object.entries(table.models)) {
-		const firstSlash = modelKey.indexOf("/");
-		if (modelKey.trim() !== modelKey || firstSlash <= 0 || firstSlash === modelKey.length - 1) {
-			throw new Error(`${filePath}: model info keys must use a non-empty provider/modelId`);
+	for (const [label, rawEntry] of Object.entries(table.models)) {
+		if (!isTable(rawEntry)) throw new Error(`${filePath}: models."${label}" must be a table`);
+		for (const field of Object.keys(rawEntry)) {
+			if (!MODEL_INFO_FIELDS.has(field)) {
+				if ((REMOVED_MODEL_INFO_FIELDS as readonly string[]).includes(field)) {
+					throw new Error(`${filePath}: models."${label}".${field} was removed in v2; migrate to exact model + thinking entries`);
+				}
+				throw new Error(`${filePath}: models."${label}".${field} is an unknown v2 field`);
+			}
 		}
-		if (!isTable(rawEntry)) {
-			throw new Error(`${filePath}: models."${modelKey}" must be a table`);
+		const model = requireNonEmptyString(rawEntry, "model", label, filePath);
+		const firstSlash = model.indexOf("/");
+		if (firstSlash <= 0 || firstSlash === model.length - 1) {
+			throw new Error(`${filePath}: models."${label}".model must be an exact provider/modelId`);
 		}
-
-		const billingType = requireString(rawEntry, "billing_type", modelKey, filePath);
-		if (billingType !== "" && !BILLING_TYPES.includes(billingType as (typeof BILLING_TYPES)[number])) {
-			throw new Error(`${filePath}: models."${modelKey}".billing_type must be empty, local, plan, or api`);
+		const thinking = requireNonEmptyString(rawEntry, "thinking", label, filePath);
+		if (!THINKING_LEVELS.includes(thinking as ThinkingLevel)) {
+			throw new Error(`${filePath}: models."${label}".thinking must be one of ${THINKING_LEVELS.join(", ")}`);
 		}
-		const size = requireString(rawEntry, "size", modelKey, filePath);
-		if (size !== "" && !MODEL_SIZES.includes(size as (typeof MODEL_SIZES)[number])) {
-			throw new Error(`${filePath}: models."${modelKey}".size must be empty, small, medium, or large`);
+		const difficulty = requireNonEmptyString(rawEntry, "difficulty", label, filePath);
+		if (!TASK_DIFFICULTIES.includes(difficulty as TaskDifficulty)) {
+			throw new Error(`${filePath}: models."${label}".difficulty must be one of ${TASK_DIFFICULTIES.join(", ")}`);
 		}
-		const thinkingLevels = stringArray(rawEntry, "thinking_levels", undefined, modelKey, filePath);
-		if (thinkingLevels.some((level) => !THINKING_LEVELS.includes(level as ThinkingLevel))) {
-			throw new Error(`${filePath}: models."${modelKey}".thinking_levels contains an unsupported thinking level`);
+		const entryLabel = requireNonEmptyString(rawEntry, "label", label, filePath);
+		const expectedLabel = modelInfoLabel(model, thinking as ThinkingLevel);
+		if (label !== entryLabel || label !== expectedLabel) {
+			throw new Error(`${filePath}: table key, label and derived modelInfo-label must match: expected "${expectedLabel}"`);
 		}
-		if (hasOwn(rawEntry, "notes") && typeof rawEntry.notes !== "string") {
-			throw new Error(`${filePath}: models."${modelKey}".notes must be a string`);
-		}
-
-		models[modelKey] = {
-			billingType: billingType as ModelInfo["billingType"],
-			size: size as ModelInfo["size"],
-			modalities: stringArray(rawEntry, "modalities", ["text"], modelKey, filePath),
-			strengths: stringArray(rawEntry, "strengths", [], modelKey, filePath),
-			excludedTasks: stringArray(rawEntry, "excluded_tasks", [], modelKey, filePath),
-			thinkingLevels: thinkingLevels as ThinkingLevel[],
-			notes: typeof rawEntry.notes === "string" ? rawEntry.notes : "",
+		models[label] = {
+			model,
+			thinking: thinking as ThinkingLevel,
+			difficulty: difficulty as TaskDifficulty,
+			label,
+			signatureCapabilities: stringArray(rawEntry, "signature_capabilities", [], label, filePath),
+			modalities: stringArray(rawEntry, "modalities", ["text"], label, filePath),
 		};
 	}
 	return models;
+}
+
+function validateMergedModelInfos(models: Record<string, ModelInfo>, filePath: string): void {
+	const combinations = new Map<string, string>();
+	for (const info of Object.values(models)) {
+		// Exact IDs are case-sensitive; whitespace was rejected during parsing.
+		const combination = JSON.stringify([info.model, info.thinking]);
+		const previous = combinations.get(combination);
+		if (previous !== undefined) {
+			throw new Error(`${filePath}: duplicate model + thinking combination for ${info.model} + ${info.thinking} (labels "${previous}" and "${info.label}")`);
+		}
+		combinations.set(combination, info.label);
+	}
 }
 
 export function getConfigPaths(cwd: string, agentDir: string = getAgentDir()): ConfigPaths {
@@ -280,8 +302,16 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 
 		const modelInfos = parseModelInfoFile(paths.userModelInfo);
 		if (options.projectTrusted) {
-			Object.assign(modelInfos, parseModelInfoFile(paths.projectModelInfo));
+			const projectInfos = parseModelInfoFile(paths.projectModelInfo);
+			for (const [label, info] of Object.entries(projectInfos)) {
+				const previous = modelInfos[label];
+				if (previous && (previous.model !== info.model || previous.thinking !== info.thinking)) {
+					throw new Error(`${paths.projectModelInfo}: label "${label}" conflicts with user-level model_info.toml`);
+				}
+				modelInfos[label] = info;
+			}
 		}
+		validateMergedModelInfos(modelInfos, `${paths.userModelInfo} + ${paths.projectModelInfo}`);
 
 		const snapshot: ConfigSnapshot = {
 			version: CONFIG_VERSION,

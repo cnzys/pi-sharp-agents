@@ -85,6 +85,12 @@ test(
 				paths,
 			};
 			const registry = discoverAgents(config, { projectTrusted: false });
+			const configuredInfos: Record<string, ModelInfo> = {
+				"model-a-low": {
+					model: "sharp-test/model-a", thinking: "low", difficulty: "L0", label: "model-a-low",
+					signatureCapabilities: [], modalities: ["text"],
+				},
+			};
 			let activeRegistry = registry;
 			const sessions = new SessionStore(paths.storageRoot);
 			const records = new RecordStore(sessions);
@@ -114,7 +120,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => ({}),
+				getModelInfos: () => configuredInfos,
 			});
 
 			const created = await tool.execute(
@@ -169,7 +175,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => ({}),
+				getModelInfos: () => configuredInfos,
 			});
 			const resumed = await resumedTool.execute(
 				"resume-call",
@@ -230,7 +236,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => ({}),
+				getModelInfos: () => configuredInfos,
 			});
 			const branched = await forkedTool.execute(
 				"fork-resume-call",
@@ -288,7 +294,7 @@ test(
 				getConfig: () => ({ ...config, scopedAgents: [] }),
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => ({}),
+				getModelInfos: () => configuredInfos,
 			});
 			const disabledCreate = await disabledTool.execute(
 				"disabled-create",
@@ -336,13 +342,13 @@ test(
 			assert.equal(validationManager.activeCount(), 0);
 
 			const changedInfo: ModelInfo = {
-				billingType: "local",
-				size: "small",
+				model: "sharp-test/model-a",
+				thinking: "high",
 				modalities: ["text"],
-				strengths: [],
-				excludedTasks: [],
-				thinkingLevels: ["high"],
-				notes: "This new restriction must not rewrite an existing resume snapshot",
+				difficulty: "L2",
+				label: "model-a-high",
+				signatureCapabilities: [],
+				// This changed configuration must not rewrite an existing resume snapshot.
 			};
 			const infoTool = createAgentTool({
 				pi: reopenedPi,
@@ -351,7 +357,7 @@ test(
 				getConfig: () => config,
 				getConfigError: () => undefined,
 				getRegistry: () => activeRegistry,
-				getModelInfos: () => ({ "sharp-test/model-a": changedInfo }),
+				getModelInfos: () => ({ "model-a-high": changedInfo }),
 			});
 			const resumedWithChangedInfo = await infoTool.execute(
 				"changed-info-resume",

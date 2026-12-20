@@ -1,6 +1,6 @@
 import { Box, Text } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { buildModelCatalog, formatCatalogLine } from "./catalog.ts";
+import { buildModelCatalog, formatCatalogLine, getSupportedThinkingLevels } from "./catalog.ts";
 import type {
 	AgentRecord,
 	AgentRegistry,
@@ -62,24 +62,41 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 	for (const diagnostic of state.registry.diagnostics) lines.push(`- diagnostic: ${diagnostic}`);
 
 	const catalog = buildModelCatalog(ctx, state.modelInfos);
-	const candidateKeys = new Set(catalog.map((entry) => entry.key));
-	lines.push("", "## Available models");
+	const candidateLabels = new Set(catalog.map((entry) => entry.info.label));
+	lines.push("", "## Available model + thinking combinations");
 	if (catalog.length === 0) lines.push("- none");
 	for (const entry of catalog) lines.push(`- ${formatCatalogLine(entry)}`);
-	const knownModels = ctx.modelRegistry.getAll();
-	const unavailable = knownModels
-		.filter((model) => !candidateKeys.has(modelKey(model)))
+	const scopedRuntime = ctx.modelRegistry.getAvailable().filter((model) =>
+		ctx.scopedModels.length === 0 || ctx.scopedModels.some((scoped) => modelKey(scoped.model) === modelKey(model)),
+	);
+	const missing = scopedRuntime.filter((model) =>
+		!Object.values(state.modelInfos).some((info) => info.model === modelKey(model)),
+	);
+	lines.push("", "## Available models missing model_info configuration (new delegation blocked)");
+	if (missing.length === 0) lines.push("- none");
+	else for (const model of missing) lines.push(`- ${modelKey(model)}`);
+	const unavailable = ctx.modelRegistry.getAll()
+		.filter((model) => !scopedRuntime.some((available) => modelKey(available) === modelKey(model)))
 		.map(modelKey)
 		.sort();
 	lines.push("", "## Unavailable or out-of-scope models");
 	if (unavailable.length === 0) lines.push("- none");
 	else for (const key of unavailable) lines.push(`- ${key}`);
-	const orphanedModelInfos = Object.keys(state.modelInfos)
-		.filter((key) => !candidateKeys.has(key))
-		.sort();
-	lines.push("", "## Orphaned model info entries (not candidates)");
+	const orphanedModelInfos = Object.values(state.modelInfos)
+		.filter((info) => !candidateLabels.has(info.label))
+		.sort((a, b) => a.label.localeCompare(b.label));
+	lines.push("", "## Orphaned model + thinking entries (not candidates)");
 	if (orphanedModelInfos.length === 0) lines.push("- none");
-	else for (const key of orphanedModelInfos) lines.push(`- ${key}`);
+	else for (const info of orphanedModelInfos) {
+		const registered = ctx.modelRegistry.getAll().find((candidate) => modelKey(candidate) === info.model);
+		let reason: string;
+		if (!registered) reason = "model unregistered";
+		else if (!ctx.modelRegistry.getAvailable().some((candidate) => modelKey(candidate) === info.model)) reason = "model unavailable";
+		else if (ctx.scopedModels.length > 0 && !ctx.scopedModels.some((scoped) => modelKey(scoped.model) === info.model)) reason = "out of scope";
+		else if (!getSupportedThinkingLevels(registered).includes(info.thinking)) reason = "thinking unsupported";
+		else reason = "not a candidate";
+		lines.push(`- ${info.label} | model=${info.model} | thinking=${info.thinking} | reason=${reason}`);
+	}
 
 	lines.push("", "## Persistent agents");
 	if (state.records.length === 0) lines.push("- none");

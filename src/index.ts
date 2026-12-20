@@ -77,7 +77,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
-		const bootstrap = config && !configError ? buildModelInfoBootstrapSection(config, ctx) : undefined;
+		const bootstrap = config && !configError ? buildModelInfoBootstrapSection(config, ctx, modelInfos) : undefined;
 		const section = config && !configError
 			? [buildRoutingSection(config, registry, ctx, modelInfos), bootstrap].filter(Boolean).join("\n\n")
 			: `# Sharp Agents\n\nThe Agent tool is unavailable because configuration failed: ${configError ?? "not initialized"}`;

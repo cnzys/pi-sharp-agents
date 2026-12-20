@@ -107,6 +107,14 @@ test(
 			const parentSessions = path.join(root, "parent-sessions");
 			fs.mkdirSync(path.join(agentDir, "agents"), { recursive: true });
 			fs.mkdirSync(cwd, { recursive: true });
+			fs.mkdirSync(path.join(agentDir, "sharp-agents"), { recursive: true });
+			fs.writeFileSync(path.join(agentDir, "sharp-agents", "model_info.toml"), `version = 2
+[models."model-a-low"]
+model = "sharp-test/model-a"
+thinking = "low"
+difficulty = "L0"
+label = "model-a-low"
+`);
 			const fixturePath = fileURLToPath(new URL("./fixtures/faux-provider.ts", import.meta.url));
 			const extensionPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 			fs.writeFileSync(path.join(agentDir, "settings.json"), `${JSON.stringify({ extensions: [fixturePath] })}\n`);

@@ -2,6 +2,7 @@ export const EXTENSION_NAME = "pi-sharp-agents";
 export const SUBAGENT_ENV = "PI_SHARP_AGENTS_SUBAGENT";
 export const AGENT_ENTRY_TYPE = "sharp-agents/agent";
 export const CONFIG_VERSION = 1;
+export const MODEL_INFO_VERSION = 2;
 export const RECORD_VERSION = 1;
 export const MAX_TASKS_PER_CALL = 8;
 export const MAX_CONCURRENCY = 8;
@@ -14,6 +15,7 @@ export const STREAM_UPDATE_INTERVAL_MS = 80;
 export const PROCESS_KILL_GRACE_MS = 5000;
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const TASK_DIFFICULTIES = ["L0", "L1", "L2", "L3"] as const;
 
 export const NESTED_DELEGATION_TOOLS = [
 	"Agent",

@@ -27,7 +27,7 @@ pi-sharp-agents 是一个 Pi 扩展。它帮助主模型把可独立执行的子
 | Agent 可用范围 | `/scoped-agents` 修改用户级 `sharp-agents/config.toml` 中的全局启用名单；已开启会话需要 `/reload` 后生效，未启用会阻止新建和 resume，但不取消运行中任务 |
 | 模型选择 | 主模型在调用工具时给出精确的 `provider/modelId`，扩展不使用模糊匹配 |
 | 推理强度 | 主模型在每次调用中显式给出，不从 agent 文件继承 |
-| 选择原则 | 在满足任务要求的模型中选择能力足够且成本较低的模型，不默认选择最强模型 |
+| 选择原则 | 先匹配标志性能力，再按任务难度与适配度选择已配置组合，不默认选择最强模型 |
 | 模型失败 | 返回给主模型，由主模型判断应换同档模型、补充上下文、调整工具还是升级难度 |
 | 首版执行方式 | 单个委派、并行委派和单个 agent 的 resume；每轮执行都在工具调用内等待完成 |
 | 执行后端 | 使用独立 Pi 子进程和扩展私有的持久会话目录，通过 JSON 事件流回收进度和结果 |
@@ -145,7 +145,7 @@ kimi-code 的普通 `Agent` 工具每次只创建或恢复一个 subagent。`pac
 
 Pi 1.10.0 的公开扩展 API 不提供等价的跨调用归组入口。`dist/core/extensions/types.d.ts` 中的工具渲染上下文明确把 `args`、`toolCallId` 和 `state` 限定在当前工具行；`dist/modes/interactive/interactive-mode.js` 为每个工具调用创建独立的 `ToolExecutionComponent`，结果也按各自的 `toolCallId` 更新。官方 `examples/extensions/subagent/index.ts` 则通过单次调用的 `tasks` 数组并发执行多个子任务，再由该调用的 renderer 统一绘制。
 
-因此，**独立启动不依赖数组，原生的单组件归组显示才依赖单次调用携带数组**。本扩展确定保留 `subagent_arr`：并行委派通过一次 `Agent` 调用提交，并在这一个工具组件内渲染多个子任务。不采用多次独立调用配合共享状态模拟归组的方案，也不考虑通过修改 Pi 宿主源码实现跨调用归组。
+因此，**独立启动不依赖数组，原生的单组件归组显示才依赖单次调用携带数组**。本扩展确定保留 `subagent_arr`：不同组合的并行任务可在一次 `Agent` 调用中归组，并在这一个工具组件内渲染多个子任务。同一组合的多个任务因固定配置 label 在同一个 `subagent_arr` 内会冲突，必须拆成不同 `Agent` 调用；这些任务因此不再归入同一个工具组件显示，这是为保持 label 原样传递而接受的显示取舍。不采用多次独立调用配合共享状态模拟归组的方案，也不考虑通过修改 Pi 宿主源码实现跨调用归组。
 
 ### 4.5 pi-model-calibrate 兼容性
 
@@ -188,27 +188,26 @@ pi-model-calibrate 是独立的可选扩展，pi-sharp-agents 不复制其实现
 
 | 难度 | 判断标准 | 示例 |
 | --- | --- | --- |
-| `L1` | 风险低、规则明确，或实现路径清晰的工程任务 | 检索、常规日志读取分析、格式化、常规 CRUD、明确范围内的跨文件修改、单线程故障、普通文档 |
+| `L0` | 简单信息检索与获取、日志筛选与统计、文本翻译等，小模型即可完成，不太依赖思考能力 | 查询明确事实、读取并计数日志、按给定术语翻译短文本 |
+| `L1` | 风险低、规则明确，或实现路径清晰的工程任务 | 格式化、常规 CRUD、明确范围内的跨文件修改、单线程故障、普通文档 |
 | `L2` | 复杂度或风险较高，需要较强推理、综合分析或架构判断 | 技术选型、组件设计、算法优化、复杂调试、并发问题、代码审查 |
 | `L3` | 极高难度或极高风险，普通分析和常规验证不足以控制风险 | 极端算法、核心并发、复杂系统性故障 |
 
 评估时至少考虑风险、复杂度、上下文范围、可逆性和并行性。文件数量、是否涉及数据库以及业务重要性都不能单独决定难度。
 
-只有任务本身就是 L3 时，首次定级才能直接使用 L3。失败后的升级遵循 `L1 -> L2 -> L3`，不能仅因为一次报错就从 L1 跳到 L3。
+只有任务本身就是 L3 时，首次定级才能直接使用 L3。失败后的升级遵循 `L0 -> L1 -> L2 -> L3`，不能仅因为一次报错就跨级。
 
-### 5.3 模型池
+### 5.3 模型与思考强度组合
 
-模型候选范围直接由 **Pi 当前可用模型列表与当前会话的 `/scoped-models` 配置**决定。扩展读取 Pi 的模型注册表和 scoped models 状态，不在 `config.toml` 或 `model_info.toml` 中复制另一份模型启用名单，也不要求模型必须先登记在模型信息文件中。
+新建委派候选是 **Pi 运行时可用模型 ∩ scopedModels 允许的基础模型 ∩ model_info 已配置的精确 model+thinking 组合**。扩展不复制另一份模型启用名单，但未配置模型或组合不能由主 Agent 自由用于新建委派，工具层必须拒绝。
 
-扩展对每个候选模型按精确的 `provider/modelId` 查找 `model_info.toml` 条目，再将两部分信息合并为主模型看到的完整模型信息：
+路由顺序为：分析请求、规划任务、评估任务类型与 `L0` 至 `L3` 难度、选择已启用 `agent_type`、根据 scope 和配置获取组合、按标志性能力优先和难度其次筛选，最后选择精确组合并以配置 label 调用 Agent。同一组合 label 可跨调用复用；同一 `subagent_arr` 内多个任务选择同一组合时必须拆成不同调用，不得修改或给 label 加后缀。Agent 列表和 scopedModels 来自注入目录或上下文，不在任务中调用交互式 `/scoped-agents` 或 `/scoped-models`。
 
-1. **Pi 提供运行时事实。** 包括 provider、model ID、当前可用性、上下文窗口、输入模态和实际支持的推理强度等。目录始终输出 `thinking_supported`，可用性与 scoped models 以 Pi 当前状态为准。
-2. **模型信息文件提供补充信息。** 包括用户声明的使用或计费方式、能力档位、擅长或排除的任务、模态补充说明、允许使用的推理强度和备注。任务难度仍由主 Agent 根据具体任务判断，不进入模型信息文件。模型信息用于帮助主模型判断，不把一个 Pi 当前不可用的模型变成候选模型。
-3. **没有模型信息条目不阻止使用。** 只要模型位于 Pi 当前可用范围内，就可以进入候选目录；界面将信息标为缺失，不虚构能力档位或任务适配结论。没有模型信息条目时，推理强度直接按 Pi 运行时支持情况校验。
-4. **孤立模型信息条目不扩大范围。** 模型信息文件中存在、但不在 Pi 当前可用列表或 scoped models 内的条目，只能用于诊断，不能进入委派目录。
-5. **技术能力冲突时以 Pi 为准。** 模型信息文件中的 `modalities` 和 `thinking_levels` 只能补充描述或进一步收窄选择，不能声称模型具备 Pi 未报告的能力。
+普通路由优先同难度组合，没有完全同档时允许向更高难度组合兜底，不让较低难度组合自动承接较高难度任务。任务步骤存在标志性能力需求时，先筛选能覆盖该能力的组合；匹配组合不因自身难度更高而被排除，因此 `L2` 且含“图片识别”的 `k3.1-pro-high` 可承接 `L0`/`L1` 图片任务。安全边界是只允许高难度组合下沉，不允许低难度组合仅凭标记越级承接高档任务，也不能绕过 scope、运行时模态、`thinking_supported`、配置存在性或 agent 限制。没有能力匹配时回退普通难度筛选；多个候选再按任务适配度和难度接近程度选择。
 
-主模型根据任务内容和合并后的模型信息，自主选择任务与模型的搭配，扩展不自动评分或改派。新建委派使用主模型显式指定的模型；resume 沿用创建时的模型，但每轮都重新检查该模型是否仍在 Pi 当前可用列表和 scoped models 内。`/scoped-models` 的变化不需要修改模型信息文件，主模型仍指定不可用模型时返回 `model_unavailable`，不选择替代模型。
+`L0` 描述任务，不等于 `thinking=off`。Pi 的 `thinking_supported` 和运行时输入模态是技术能力上限；目录中的配置模态与运行时模态取交集。不同 provider 的派生 label 冲突、合并后逻辑组合重复或 label 重复都必须明确报错。
+
+resume 沿用创建时的模型和强度，修改或删除 model_info 不单独使旧任务失效；仍检查运行时可用性、scope、Pi 技术能力和 agent 启用状态，不改写旧快照。
 
 ## 6. TOML 配置设计
 
@@ -246,7 +245,7 @@ confirm_project_agents = true
 
 | 字段 | 类型 | 必填 | 默认值 | 约束与含义 |
 | --- | --- | --- | --- | --- |
-| `version` | integer | 否 | `1` | 首版只接受 `1`，其他值报错 |
+| `version` | integer | 否 | `1` | 通用配置保持 v1 契约，只接受 `1`；与 model_info 的 v2 版本分离 |
 | `execution.max_tasks_per_call` | integer | 否 | `8` | 单次调用允许提交的任务数，范围 `1..8` |
 | `execution.max_concurrency` | integer | 否 | `4` | 当前扩展实例的全局运行并发，范围 `1..8` |
 | `execution.task_timeout_sec` | integer | 否 | `900` | 单任务墙钟超时，范围 `1..86400` |
@@ -256,44 +255,41 @@ confirm_project_agents = true
 
 ### 6.3 模型信息 `model_info.toml`
 
-模型信息以精确的 `provider/modelId` 为键。条目只补充主模型做选择时所需的模型信息，不设置 `enabled`，也不决定模型是否进入候选范围。模型没有对应条目时仍可使用；一旦为某个模型建立条目，表中标记为必填的字段就必须完整提供。
+模型信息以“模型 + 思考强度”组合为独立配置。表键和 label 都等于完整 model 去掉首个 `provider/` 前缀后的 modelId，拼接 `-` 和 thinking；不得从表键反向拆分模型或强度，因为 modelId 可含连字符、点和斜杠。
 
 ```toml
-version = 1
+version = 2
 
-[models."provider-a/small-model"]
-billing_type = "local"
-size = "small"
-modalities = ["text"]
-strengths = ["信息检索", "日志筛选与统计", "文档编写", "翻译"]
-excluded_tasks = ["方案规划", "代码审查"]
-thinking_levels = ["off", "low", "medium"]
-notes = "适合规则明确、输出结构固定的任务"
-
-[models."provider-a/large-model"]
-billing_type = "plan"
-size = "large"
+[models."k3.1-pro-low"]
+model = "kimi-coding/k3.1-pro"
+thinking = "low"
+difficulty = "L1"
+label = "k3.1-pro-low"
 modalities = ["text", "image"]
-strengths = ["方案规划", "代码审查", "代码实现"]
-excluded_tasks = []
-thinking_levels = ["medium", "high", "max"]
-notes = "用于需要综合推理或图像输入的任务"
+signature_capabilities = []
+
+[models."k3.1-pro-high"]
+model = "kimi-coding/k3.1-pro"
+thinking = "high"
+difficulty = "L2"
+label = "k3.1-pro-high"
+modalities = ["text", "image"]
+signature_capabilities = ["图片识别"]
 ```
 
 | 字段 | 类型 | 必填 | 默认值 | 约束与含义 |
 | --- | --- | --- | --- | --- |
-| `version` | integer | 否 | `1` | 模型信息文件首版只接受 `1`，其他值报错 |
-| `billing_type` | string | 是 | `""` | 使用或计费方式：`"local"` 表示本地部署，`"plan"` 表示套餐订阅，`"api"` 表示 API 计费；无法确认时写空字符串 |
-| `size` | string | 是 | `""` | `"small"`、`"medium"`、`"large"`；这是用户声明的相对能力档位，不是扩展测得的参数规模；无法确认时写空字符串 |
-| `modalities` | string[] | 否 | `["text"]` | 支持的输入模态；首版至少识别 `"text"`、`"image"`，其他值保留但不能被当作已支持 |
-| `strengths` | string[] | 否 | `[]` | 优先处理的任务，使用自然语言描述；可参考第 5.1 节，但不使用固定任务编码 |
-| `excluded_tasks` | string[] | 否 | `[]` | 不应承担的任务，使用自然语言描述，仅供主模型判断 |
-| `thinking_levels` | string[] | 是 | 无 | 调用时允许选择的推理强度；`["off"]` 表示不启用推理 |
-| `notes` | string | 否 | `""` | 给主模型看的简短补充，不写凭据或秘密 |
+| `version` | integer | 是 | 无 | 只接受 `2`；v1 或缺失版本给出迁移错误 |
+| `model` | string | 是 | 无 | 完整 `provider/modelId`，保留大小写、斜杠、点和连字符 |
+| `thinking` | string | 是 | 无 | 单值，Pi 支持的思考强度 |
+| `difficulty` | string | 是 | 无 | 单值 `L0`/`L1`/`L2`/`L3` |
+| `label` | string | 是 | 无 | 与表键和派生 label 完全一致，全文件唯一 |
+| `signature_capabilities` | string[] | 否 | `[]` | 确有区分度的标志性能力，如“图片识别”；不是普通任务类型或通用 strengths 的替代品，能力匹配优先于难度 |
+| `modalities` | string[] | 否 | `["text"]` | 配置模态；目录与 Pi 运行时输入模态取交集；写入 skill 自动使用该模型完整运行时模态 |
 
-`billing_type` 是用户声明的分类信息，扩展不验证实际部署、订阅合同或费用，也不用它判断模型可用性。`size` 只用于在多个合格模型之间避免过度分配，不能覆盖明确的任务限制。`strengths` 和 `excluded_tasks` 是主模型的路由参考，扩展不把它们解析成固定任务编码，也不实现自动评分或调度。模型实际是否能完成某项任务，以运行结果是否满足用户需求为准，不要求主模型通过重复执行同一子任务进行验收。
+`billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 已删除，出现即明确报错，不静默忽略。规范化 `model + thinking` 必须唯一；受信任项目文件可按完整表键覆盖用户条目，但合并后必须再次检查逻辑组合与 label 唯一性。不同 provider 派生 label 冲突时明确报错，不静默改名或覆盖。解析失败不暴露半份快照。
 
-用户级 `model_info.toml` 不存在时，扩展在主 Agent 系统提示中提供当前 scoped models 的运行时信息和 TOML 草稿，引导主 Agent 自动创建文件。草稿填写可确认的模型 ID、输入模态和思考强度，无法确认的 `billing_type`、`size` 写空字符串，`strengths`、`excluded_tasks` 写空数组，`notes` 写空字符串。文件创建后提示消失，执行 `/reload` 后新信息进入路由目录。
+用户级 `model_info.toml` 不存在，且合并后的受信任项目配置也没有有效候选时，扩展才显示初始化提示：只提供当前 scope 内的运行时模型信息，并指导用户手动调用 `/skill:sharp-write-model-info`，要求逐组提供难度和标志性能力。项目-only 配置已有合法候选时不显示该提示。扩展不自动猜测语义、不生成看似生效的草稿。该 skill 全量重建文件，展示候选与删除差异，确认后备份、原子写入、写后解析与逐字段语义比对，失败恢复备份，最后提示 `/reload`。
 
 ### 6.4 内置 `agent_type` 与 agent 定义
 
@@ -370,8 +366,8 @@ agent 的 `name`、`description` 和正文是必填内容，`tools` 可选。省
 5. 信息不足以定级时，先委派只读探索，再根据结果拆分和定级。
 6. 每次委派都必须显式选择当前已启用的 `agent_type`，不得省略或默认回退到 `generalist`。参考第 5 节的常见任务示例和难度说明，自主判断模型和推理强度；任务匹配专业类型时优先使用 `coder`、`explore`、`reviewer` 或 `documentalist`。只读日志分析属于探索任务，选择 `explore`，不使用 `generalist`。只有当前没有更合适的专业类型时才使用 `generalist`，主模型不评估或建议新增专业类型，新增与否由用户决定。任务性质、难度和选择原因不作为工具参数传递。
 7. 只使用当前注入目录中的精确模型 ID，不猜测模型名称。
-8. 先排除模态、难度和任务限制不满足要求的模型，再在合格模型中选择能力足够且相对较小的模型。常规只读检索、代码库探索和日志读取分析不需要默认使用大模型，应优先选择模型信息中能力足够的小模型。
-9. 推理强度也应与任务相匹配，不能把所有任务都设为最高档。常规日志读取分析和只读探索优先使用该模型 `thinking_supported` 中的最低可用等级；只有任务本身表现出复杂因果分析、广泛上下文或其他更高要求时，才提高模型档位或推理强度。
+8. 从运行时可用、scope 和配置均允许的精确组合中，先匹配标志性能力，再优先同难度；无同档时向更高难度兜底，不让低难度组合越级承接高难度任务。
+9. 推理强度应与任务相匹配，不能把所有任务都设为最高档；只能使用所选组合已配置的 thinking，且它必须属于 Pi `thinking_supported`。
 10. 主模型拿到 `explore` 的结果后，直接基于这些事实进行汇总、必要解释和回答，不自动重复读取相同文件或日志，也不再以复核为名发起相同探索。只有结果存在明确缺漏、相互矛盾或用户提出新问题时，才通过 resume 追加具体的探索目标，避免重复消耗 token。
 11. 日志探索子任务只做非格式化内容的读取、筛选和统计，不做根因分析、主观评价或修复建议。subagent 返回实际看到的内容和统计结果，不把事实改写为原因或结论；必要的归因和解释由主模型完成。
 12. 日志结果要忠实保留关键原文措辞、时间戳、数量、明确字段和所有不同的相关事实，同时使用紧凑列表或表格减少文本。相同或仅有明确字段差异的重复消息可以聚合，但要保留出现次数、首尾时间和少量代表原文；无法归并的不同事实逐项保留，不得为了简短而省略异常项。不要倾倒大段原始日志，并注明读取范围、筛选条件、无法读取或截断的部分。这里的“原汁原味”指不加入 subagent 自己的分析，而不是返回大量文本。
@@ -385,11 +381,13 @@ agent 的 `name`、`description` 和正文是必填内容，`tools` 可选。省
 
 ### 7.3 模型目录格式
 
-每次注入的目录采用每个模型一行的紧凑格式：
+每次注入的目录按已配置且技术能力允许的精确组合逐行展示：
 
 ```text
-provider-a/small-model | billing=local | size=small | modalities=text | difficulty=L1 | strengths=信息检索,日志筛选与统计,文档编写 | thinking=off,low,medium | note=...
+model=kimi-coding/k3.1-pro | thinking=high | difficulty=L2 | label=k3.1-pro-high | context=... | thinking_supported=... | modalities=text,image | signature_capabilities=图片识别
 ```
+
+诊断另外按基础运行时模型报告缺少配置的模型，并报告不可用、超 scope 或强度不受支持的孤立配置，不把强度后缀误认为新模型。
 
 只列出本次运行实际可选的模型。目录中还应明确说明：未列出的模型不能由主模型自行假定可用；如果需要使用未列出模型，调用后会收到失败结果。
 
@@ -414,7 +412,7 @@ provider-a/small-model | billing=local | size=small | modalities=text | difficul
 {
   "subagent_arr": [
     {
-      "label": "检查认证模块",
+      "label": "small-model-low",
       "agent_type": "explore",
       "prompt": "只读调查认证模块。说明相关文件、入口函数、调用关系和测试位置，不要修改文件。",
       "model": "provider-a/small-model",
@@ -438,11 +436,11 @@ provider-a/small-model | billing=local | size=small | modalities=text | difficul
 | `subagent_arr` | object[] | 新建时必填 | 无 | 首版包含 `1..8` 项；实际上限取配置与 schema 上限中的较小值 |
 | `resume` | string | 恢复时必填 | 无 | 当前父会话可见的 agent ID，必须精确匹配 |
 | `prompt` | string | 恢复时必填 | 无 | 本轮追加的任务说明，去除首尾空白后不能为空 |
-| `subagent_arr[].label` | string | 否 | `task-<序号>` | 调用内唯一，用于关联结果和展示；填写时使用用户输入的语言，简短描述任务；agent ID 由扩展另行生成 |
+| `subagent_arr[].label` | string | 否 | `task-<序号>` | 调用内唯一；新建时原样传所选配置 label，不改名或加后缀；同一调用内同组合任务拆成不同 Agent 调用，跨调用可复用；agent ID 由扩展另行生成 |
 | `subagent_arr[].agent_type` | string | 是 | 无 | 强制指定使用哪个 agent 执行，没有默认值；可取内置或已发现的自定义类型，例如 `coder`、`explore`、`reviewer`、`documentalist`、`generalist` |
 | `subagent_arr[].prompt` | string | 是 | 无 | 主 Agent 交给 subagent 的自包含任务说明，去除首尾空白后不能为空 |
 | `subagent_arr[].model` | string | 是 | 无 | 精确的 `provider/modelId`；没有裸模型名或模糊匹配 |
-| `subagent_arr[].thinking` | enum | 是 | 无 | Pi 支持的推理强度；主模型必须从该模型的 `thinking_supported` 中选择，模型有信息条目时还必须位于 `thinking_levels` 允许集合内 |
+| `subagent_arr[].thinking` | enum | 是 | 无 | 单值；必须属于 `thinking_supported`，且精确 model+thinking 已配置 |
 
 任务类型、任务难度和路由原因只用于主模型选择执行配置，不属于工具参数，也不进入 subagent 的运行配置。
 
@@ -461,8 +459,8 @@ resume 是主模型继续原任务的结构化执行模式，不是通用聊天 
 1. 参数数量、枚举值、label 唯一性、任务文本，以及每个新建任务是否显式提供非空 `agent_type`；
 2. agent 是否存在，项目级 agent 是否获准运行；
 3. `agent_type` 是否在当前生效的全局启用范围内；
-4. 模型是否在 Pi 当前可用列表中，并且位于 scoped models 内；模型信息条目不作为可用性的前置条件；
-5. 请求的推理强度是否被 Pi 运行时模型接受；存在模型信息条目时，是否同时位于 `thinking_levels` 内。
+4. 模型是否在 Pi 当前可用列表中，并且位于 scoped models 内；
+5. 精确 model+thinking 是否已配置，且请求强度被 Pi 运行时模型接受。
 
 恢复模式依次校验：
 
@@ -677,7 +675,7 @@ interface AgentRun {
 2. **同一验证闭环出现新失败。** 继续 resume 原 agent，只追加本轮新错误。扩展只返回本轮新增的文本、诊断和用量。
 3. **需要更换 agent 或工具。** 新建 agent，并在任务说明中携带旧 agent 的 handoff 和必要上下文。resume 不允许改变这些配置。
 4. **原模型暂时不可用。** 主模型可以等待 Pi 模型恢复或调整 `/scoped-models`，也可以新建一个符合当前难度的可用模型并传递 handoff。这类错误本身不构成难度升级证据。
-5. **有证据表明模型能力不足。** 按 `L1 -> L2 -> L3` 提升一级，新建 agent 并重新选择模型。升级不会通过 resume 修改旧会话的模型。
+5. **有证据表明模型能力不足。** 按 `L0 -> L1 -> L2 -> L3` 提升一级，新建 agent 并重新选择模型。升级不会通过 resume 修改旧会话的模型。
 
 多次失败、多个 subagent 结论冲突或 subagent 明确请求更强模型，都可以作为主模型考虑升级的依据，但不会触发扩展自动升级。resume 会沿用创建时的 agent 系统提示词快照，但不会把上一轮任务说明再次作为新用户消息发送，也不会把旧结果当作新答案。
 
@@ -702,11 +700,11 @@ interface AgentRun {
 
 ### 11.3 对话中的 Agent 工具行
 
-运行状态和核心指标只显示在对应的 `Agent` 工具行内，不创建底部运行时 subagent 面板。单行摘要保留截图中的任务标题和执行时间，并增加 subagent 类型、`tok/s`、缓存比例与上下文占用：
+运行状态和核心指标只显示在对应的 `Agent` 工具行内，不创建底部运行时 subagent 面板。单行摘要保留截图中的配置 label 和执行时间，并增加 subagent 类型、`tok/s`、缓存比例与上下文占用：
 
 ```text
-├─ 🔧 Agent ✓  coder · 询问 Qwen 身份 · qwen3-coder (low)     12.7s · 28 tok/s · 97% · 36.8k/1M (4%)
-└─ 🔧 Agent ⠋  reviewer · 检查认证模块的改动 · step-5 (high)  27.1s · 31 tok/s · 94% · 24.6k/200k (12%)
+├─ 🔧 Agent ✓  coder · qwen3-coder-low · qwen3-coder (low)     12.7s · 28 tok/s · 97% · 36.8k/1M (4%)
+└─ 🔧 Agent ⠋  reviewer · k3.1-pro-high · k3.1-pro (high)  27.1s · 31 tok/s · 94% · 24.6k/200k (12%)
 ```
 
 各字段的含义如下：
@@ -715,7 +713,7 @@ interface AgentRun {
 | --- | --- |
 | 状态 | 排队、运行、成功、失败和取消分别使用明确的图标或文字；失败不会显示成功勾号 |
 | subagent 类型 | 使用实际调用的 `agent_type` 值，例如 `coder`、`reviewer`、`explore` |
-| 任务标题 | 使用 `label` 或任务说明的简短摘要；空间不足时优先截断标题 |
+| 配置 label | 使用调用中的 `label`；新建任务原样引用所选组合标识，空间不足时优先截断 |
 | 模型与思考强度 | 使用 `模型id (思考强度)`，例如 `step-5 (high)`；只去掉模型标识开头的 provider 前缀，模型 ID 自身包含的 `/` 保持不变 |
 | 执行时间 | 保留现有 `12.7s` 形式，运行中持续更新，进入终态后固定 |
 | `tok/s` | 显示当前这一轮 agent 的平均模型输出速度；数据不足时只显示占位符 `—`，不附加 `tok/s` 单位 |
@@ -821,7 +819,7 @@ contextPercent = contextTokens / contextWindow × 100
 - 新建任务缺少 `agent_type` 时在 schema 边界直接拒绝，未知或禁用类型不会回退到 `generalist`；
 - 路由提示词明确日志读取、筛选与统计使用 `explore`、常规探索优先小模型和较低推理强度、日志 subagent 只返回忠实且压缩的事实而不做归因、主模型不自动复核、日志发现不自动触发修复，以及代码改动由独立 `reviewer` 交叉审核相关影响；
 - 模型 ID 精确匹配，禁止模糊回退；
-- Pi 当前可用模型与 scoped models 直接决定候选范围，模型信息按 `provider/modelId` 正确合并；无模型信息条目的可用模型仍可候选，孤立模型信息条目不扩大范围，技术能力冲突时以 Pi 为准；
+- 新建候选是 Pi 当前可用模型、scoped models 和已配置精确 model+thinking 的交集；组合与 label 唯一性在项目覆盖后仍成立，缺少配置的运行时模型不能新建委派，技术能力冲突时以 Pi 为准；
 - 推理强度支持校验；
 - 新建与 resume 两种模式互斥，单个与并行参数、label 唯一性和任务数上限正确；
 - resume 拒绝运行中 agent、未知 ID、缺失快照和跨无关父会话的访问；
@@ -862,9 +860,9 @@ contextPercent = contextTokens / contextWindow × 100
 21. 通过 `/scoped-agents` 禁用某类型后，当前会话在 `/reload` 前仍按旧名单处理；`/reload` 后该类型从路由目录移除，新建和已有 agent 的 resume 都返回 `agent_disabled`，且没有启动新子进程。
 22. 禁用并 `/reload` 不会取消该类型已经运行的任务，任务仍能完成；用户显式取消时，现有取消流程仍能终止对应子进程。
 23. 重新启用并 `/reload` 后，该类型恢复新建和 resume，resume 继续使用原执行快照；新会话无需额外 `/reload` 即可读取最新全局名单。
-24. Pi 当前可用且位于 scoped models 内的模型即使没有模型信息条目，也能被主模型选择并成功执行；调整 `/scoped-models` 后，后续新建和 resume 按 Pi 最新状态校验，模型信息文件中的孤立条目不会启动模型。
+24. 新建只接受运行时可用、scope 内且已配置精确 model+thinking 的组合；未配置组合由工具层拒绝。调整 `/scoped-models` 后，后续新建和 resume 按 Pi 最新状态校验，孤立配置不会启动模型。
 25. 五种内置类型无需用户创建文件即可进入可用目录；启动后的工具范围与内置定义一致，`explore` 和 `reviewer` 不获得写文件或命令执行工具，路由提示词包含专业类型优先和谨慎使用 `generalist` 的规则。
-26. 常规日志读取、筛选与统计使用 `explore`、模型信息中能力足够的小模型和该模型 `thinking_supported` 中的最低可用等级；subagent 只返回关键原文、计数、时间范围和不同事实，通过重复项聚合减少文本，不输出根因推测。主模型根据这些事实直接解释和回答，不自动重复探索、发起 `reviewer` 或创建 `coder` 修复任务。
+26. 常规日志读取、筛选与统计使用 `explore` 和已配置的 `L0`/`L1` 组合，强度使用该组合的 thinking 且不得超出 `thinking_supported`；subagent 只返回关键原文、计数、时间范围和不同事实，通过重复项聚合减少文本，不输出根因推测。主模型根据这些事实直接解释和回答，不自动重复探索、发起 `reviewer` 或创建 `coder` 修复任务。
 27. 代码实现完成后需要独立评审时，新建 `reviewer` 并传递原始目标、改动范围和已有验证结果；评审任务覆盖相关功能和回归风险，且不与 `coder` 自检或主模型重复阅读混为一谈。
 
 ### 14.3 首版验收场景
@@ -919,7 +917,7 @@ contextPercent = contextTokens / contextWindow × 100
 ### 16.4 仍需确认的产品选择
 
 1. 首版是否同时提供项目级 TOML 覆盖，还是先只允许用户级配置。
-2. `size` 和 `thinking_levels` 是否足够描述你的模型池，是否还需要成本和速度档位。
+2. 实际模型池需要逐组确认哪些 `L0` 至 `L3` 难度和标志性能力；不能从价格、参数量或规模推断。
 3. 持久子会话采用永久保留直到用户删除，还是提供可配置但默认关闭的自动清理策略。
 
 这些选择不妨碍先实现配置与单个委派，但会影响公开工具和文档的稳定承诺。

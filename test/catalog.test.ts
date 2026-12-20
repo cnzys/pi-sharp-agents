@@ -4,12 +4,12 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { parse } from "smol-toml";
 import {
 	buildModelCatalog,
 	formatCatalogLine,
 	getSupportedThinkingLevels,
 	resolveModel,
+	resolveRuntimeModel,
 	type ModelCatalogContext,
 } from "../src/catalog.ts";
 import { getConfigPaths, loadConfiguration } from "../src/config.ts";
@@ -22,15 +22,9 @@ function makeModel(
 	options: { reasoning?: boolean; input?: string[]; thinkingLevelMap?: Record<string, string | null> } = {},
 ): Model<Api> {
 	return {
-		provider,
-		id,
-		name: id,
-		api: "openai-completions",
-		baseUrl: "https://example.invalid",
-		input: options.input ?? ["text"],
-		reasoning: options.reasoning ?? true,
-		contextWindow: 128000,
-		maxTokens: 8192,
+		provider, id, name: id, api: "openai-completions", baseUrl: "https://example.invalid",
+		input: options.input ?? ["text"], reasoning: options.reasoning ?? true,
+		contextWindow: 128000, maxTokens: 8192,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		...(options.thinkingLevelMap ? { thinkingLevelMap: options.thinkingLevelMap } : {}),
 	} as unknown as Model<Api>;
@@ -40,214 +34,170 @@ function makeContext(
 	available: Model<Api>[],
 	scopedModels: Array<{ model: Model<Api>; thinkingLevel?: "low" | "high" }> = [],
 ): ModelCatalogContext {
-	return {
-		modelRegistry: { getAvailable: () => available },
-		scopedModels,
-	} as unknown as ModelCatalogContext;
+	return { modelRegistry: { getAvailable: () => available }, scopedModels } as unknown as ModelCatalogContext;
 }
 
-function info(overrides: Partial<ModelInfo> = {}): ModelInfo {
+function info(model = "p/text-only", thinking: ModelInfo["thinking"] = "low", overrides: Partial<ModelInfo> = {}): ModelInfo {
 	return {
-		billingType: "api",
-		size: "small",
-		modalities: ["text"],
-		strengths: ["检索"],
-		excludedTasks: [],
-		thinkingLevels: ["off", "low"],
-		notes: "small model",
-		...overrides,
+		model, thinking, difficulty: "L1", label: `${model.slice(model.indexOf("/") + 1)}-${thinking}`,
+		modalities: ["text"], signatureCapabilities: [], ...overrides,
 	};
 }
 
 function makeAgent(name: string): AgentDefinition {
+	return { name, description: `${name} description`, systemPrompt: `${name} prompt`, source: "built-in", filePath: `${name}.md`, ignoredDirectives: [] };
+}
+
+function configAt(cwd: string, scopedAgents?: string[]): ConfigSnapshot {
 	return {
-		name,
-		description: `${name} description`,
-		systemPrompt: `${name} prompt`,
-		source: "built-in",
-		filePath: `${name}.md`,
-		ignoredDirectives: [],
+		version: 1,
+		execution: { maxTasksPerCall: 8, maxConcurrency: 4, taskTimeoutSec: 900, agentScope: "user", confirmProjectAgents: true },
+		...(scopedAgents !== undefined ? { scopedAgents } : {}),
+		paths: getConfigPaths(cwd, path.join(cwd, "agent")),
 	};
 }
 
-test("catalog merges model info by the exact full provider/modelId key", () => {
-	const slashModel = makeModel("provider-a", "org/small-model");
-	const plainModel = makeModel("provider-b", "plain");
-	const modelInfos = {
-		"provider-a/org/small-model": info({ size: "large" }),
-		"org/small-model": info({ size: "small" }),
-		"orphan/model": info(),
+function writeProjectModelInfo(config: ConfigSnapshot, ctx: ModelCatalogContext): void {
+	const selected = ctx.modelRegistry.getAvailable().find((candidate) =>
+		ctx.scopedModels.some((scoped) => `${scoped.model.provider}/${scoped.model.id}` === `${candidate.provider}/${candidate.id}`),
+	);
+	assert.ok(selected);
+	const label = `${selected.id}-low`;
+	fs.mkdirSync(path.dirname(config.paths.projectModelInfo), { recursive: true });
+	fs.writeFileSync(config.paths.projectModelInfo, `version = 2
+[models."${label}"]
+model = "${selected.provider}/${selected.id}"
+thinking = "low"
+difficulty = "L0"
+label = "${label}"
+modalities = ["text","image"]
+`);
+}
+
+test("catalog is one entry per exact configured model + thinking combination", () => {
+	const model = makeModel("p", "org/text-only");
+	const infos = {
+		"text-only-low": info("p/org/text-only", "low"),
+		"text-only-high": info("p/org/text-only", "high", { difficulty: "L2" }),
+		"orphan-model-low": info("p/orphan-model"),
 	};
-	const catalog = buildModelCatalog(makeContext([slashModel, plainModel]), modelInfos);
+	const catalog = buildModelCatalog(makeContext([model]), infos);
 	assert.equal(catalog.length, 2);
-	assert.equal(catalog[0]?.key, "provider-a/org/small-model");
-	assert.equal(catalog[0]?.info?.size, "large");
-	assert.equal(catalog[1]?.key, "provider-b/plain");
-	assert.equal(catalog[1]?.info, undefined);
-	assert.equal(catalog.some((entry) => entry.key === "orphan/model"), false);
+	assert.deepEqual(catalog.map((entry) => entry.info.thinking), ["low", "high"]);
+	assert.equal(resolveModel(makeContext([model]), "p/org/text-only", "high", infos).entry?.info.difficulty, "L2");
+	assert.match(resolveModel(makeContext([model]), "p/org/text-only", "medium", infos).error ?? "", /Exact model \+ thinking/);
 });
 
-test("scoped models restrict candidates without restricting explicit thinking levels", () => {
+test("scope restricts base models only and runtime thinking remains authoritative", () => {
 	const first = makeModel("p", "first");
 	const second = makeModel("p", "second");
 	const unavailableButScoped = makeModel("p", "unavailable");
-	const ctx = makeContext(
-		[first, second],
-		[
-			{ model: second, thinkingLevel: "high" },
-			{ model: unavailableButScoped },
-		],
-	);
-	const catalog = buildModelCatalog(ctx, {});
-	assert.deepEqual(catalog.map((entry) => entry.key), ["p/second"]);
-	assert.ok(catalog[0]?.thinkingLevels.includes("low"));
-	assert.ok(catalog[0]?.thinkingLevels.includes("high"));
-	assert.equal(resolveModel(ctx, "p/second", {}).entry?.id, "second");
-	assert.match(resolveModel(ctx, "second", {}).error ?? "", /not available/);
-	assert.match(resolveModel(ctx, "p/sec", {}).error ?? "", /not available/);
-	assert.match(resolveModel(ctx, "p/first", { "p/first": info() }).error ?? "", /not available/);
+	const ctx = makeContext([first, second], [
+		{ model: second, thinkingLevel: "high" }, { model: unavailableButScoped },
+	]);
+	const infos = { "first-low": info("p/first"), "second-low": info("p/second") };
+	assert.deepEqual(buildModelCatalog(ctx, infos).map((entry) => entry.key), ["p/second"]);
+	assert.ok(buildModelCatalog(ctx, infos)[0]?.thinkingLevels.includes("low"));
+	assert.equal(resolveRuntimeModel(ctx, "p/second").entry?.id, "second");
+	assert.match(resolveModel(ctx, "p/first", "low", infos).error ?? "", /not available/);
 });
 
 test("supported thinking levels follow Pi reasoning and thinkingLevelMap semantics", () => {
 	assert.deepEqual(getSupportedThinkingLevels(makeModel("p", "plain", { reasoning: false })), ["off"]);
 	assert.deepEqual(getSupportedThinkingLevels(makeModel("p", "default")), ["off", "minimal", "low", "medium", "high"]);
-	assert.deepEqual(
-		getSupportedThinkingLevels(makeModel("p", "mapped", {
-			thinkingLevelMap: { low: "light", xhigh: null, max: "maximum" },
-		})),
-		["off", "minimal", "low", "medium", "high", "max"],
-	);
+	assert.deepEqual(getSupportedThinkingLevels(makeModel("p", "mapped", {
+		thinkingLevelMap: { low: "light", xhigh: null, max: "maximum" },
+	})), ["off", "minimal", "low", "medium", "high", "max"]);
 });
 
-test("catalog lines keep Pi technical capabilities authoritative", () => {
-	const model = makeModel("p", "text-only", {
-		input: ["text"],
-		thinkingLevelMap: { xhigh: null },
-	});
+test("catalog lines show exact combination fields and modality intersection only", () => {
+	const model = makeModel("p", "text-only", { input: ["text"], thinkingLevelMap: { xhigh: null } });
 	const entry = buildModelCatalog(makeContext([model]), {
-		"p/text-only": info({
-			modalities: ["text", "image", "audio"],
-			thinkingLevels: ["off", "xhigh", "max"],
-			notes: "first line\nsecond | line",
+		"text-only-low": info("p/text-only", "low", {
+			modalities: ["text", "image", "audio"], signatureCapabilities: ["图片识别", "代码审查"],
 		}),
+		"text-only-xhigh": info("p/text-only", "xhigh"),
 	})[0];
 	assert.ok(entry);
 	const line = formatCatalogLine(entry);
-	assert.match(line, /context=128000 \| thinking_supported=off,minimal,low,medium,high \|/);
+	assert.match(line, /^model=p\/text-only \| thinking=low \| difficulty=L1 \| label=text-only-low \|/);
+	assert.match(line, /thinking_supported=off,minimal,low,medium,high/);
 	assert.match(line, /modalities=text \|/);
-	assert.doesNotMatch(line, /modalities=[^|]*image/);
-	assert.doesNotMatch(line, /modalities=[^|]*audio/);
-	assert.doesNotMatch(line, /difficulty=/);
-	assert.doesNotMatch(line, /difficulties=/);
-	assert.match(line, /thinking=off \|/);
-	assert.doesNotMatch(line, /thinking=[^|]*(?:xhigh|max)/);
-	assert.match(line, /note=first line second \\\| line/);
-	const missing = buildModelCatalog(makeContext([model]), {})[0];
-	assert.ok(missing);
-	assert.match(formatCatalogLine(missing), /thinking_supported=off,minimal,low,medium,high/);
-	assert.match(formatCatalogLine(missing), /info=missing/);
+	assert.match(line, /signature_capabilities=图片识别,代码审查/);
+	assert.doesNotMatch(line, /modalities=[^|]*(?:image|audio)/);
+	assert.doesNotMatch(line, /billing|size=|strengths=|excluded=|note=|thinking_levels/);
+	assert.equal(buildModelCatalog(makeContext([model]), {
+		"text-only-xhigh": info("p/text-only", "xhigh"),
+	}).length, 0);
 });
 
-test("model info bootstrap prompts only while the user file is missing", (t) => {
+test("missing user file gives v2 skill guidance without guessed semantics", (t) => {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-bootstrap-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 	const config = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent") }).snapshot;
 	assert.ok(config);
 	const ignored = makeModel("p", "ignored");
-	const selected = makeModel("p", "org/selected", {
-		input: ["text", "image"],
-		thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh" },
-	});
+	const selected = makeModel("p", "org/selected", { input: ["text", "image"] });
 	const ctx = makeContext([ignored, selected], [{ model: selected }]);
-
 	const section = buildModelInfoBootstrapSection(config, ctx);
 	assert.ok(section);
-	assert.match(section, /初始化模型信息文件/);
-	assert.match(section, /用户已授权/);
+	assert.match(section, /\/skill:sharp-write-model-info/);
 	assert.ok(section.includes(config.paths.userModelInfo));
 	assert.match(section, /p\/org\/selected/);
 	assert.doesNotMatch(section, /p\/ignored/);
-	assert.match(section, /billing_type = ""/);
-	assert.match(section, /size = ""/);
-	assert.match(section, /modalities = \["text","image"\]/);
-	assert.match(section, /thinking_levels = \["low","medium","high","xhigh"\]/);
-
-	const draft = section.match(/```toml\n([\s\S]*?)\n```/)?.[1];
-	assert.ok(draft);
-	const parsed = parse(draft) as any;
-	assert.equal(parsed.version, 1);
-	assert.deepEqual(parsed.models["p/org/selected"].strengths, []);
-	assert.deepEqual(parsed.models["p/org/selected"].excluded_tasks, []);
-	assert.equal(parsed.models["p/org/selected"].notes, "");
-
+	assert.match(section, /version = 2/);
+	assert.doesNotMatch(section, /billing_type|size =|strengths|excluded_tasks|thinking_levels|notes/);
+	assert.doesNotMatch(section, /difficulty =/);
+	writeProjectModelInfo(config, ctx);
+	const projectOnly = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent"), projectTrusted: true });
+	assert.equal(projectOnly.error, undefined);
+	assert.equal(fs.existsSync(config.paths.userModelInfo), false);
+	assert.equal(buildModelCatalog(ctx, projectOnly.modelInfos).length, 1);
+	assert.equal(buildModelInfoBootstrapSection(config, ctx, projectOnly.modelInfos), undefined);
+	assert.match(buildModelInfoBootstrapSection(config, ctx) ?? "", /当前没有可委派候选/);
 	fs.mkdirSync(path.dirname(config.paths.userModelInfo), { recursive: true });
-	fs.writeFileSync(config.paths.userModelInfo, "version = 1\n", "utf8");
+	fs.writeFileSync(config.paths.userModelInfo, "version = 2\n", "utf8");
 	assert.equal(buildModelInfoBootstrapSection(config, ctx), undefined);
 });
 
-test("routing section appends only enabled agents and candidate models", (t) => {
+test("routing section includes L0 and signature-first downward routing rules", (t) => {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-routing-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-	const config: ConfigSnapshot = {
-		version: 1,
-		execution: {
-			maxTasksPerCall: 8,
-			maxConcurrency: 4,
-			taskTimeoutSec: 900,
-			agentScope: "user",
-			confirmProjectAgents: true,
-		},
-		scopedAgents: ["coder"],
-		paths: getConfigPaths(cwd, path.join(cwd, "agent")),
-	};
-	const registry: AgentRegistry = {
-		agents: new Map([
-			["coder", makeAgent("coder")],
-			["explore", makeAgent("explore")],
-		]),
-		diagnostics: [],
-	};
+	const config = configAt(cwd, ["coder"]);
+	const registry: AgentRegistry = { agents: new Map([["coder", makeAgent("coder")], ["explore", makeAgent("explore")]]), diagnostics: [] };
 	const entry: CatalogEntry = {
-		provider: "p",
-		id: "org/model",
-		key: "p/org/model",
-		contextWindow: 32000,
-		input: ["text"],
-		reasoning: true,
-		thinkingLevels: ["off", "low"],
-		info: info(),
+		provider: "kimi-coding", id: "k3.1-pro", key: "kimi-coding/k3.1-pro", contextWindow: 32000,
+		input: ["text", "image"], reasoning: true, thinkingLevels: ["low", "high"],
+		info: info("kimi-coding/k3.1-pro", "high", { difficulty: "L2", modalities: ["text", "image"], signatureCapabilities: ["图片识别"] }),
 	};
 	const section = buildRoutingSection(config, registry, [entry]);
-	assert.match(section, /日志探索只负责/);
-	assert.match(section, /subagent 不得继续委派/);
+	assert.match(section, /L0/);
+	assert.match(section, /简单信息检索与获取/);
+	assert.match(section, /日志筛选与统计/);
+	assert.match(section, /文本翻译/);
+	assert.match(section, /L0.*thinking=off|thinking=off.*L0/);
+	assert.match(section, /k3.1-pro-high/);
+	assert.match(section, /label.*原样/);
+	assert.match(section, /不要调用交互式 `\/scoped-agents`/);
+	assert.match(section, /不要调用交互式 `\/scoped-models`/);
 	assert.match(section, /- coder \(built-in\)/);
 	assert.doesNotMatch(section, /- explore \(built-in\)/);
-	assert.match(section, /- p\/org\/model \| context=32000 \| thinking_supported=off,low \|/);
-	assert.match(section, /不要假设 `off` 一定受支持/);
-	assert.doesNotMatch(section, /orphan\/model/);
-
+	assert.match(section, /model=kimi-coding\/k3.1-pro \| thinking=high \| difficulty=L2 \| label=k3.1-pro-high/);
+	assert.match(section, /signature_capabilities=图片识别/);
+	assert.doesNotMatch(section, /billing=|size=|strengths=|excluded=|note=/);
 	const disabled = buildRoutingSection({ ...config, scopedAgents: [] }, registry, []);
 	assert.match(disabled, /no agent_type is currently enabled/);
-	assert.doesNotMatch(disabled, /- coder \(built-in\)/);
 	assert.match(disabled, /no model is currently available/);
 });
 
-test("routing section also accepts the live Pi context used by the extension entry", () => {
+test("routing section also accepts the live Pi context used by the extension entry", (t) => {
+	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-routing-live-"));
+	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 	const model = makeModel("p", "live");
-	const config: ConfigSnapshot = {
-		version: 1,
-		execution: {
-			maxTasksPerCall: 8,
-			maxConcurrency: 4,
-			taskTimeoutSec: 900,
-			agentScope: "user",
-			confirmProjectAgents: true,
-		},
-		paths: getConfigPaths(process.cwd(), path.join(os.tmpdir(), "unused-sharp-agent")),
-	};
 	const registry: AgentRegistry = { agents: new Map([["coder", makeAgent("coder")]]), diagnostics: [] };
-	const section = buildRoutingSection(config, registry, makeContext([model]), { "p/live": info() });
-	assert.match(section, /- p\/live \|/);
+	const infos = { "live-low": info("p/live") };
+	const section = buildRoutingSection(configAt(cwd), registry, makeContext([model]), infos);
+	assert.match(section, /model=p\/live \| thinking=low/);
 	assert.match(section, /thinking_supported=off,minimal,low,medium,high/);
-	assert.match(section, /billing=api/);
+	assert.match(section, /difficulty=L1/);
 });
