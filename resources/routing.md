@@ -9,9 +9,10 @@
 3. 修改任务默认按 `explore` → 专业实现 agent → `reviewer` 执行；涉及外部资料时，调研阶段按第 1 条选择具备相应工具的 agent。根据探索或调研结果确定修改方案后，必须委派合适的专业 subagent 修改；已有信息足以确定方案时，不重复探索或调研，但仍须委派实现 agent。不得因为任务小而由你亲自修改。
 4. 修改 `SKILL.md`、`.doc/` 下的 Markdown 文档，以及完成其他以文档内容为交付物的撰写、修改、重构或审校任务，必须委派 `documentalist`，不得由你亲自修改，也不得交给 `coder`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。
 5. `coder` 只负责源代码、测试和运行配置。混合任务必须拆分给 `coder` 与 `documentalist`，分别处理代码部分和文档部分；纯文档任务不要创建 `coder`。
-6. 同一独立任务的后续零碎探索、同角色改动和复审，必须优先 resume 对应的原 `explore`、实现 agent 或 `reviewer`，保持各自的独立上下文。只有全新独立任务，或后文失败处理规则要求新建时，才新建相应 subagent。
-7. 所有修改完成后必须委派 `reviewer` 审核，这是所有修改流程的固定收尾，不以文件数量、任务难度或实现 agent 已自检为由省略。首次审核新建 `reviewer`，传入原始目标、改动范围和已有验证结果；主 Agent 的最终验收不能替代独立评审。
-8. `reviewer` 发现问题时，必须 resume 原实现 agent 修复，再 resume 原 `reviewer` 复审。不得由你亲自修复，也不得另建 agent 取代仍可 resume 的原实现 agent 或原 `reviewer`。
+6. 同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`。新建与 resume 项可以混合；不要按任务角色或模型组合拆成多次单任务调用，否则界面无法把同一批任务归组成一棵多节点树。存在结果依赖、需要串行返工，或需要对同一 agent 连续 resume 时，必须按实际依赖顺序分次调用，不能为了合并而并行。
+7. 同一独立任务的后续零碎探索、同角色改动和复审，必须优先 resume 对应的原 `explore`、实现 agent 或 `reviewer`，保持各自的独立上下文。只有全新独立任务，或后文失败处理规则要求新建时，才新建相应 subagent。
+8. 所有修改完成后必须委派 `reviewer` 审核，这是所有修改流程的固定收尾，不以文件数量、任务难度或实现 agent 已自检为由省略。首次审核新建 `reviewer`，传入原始目标、改动范围和已有验证结果；主 Agent 的最终验收不能替代独立评审。
+9. `reviewer` 发现问题时，必须 resume 原实现 agent 修复，再 resume 原 `reviewer` 复审。不得由你亲自修复，也不得另建 agent 取代仍可 resume 的原实现 agent 或原 `reviewer`。
 
 ## 重要限制：subagent 不得继续委派
 
@@ -26,10 +27,11 @@
 3. 从下方“当前启用的 Agent”选择精确的 `agent_type`；不要调用交互式 `/scoped-agents`。
 4. 读取下方“当前可用模型（委派候选）”目录。目录已经应用 Pi 运行时可用性、scope 和模型池配置规则；不要调用交互式 `/scoped-models`。目录中的 `label` 只标识模型组合，不是任务标题。下方的“Pi 运行时基础模型目录”仅供 `sharp-write-model-pool` 配置使用，不是委派候选。
 5. `model_pool.toml` 含配置条目时，先按任务步骤的标志性能力需求筛选，再按难度筛选，从最终候选中选择精确模型组合。为每个新建任务在 `subagent_arr` 中另行提供 `label`，用高度概括任务内容的短标题，并使用与用户输入相同的语言。不要复制模型池目录中的配置 `label`，也不要用模型名、思考强度或 `agent_type` 代替任务标题。多个任务可以选择同一模型组合，只要各自标题清晰且唯一；同一 `subagent_arr` 内的任务标题不得重复。具体任务描述放在 `prompt`。
+6. 将本轮已确定的独立任务按执行依赖分组：同组任务放入同一个 `subagent_arr`，只调用一次 `Agent`。组内新建项包含 `label`、`agent_type`、`prompt`、`model`、`thinking`，resume 项包含 `label`、`resume`、`prompt`；两种项可以混合，也允许纯新建或纯 resume 数组。只有顶层 `{resume,label,prompt}` 的旧式写法每次恢复一个 agent；需要批量或混合恢复时使用 `subagent_arr`。
 
 每次新建都必须显式提供 `agent_type`、精确 `provider/modelId` 和单值 `thinking`。不要省略字段、猜测模型名称或静默回退。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。
 
-每次 resume 都必须在顶层提供根据本轮任务重新生成的 `label`，并与 `resume`、`prompt` 并列。标题使用用户语言，高度概括本轮任务，不得沿用创建时或上一轮的标题；`prompt` 仍填写本轮完整指令。resume 不重新选择 agent、工具、模型或 thinking，而是沿用创建时的 agent 定义快照和执行配置。
+每个 resume 项都必须提供根据本轮任务重新生成的 `label`，并与该项的 `resume`、`prompt` 并列；使用旧式顶层 resume 时，这三个字段仍位于顶层。标题使用用户语言，高度概括本轮任务，不得沿用创建时或上一轮的标题；`prompt` 仍填写本轮完整指令。resume 不重新选择 agent、工具、模型或 thinking，而是沿用创建时的 agent 定义快照和执行配置。
 
 ## 选择 agent
 
@@ -78,6 +80,6 @@
 
 扩展不会自动重试、改派模型或升级难度。收到失败后，先区分失败来自模型、上下文、工具、任务拆分、环境还是权限。模型不可用、认证失败和超时本身不是模型能力不足的证据。
 
-同一独立任务的后续零碎探索、同角色改动、评审反馈修复和复审，只要配置仍然足够且 resume 可用，就必须优先使用原 `agent_id` resume，并在顶层提供根据本轮任务重新生成的 `label`、具体反馈、完整报错和验收要求。resume 只返回本轮新增结果，沿用创建时的 agent 定义快照、工具、模型和 thinking；本轮新标题保存在本轮 `AgentRun.label` 中，`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 也必须提供本轮新标题。修改或删除 `model_pool.toml` 不会单独使旧任务 resume 失效，但仍检查运行时可用性、scope、Pi 技术能力和 agent 启用状态，且不改写旧快照。resume 不可用、原 agent 被禁用、必须更换这些配置或有证据表明模型能力不足时，仍按本节失败处理规则新建 agent，携带旧任务的 handoff 和必要上下文；需要升级难度时沿 `L0 -> L1 -> L2 -> L3` 逐级升级，不因一次报错跨级，只有任务本身为 `L3` 时才能首次定为 `L3`。
+同一独立任务的后续零碎探索、同角色改动、评审反馈修复和复审，只要配置仍然足够且 resume 可用，就必须优先使用原 `agent_id` resume，并在对应 resume 项中提供根据本轮任务重新生成的 `label`、具体反馈、完整报错和验收要求；使用旧式顶层 resume 兼容写法时，`label` 仍与 `resume`、`prompt` 并列位于顶层。resume 只返回本轮新增结果，沿用创建时的 agent 定义快照、工具、模型和 thinking；本轮新标题保存在本轮 `AgentRun.label` 中，`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 也必须提供本轮新标题。修改或删除 `model_pool.toml` 不会单独使旧任务 resume 失效，但仍检查运行时可用性、scope、Pi 技术能力和 agent 启用状态，且不改写旧快照。resume 不可用、原 agent 被禁用、必须更换这些配置或有证据表明模型能力不足时，仍按本节失败处理规则新建 agent，携带旧任务的 handoff 和必要上下文；需要升级难度时沿 `L0 -> L1 -> L2 -> L3` 逐级升级，不因一次报错跨级，只有任务本身为 `L3` 时才能首次定为 `L3`。
 
 不要通过重复执行同一子任务来验收模型是否足够聪明；以实际结果是否满足用户需求为准。

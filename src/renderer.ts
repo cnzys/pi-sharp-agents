@@ -83,7 +83,8 @@ export function formatRunSummary(run: AgentRun, width = 100, now = Date.now(), s
 		failed: "✗",
 		aborted: "■",
 	};
-	const title = `${icons[run.status]}  ${run.agentType.charAt(0).toUpperCase()}${run.agentType.slice(1)}`;
+	const kind = run.kind === "resume" ? "R" : "N";
+	const title = `${icons[run.status]} ${kind} ${run.agentType.charAt(0).toUpperCase()}${run.agentType.slice(1)}`;
 	const model = run.effectiveModel ?? run.requestedModel;
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
 	const execution = formatModelThinking(model, thinking);

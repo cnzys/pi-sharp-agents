@@ -29,6 +29,8 @@ disable-model-invocation: false
 
 修改任务默认按 `explore`、专业实现 agent、`reviewer` 的顺序执行；纯读取、检索、解释和调研只进行只读委派。文档撰写、修改、重构和审校交给 `documentalist`，源代码、测试和运行配置交给 `coder`，没有更合适的专业类型时才使用 `generalist`。子 agent 不得继续委派。
 
+同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，必须按依赖顺序分次调用，不能为了合并而并行。
+
 ## 新建委派的模型候选
 
 合并后的 `model_pool.toml` 含任何有效配置条目时，新建候选必须同时满足三个条件：
@@ -62,7 +64,7 @@ disable-model-invocation: false
 
 ## 新建与 resume
 
-新建模式使用 `subagent_arr`。数组可以包含一个任务，也可以包含多个相互独立的任务；同一数组内的任务标题必须唯一。每个任务都必须提供以下字段：
+`subagent_arr` 的每一项可以是新建任务，也可以是 resume 任务。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同一数组内的任务标题必须唯一。下面是新建与 resume 的混合调用示例：
 
 ```json
 {
@@ -73,14 +75,19 @@ disable-model-invocation: false
       "prompt": "只读调查认证模块，返回相关文件、入口函数和调用关系。",
       "model": "provider-a/small-model",
       "thinking": "low"
+    },
+    {
+      "label": "修复登录接口类型错误",
+      "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
+      "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
     }
   ]
 }
 ```
 
-这里的 `label` 是任务标题，不是模型池的派生组合 label。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。
+新建项提供 `label`、`agent_type`、`prompt`、`model` 和 `thinking`；resume 项只提供 `label`、`resume` 和 `prompt`，沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。这里的 `label` 是任务标题，不是模型池的派生组合 label。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
 
-resume 每次只恢复一个已经结束的 agent：
+旧式顶层 `{resume,label,prompt}` 仍兼容，但每次只恢复一个已经结束的 agent；不能与顶层新建参数或 `subagent_arr` 混用。需要批量或混合恢复时，使用 `subagent_arr`：
 
 ```json
 {
@@ -92,7 +99,9 @@ resume 每次只恢复一个已经结束的 agent：
 
 resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建时的 agent 定义快照、工具、模型和 thinking。
 
-`label` 是与 `resume`、`prompt` 并列的顶层必填参数，使用用户语言，高度概括本轮任务，不得复用旧标题；`prompt` 仍是本轮完整指令。resume 只返回本轮新增结果，并把新标题保存到本轮 `AgentRun.label`；`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。
+使用 `subagent_arr` 时，`label` 与该项的 `resume`、`prompt` 并列；使用旧式顶层 resume 时，这三个字段位于顶层。`label` 使用用户语言，高度概括本轮任务，不得复用旧标题；`prompt` 仍是本轮完整指令。resume 只返回本轮新增结果，并把新标题保存到本轮 `AgentRun.label`；`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。
+
+同一批次中，不同 agent 的 resume 可以并行；同一 agent 的多轮 resume 必须串行，不能为了合并同时提交。
 
 resume 忽略模型池条目和空池回退，但重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照，但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
 

@@ -447,6 +447,38 @@ test(
 			);
 			assert.equal(differentThinking.details.results[0]?.error?.kind, "model_unavailable");
 			assert.equal(reopenedRecords.all().length, recordCountAfterFallback);
+
+			const mixedBatch = await resumedTool.execute(
+				"real-mixed-create-resume-batch",
+				{
+					subagent_arr: [
+						{
+							label: "Create alongside resume",
+							agent_type: "marker",
+							prompt: "Run as the new side of a mixed create and resume batch.",
+							model: "sharp-test/model-a",
+							thinking: "low",
+						},
+						{
+							label: "Resume alongside create",
+							resume: agentId,
+							prompt: "Continue as the resume side of a mixed create and resume batch.",
+						},
+					],
+				},
+				undefined,
+				undefined,
+				reopenedCtx,
+			);
+			assert.equal(mixedBatch.details.mode, "mixed");
+			assert.deepEqual(mixedBatch.details.results.map((run) => run.kind), ["create", "resume"]);
+			assert.deepEqual(mixedBatch.details.results.map((run) => run.label), ["Create alongside resume", "Resume alongside create"]);
+			assert.deepEqual(mixedBatch.details.results.map((run) => run.runIndex), [1, 5]);
+			assert.equal(mixedBatch.details.results[0]?.status, "completed", textOf(mixedBatch));
+			assert.equal(mixedBatch.details.results[1]?.status, "completed", textOf(mixedBatch));
+			assert.match(mixedBatch.details.results[1]?.output ?? "", /users=5/);
+			assert.ok(mixedBatch.usage && mixedBatch.usage.output > 0);
+			assert.equal(reopenedRecords.get(agentId)?.runCount, 5);
 			manager = validationManager;
 		} finally {
 			await manager?.cancelAll();

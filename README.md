@@ -4,9 +4,9 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 
 ## 功能
 
-- 支持单个委派，以及一次调用提交多个相互独立的任务并行执行。
+- 支持单个委派，以及一次调用提交多个相互独立的任务并行执行；`subagent_arr` 可混合新建与 resume 任务，也支持纯新建或纯 resume 数组。
 - 禁止 subagent 继续委派：子进程代码会排除委派工具，系统提示明确禁止，`Agent` 工具执行层也会拒绝嵌套调用。该限制不是操作系统沙箱，无法阻止拥有 shell 的 agent 主动启动独立 Pi 进程。
-- 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果。
+- 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果，并沿用创建时的 agent、模型和 thinking 配置。
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
 - 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。模型池配置含任何条目时，把已配置的精确 `model + thinking` 组合作为新建委派候选；模型池配置为空时，只允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示难度和标志性能力。
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
@@ -27,6 +27,8 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 `SKILL.md`、`.doc/` 下的 Markdown 文档、`README.md`，以及其他以文档内容为交付物的撰写、修改、重构或审校任务，都必须委派 `documentalist`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。`coder` 只负责源代码、测试和运行配置；混合任务拆分给 `coder` 与 `documentalist`，纯文档任务不创建 `coder`。只读文档审校仍使用 `documentalist`，但没有文件修改时不追加实现或评审环节。
 
 同一独立任务的后续零碎探索、同角色改动和复审，优先 resume 对应的原 subagent，以保留独立上下文；全新独立任务才新建相应 subagent。`reviewer` 发现问题后，主 Agent resume 原实现 agent 修复，再 resume 原 `reviewer` 复审。resume 不可用或必须更换配置时，按失败处理规则新建并传递旧任务的 handoff。
+
+同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。不要按角色或模型组合拆成多次单任务调用；存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，按依赖顺序分次调用。
 
 ## 子代理实现方式
 
@@ -203,7 +205,7 @@ tools: read, grep, find, ls
 
 ## 委派任务
 
-新建模式使用 `subagent_arr`。数组长度为 1 时是单个委派，大于 1 时共享全局限流队列并行执行：
+`subagent_arr` 接受新建任务和 resume 任务。数组长度为 1 时是单个委派，大于 1 时共享全局限流队列并行执行；可以只含新建项、只含 resume 项，或在同一数组中混合两种任务。下面是混合调用示例：
 
 ```json
 {
@@ -214,16 +216,23 @@ tools: read, grep, find, ls
       "prompt": "只读调查认证模块。说明相关文件、入口函数、调用关系和测试位置，不要修改文件。",
       "model": "provider-a/small-model",
       "thinking": "low"
+    },
+    {
+      "label": "修复登录接口类型错误",
+      "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
+      "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
     }
   ]
 }
 ```
 
-每个任务都必须提供 `agent_type`、非空 `prompt`、精确 `model`、`thinking` 和任务标题 `label`。`label` 是本次任务的短标题，应高度概括任务内容，并使用与用户输入相同的语言；中文请求使用中文标题，英文请求使用英文标题。不要复制模型池目录中的配置 label，也不要用模型名、思考强度或 `agent_type` 代替任务标题。模型池配置的派生 label 只标识模型组合，不再作为任务标题传入。
+新建项必须提供 `agent_type`、非空 `prompt`、精确 `model`、`thinking` 和任务标题 `label`；resume 项只提供 `label`、`resume` 和非空 `prompt`，沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。`label` 是本次任务的短标题，应高度概括任务内容，并使用与用户输入相同的语言；中文请求使用中文标题，英文请求使用英文标题。不要复制模型池目录中的配置 label，也不要用模型名、思考强度或 `agent_type` 代替任务标题。模型池配置的派生 label 只标识模型组合，不再作为任务标题传入。
 
 多个任务可以选择同一 `model + thinking` 组合，只要各自提供清晰且唯一的任务标题。同一 `subagent_arr` 内仍要求任务标题唯一；重复标题会返回 `invalid_request`。创建时的标题保存在 `AgentRecord.label` 中，每次运行的本轮标题保存在对应的 `AgentRun.label` 中，并用于工具行和结果识别。
 
-恢复模式使用顶层的 `resume`、`label` 和 `prompt`，每次只恢复一个 agent。主 Agent 必须根据本轮任务，用用户语言重新生成高度概括任务的短标题 `label`，不得复用旧标题；`prompt` 仍是完整指令：
+批量或混合恢复使用 `subagent_arr`，每个 resume 项包含 `label`、`resume` 和 `prompt`。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
+
+旧式顶层 `{resume,label,prompt}` 仍兼容，但每次只恢复一个 agent；不能与顶层新建参数或 `subagent_arr` 混用。主 Agent 必须根据本轮任务，用用户语言重新生成高度概括任务的短标题 `label`，不得复用旧标题；`prompt` 仍是完整指令：
 
 ```json
 {
@@ -234,6 +243,8 @@ tools: read, grep, find, ls
 ```
 
 resume 沿用创建时的 agent 定义快照、工具、模型和 thinking，但会重新检查当前启用名单、当前扩展白名单、模型可用性、scoped models、Pi 对原 thinking 的支持、工作目录和项目信任。变化的是本轮任务标题：每次 resume 都把新 `label` 保存到本轮 `AgentRun`，`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。扩展白名单不随旧 agent record 冻结；删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。
+
+同一批次中，不同 agent 的 resume 可以并行；同一 agent 的多轮 resume 必须串行，不能为了合并同时提交。存在结果依赖或需要根据前一个任务的结果串行返工时，也应分次调用。
 
 后来修改模型池配置文件不会改写旧快照，也不会单独阻止 resume。需要改变执行配置时，新建 agent 并传递必要的 handoff。
 

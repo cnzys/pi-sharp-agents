@@ -718,3 +718,243 @@ test("unknown resume agents report the validated current-run label", async (t) =
 		else process.env[SUBAGENT_ENV] = previousMarker;
 	}
 });
+
+test("Agent schema accepts mixed create and resume items but rejects cross-branch fields", () => {
+	const tool = createAgentTool({} as AgentToolRuntime);
+	const create = {
+		label: "Create a reviewer",
+		agent_type: "reviewer",
+		prompt: "Review the changes",
+		model: "provider/model",
+		thinking: "high",
+	};
+	const resume = { label: "Continue implementation", resume: "agent-existing", prompt: "Fix the review findings" };
+	const validate = (arguments_: unknown) => validateToolArguments(tool, {
+		type: "toolCall",
+		id: "mixed-schema",
+		name: "Agent",
+		arguments: arguments_ as never,
+	});
+	assert.doesNotThrow(() => validate({ subagent_arr: [create, resume] }));
+	assert.doesNotThrow(() => validate({ subagent_arr: [resume, create, resume] }));
+	assert.doesNotThrow(() => validate({ resume: "agent-existing", prompt: "legacy resume", label: "Legacy resume" }));
+	for (const invalid of [
+		{ ...resume, agent_type: "coder" },
+		{ ...resume, model: "provider/model" },
+		{ ...resume, thinking: "low" },
+		{ ...create, resume: "agent-existing" },
+	]) {
+		assert.throws(() => validate({ subagent_arr: [invalid] }), /additional|unexpected|unknown field|property|union|schema/i);
+	}
+	assert.match(tool.description, /Combine all independent create and resume work in one subagent_arr/);
+	assert.match(tool.description, /resume items use only label, resume, and prompt/);
+	assert.match(tool.promptSnippet ?? "", /one subagent_arr/);
+});
+
+function createHistoricalAgent(records: RecordStore, root: string, id: string, ownerParentSessionId: string) {
+	const record = records.sessions.createRecord({
+		id,
+		parentSessionId: ownerParentSessionId,
+		label: `Original ${id}`,
+		definition: {
+			name: "coder",
+			description: "coder",
+			systemPrompt: `Snapshot for ${id}`,
+			source: "project",
+			filePath: `${id}.md`,
+			ignoredDirectives: [],
+		},
+		model: "p/runtime-model",
+		thinking: "low",
+		cwd: root,
+		projectTrusted: false,
+	});
+	const historical = createRun(record, "create", "original prompt");
+	historical.status = "completed";
+	record.runCount = 1;
+	record.runs.push(historical);
+	record.sessionFile = path.join(record.sessionDir, "child.jsonl");
+	fs.writeFileSync(record.sessionFile, "{}\n");
+	records.save(record);
+	return record;
+}
+
+function mixedBatchContext(root: string, confirmations: { count: number }) {
+	const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	return {
+		ctx: {
+			cwd: root,
+			sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+			modelRegistry: { getAvailable: () => [model] },
+			model,
+			thinkingLevel: "low",
+			scopedModels: [],
+			hasUI: true,
+			ui: { confirm: async () => { confirmations.count += 1; return true; } },
+			isProjectTrusted: () => true,
+		} as unknown as ExtensionToolContext,
+		config: {
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 3, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: true },
+			subagentExtensions: [],
+			paths: {},
+		} as unknown as ConfigSnapshot,
+	};
+}
+
+test("mixed batches run once and preserve input indices across resume clones and item failures", async (t) => {
+	const previousMarker = process.env[SUBAGENT_ENV];
+	delete process.env[SUBAGENT_ENV];
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-mixed-batch-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	try {
+		const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+		const first = createHistoricalAgent(records, root, "agent-first", "another-parent");
+		const second = createHistoricalAgent(records, root, "agent-second", "another-parent");
+		const confirmations = { count: 0 };
+		const { ctx, config } = mixedBatchContext(root, confirmations);
+		const requests: ExecutionRequest[] = [];
+		const updates: Array<{ mode: string; labels: string[] }> = [];
+		let managerCalls = 0;
+		const runtime = {
+			pi: { appendEntry: () => {} },
+			records,
+			manager: {
+				isAgentBusy: () => false,
+				runBatch: async (batch: ExecutionRequest[]) => {
+					managerCalls += 1;
+					requests.push(...batch);
+					for (const request of batch) {
+						request.run.status = "running";
+						request.onUpdate?.(request.run);
+					}
+					return batch.map((request) => {
+						request.run.status = "completed";
+						request.run.output = `completed: ${request.run.label}`;
+						request.run.usage = {
+							input: 10,
+							output: 2,
+							cacheRead: 1,
+							cacheWrite: 0,
+							totalTokens: 13,
+							cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 },
+						};
+						return request.run;
+					});
+				},
+			},
+			getConfig: () => config,
+			getConfigError: () => undefined,
+			getRegistry: () => ({ agents: new Map([["coder", {
+				name: "coder", description: "coder", systemPrompt: "coder", source: "project", filePath: "coder.md", ignoredDirectives: [],
+			}]]), diagnostics: [] }),
+			getModelPoolEntries: () => ({}),
+		} as unknown as AgentToolRuntime;
+		const tool = createAgentTool(runtime);
+		const result = await tool.execute(
+			"mixed-batch",
+			{
+				subagent_arr: [
+					{ label: "Resume first", resume: first.id, prompt: "continue first" },
+					{ label: "Create middle", agent_type: "coder", prompt: "new task", model: "p/runtime-model", thinking: "low" },
+					{ label: "Missing history", resume: "agent-missing", prompt: "must fail independently" },
+					{ label: "Resume second", resume: second.id, prompt: "continue second" },
+				],
+			},
+			undefined,
+			(update) => updates.push({ mode: update.details.mode, labels: update.details.results.map((run) => run.label) }),
+			ctx,
+		);
+		assert.equal(managerCalls, 1);
+		assert.equal(confirmations.count, 1);
+		assert.deepEqual(requests.map((request) => request.run.kind), ["resume", "create", "resume"]);
+		assert.deepEqual(requests.map((request) => request.run.label), ["Resume first", "Create middle", "Resume second"]);
+		assert.deepEqual(requests.map((request) => request.run.runIndex), [2, 1, 2]);
+		assert.ok(requests[0]?.forkFromSessionFile);
+		assert.ok(requests[2]?.forkFromSessionFile);
+		assert.notEqual(requests[0]?.record.id, first.id);
+		assert.notEqual(requests[2]?.record.id, second.id);
+
+		assert.equal(result.details.mode, "mixed");
+		assert.deepEqual(result.details.results.map((run) => run.label), ["Resume first", "Create middle", "Missing history", "Resume second"]);
+		assert.deepEqual(result.details.results.map((run) => run.kind), ["resume", "create", "resume", "resume"]);
+		assert.deepEqual(result.details.results.map((run) => run.runIndex), [2, 1, 0, 2]);
+		assert.deepEqual(result.details.results.map((run) => run.status), ["completed", "completed", "failed", "completed"]);
+		assert.equal(result.details.results[0]?.agentId, requests[0]?.run.agentId);
+		assert.equal(result.details.results[1]?.agentId, requests[1]?.run.agentId);
+		assert.equal(result.details.results[2]?.error?.kind, "unknown_resume");
+		assert.equal(result.details.results[3]?.agentId, requests[2]?.run.agentId);
+		assert.notEqual(result.details.results[0]?.agentId, first.id);
+		assert.notEqual(result.details.results[3]?.agentId, second.id);
+		assert.equal(result.usage?.input, 30);
+		assert.equal(result.usage?.output, 6);
+		assert.ok(Math.abs((result.usage?.cost.total ?? 0) - 0.9) < 1e-12);
+		assert.ok(updates.length > 0);
+		for (const update of updates) {
+			assert.equal(update.mode, "mixed");
+			assert.deepEqual(update.labels, ["Resume first", "Create middle", "Missing history", "Resume second"]);
+		}
+	} finally {
+		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
+		else process.env[SUBAGENT_ENV] = previousMarker;
+	}
+});
+
+test("batched resumes reject a duplicate agent without blocking or cloning other resumes twice", async (t) => {
+	const previousMarker = process.env[SUBAGENT_ENV];
+	delete process.env[SUBAGENT_ENV];
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-duplicate-resume-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	try {
+		const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+		const first = createHistoricalAgent(records, root, "agent-first", "another-parent");
+		const second = createHistoricalAgent(records, root, "agent-second", "another-parent");
+		const confirmations = { count: 0 };
+		const { ctx, config } = mixedBatchContext(root, confirmations);
+		const requests: ExecutionRequest[] = [];
+		let managerCalls = 0;
+		const runtime = {
+			pi: { appendEntry: () => {} },
+			records,
+			manager: {
+				isAgentBusy: () => false,
+				runBatch: async (batch: ExecutionRequest[]) => {
+					managerCalls += 1;
+					requests.push(...batch);
+					return batch.map((request) => {
+						request.run.status = "completed";
+						return request.run;
+					});
+				},
+			},
+			getConfig: () => config,
+			getConfigError: () => undefined,
+			getRegistry: () => ({ agents: new Map(), diagnostics: [] }),
+			getModelPoolEntries: () => ({}),
+		} as unknown as AgentToolRuntime;
+		const result = await createAgentTool(runtime).execute(
+			"duplicate-resume",
+			{ subagent_arr: [
+				{ label: "Resume first", resume: first.id, prompt: "continue first" },
+				{ label: "Resume second", resume: second.id, prompt: "continue second" },
+				{ label: "Duplicate first", resume: first.id, prompt: "must not execute twice" },
+			] },
+			undefined,
+			undefined,
+			ctx,
+		);
+		assert.equal(managerCalls, 1);
+		assert.equal(confirmations.count, 1);
+		assert.equal(requests.length, 2);
+		assert.equal(new Set(requests.map((request) => request.record.id)).size, 2);
+		assert.equal(records.all().length, 4);
+		assert.equal(result.details.mode, "resume");
+		assert.deepEqual(result.details.results.map((run) => run.label), ["Resume first", "Resume second", "Duplicate first"]);
+		assert.deepEqual(result.details.results.map((run) => run.status), ["completed", "completed", "failed"]);
+		assert.equal(result.details.results[2]?.error?.kind, "resume_busy");
+		assert.match(result.details.results[2]?.error?.message ?? "", /Duplicate resume/);
+	} finally {
+		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
+		else process.env[SUBAGENT_ENV] = previousMarker;
+	}
+});

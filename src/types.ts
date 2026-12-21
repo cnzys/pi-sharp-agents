@@ -173,8 +173,10 @@ export interface AgentRun {
 	finishedAt?: string;
 }
 
+export type AgentToolMode = "create" | "resume" | "mixed";
+
 export interface AgentToolDetails {
-	mode: "create" | "resume";
+	mode: AgentToolMode;
 	results: AgentRun[];
 	isError: boolean;
 }
@@ -220,8 +222,16 @@ export interface NewTaskInput {
 	thinking: ThinkingLevel;
 }
 
+export interface ResumeTaskInput {
+	label: string;
+	resume: string;
+	prompt: string;
+}
+
+export type TaskInput = NewTaskInput | ResumeTaskInput;
+
 export interface AgentToolInput {
-	subagent_arr?: NewTaskInput[];
+	subagent_arr?: TaskInput[];
 	resume?: string;
 	prompt?: string;
 	label?: string;

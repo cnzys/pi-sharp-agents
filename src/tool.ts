@@ -27,15 +27,18 @@ import type {
 	AgentRun,
 	AgentToolDetails,
 	AgentToolInput,
+	AgentToolMode,
 	ConfigSnapshot,
 	ExecutionRequest,
 	FailureKind,
 	ModelPoolEntry,
 	ModelRuntimeEntry,
 	NewTaskInput,
+	ResumeTaskInput,
+	TaskInput,
 } from "./types.ts";
 
-const TaskItem = Type.Object(
+const CreateTaskItem = Type.Object(
 	{
 		label: Type.String({
 			description: "Required concise task title in the user's language; not a model, thinking level, agent_type, or model-pool combination label",
@@ -50,13 +53,27 @@ const TaskItem = Type.Object(
 	{ additionalProperties: false },
 );
 
+const ResumeTaskItem = Type.Object(
+	{
+		label: Type.String({
+			description: "Required for resume: a new concise title for this run, generated from the current task in the user's language; trimmed length must be 1-80 characters",
+			minLength: 1,
+		}),
+		resume: Type.String({ description: "Existing agent ID visible in this parent branch" }),
+		prompt: Type.String({ description: "New instructions for this resume run; agent_type, model, and thinking are inherited from the existing agent" }),
+	},
+	{ additionalProperties: false },
+);
+
+const TaskItem = Type.Union([CreateTaskItem, ResumeTaskItem]);
+
 export const AgentParams = Type.Object(
 	{
 		subagent_arr: Type.Optional(
 			Type.Array(TaskItem, {
 				minItems: 1,
 				maxItems: MAX_TASKS_PER_CALL,
-				description: "One task or multiple independent tasks executed through the shared concurrency pool",
+				description: "Create and resume tasks sharing one ordered batch and the shared concurrency pool; combine all independent new and follow-up work in this single array",
 			}),
 		),
 		resume: Type.Optional(Type.String({ description: "Existing agent ID visible in this parent branch" })),
@@ -86,7 +103,27 @@ interface PreparedTask {
 	request: ExecutionRequest;
 }
 
-function failureInput(task: NewTaskInput) {
+function isResumeTask(task: TaskInput): task is ResumeTaskInput {
+	return "resume" in task;
+}
+
+function taskMode(tasks: TaskInput[]): AgentToolMode {
+	const resumeCount = tasks.filter(isResumeTask).length;
+	if (resumeCount === 0) return "create";
+	return resumeCount === tasks.length ? "resume" : "mixed";
+}
+
+function failureInput(task: TaskInput, records: RecordStore | undefined) {
+	if (isResumeTask(task)) {
+		const agentId = task.resume?.trim() ?? "";
+		const validatedLabel = validateResumeLabel(task.label);
+		return resumeRunInput(
+			agentId,
+			task.prompt?.trim() ?? "",
+			validatedLabel.label ?? "(missing task label)",
+			records?.get(agentId),
+		);
+	}
 	return {
 		kind: "create" as const,
 		label: task.label?.trim() || "(missing task label)",
@@ -125,27 +162,45 @@ function isEnabled(config: ConfigSnapshot, agentType: string): boolean {
 	return config.scopedAgents === undefined || config.scopedAgents.includes(agentType);
 }
 
-function validateTaskShape(tasks: NewTaskInput[], config: ConfigSnapshot): string | undefined {
+function validateTaskShapes(tasks: TaskInput[], config: ConfigSnapshot): Array<string | undefined> {
+	const errors: Array<string | undefined> = new Array(tasks.length);
 	if (tasks.length === 0 || tasks.length > Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)) {
-		return `Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`;
+		const error = `Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`;
+		return tasks.map(() => error);
 	}
-	const labels = new Set<string>();
+	const labels = new Map<number, string>();
 	for (const [index, task] of tasks.entries()) {
+		if (isResumeTask(task)) {
+			const validated = validateResumeLabel(task.label);
+			if (validated.error) errors[index] = validated.error;
+			else if (validated.label) labels.set(index, validated.label);
+			if (!task.resume?.trim()) errors[index] ||= `resume is required at task ${index + 1}; provide an existing agent ID`;
+			if (!task.prompt?.trim()) errors[index] ||= `prompt is required for ${validated.label ?? `task ${index + 1}`}`;
+			continue;
+		}
 		const label = task.label?.trim() ?? "";
-		if (!label) return `Task label is required at task ${index + 1}; provide a non-empty task title in the user's language`;
-		if (label.length > 80 || /[\r\n\0]/.test(label)) {
-			return `Invalid task label at task ${index + 1}: use a single-line title of at most 80 characters`;
-		}
-		if (labels.has(label)) {
-			return `Duplicate task label: ${label}. Each task in one subagent_arr must have a distinct title.`;
-		}
-		labels.add(label);
-		if (!task.agent_type?.trim()) return `agent_type is required at task ${index + 1}`;
-		if (!task.prompt?.trim()) return `prompt is required for ${label}`;
-		if (!task.model?.trim()) return `model is required for ${label}`;
-		if (!THINKING_LEVELS.includes(task.thinking)) return `thinking is required for ${label}`;
+		if (!label) errors[index] = `Task label is required at task ${index + 1}; provide a non-empty task title in the user's language`;
+		else if (label.length > 80 || /[\r\n\0]/.test(label)) {
+			errors[index] = `Invalid task label at task ${index + 1}: use a single-line title of at most 80 characters`;
+		} else labels.set(index, label);
+		if (!task.agent_type?.trim()) errors[index] ||= `agent_type is required at task ${index + 1}`;
+		if (!task.prompt?.trim()) errors[index] ||= `prompt is required for ${label || `task ${index + 1}`}`;
+		if (!task.model?.trim()) errors[index] ||= `model is required for ${label || `task ${index + 1}`}`;
+		if (!THINKING_LEVELS.includes(task.thinking)) errors[index] ||= `thinking is required for ${label || `task ${index + 1}`}`;
 	}
-	return undefined;
+	const labelIndices = new Map<string, number[]>();
+	for (const [index, label] of labels) {
+		const indices = labelIndices.get(label) ?? [];
+		indices.push(index);
+		labelIndices.set(label, indices);
+	}
+	for (const [label, indices] of labelIndices) {
+		if (indices.length < 2) continue;
+		for (const index of indices) {
+			errors[index] ||= `Duplicate task label: ${label}. Each task in one subagent_arr must have a distinct title.`;
+		}
+	}
+	return errors;
 }
 
 async function confirmProjectAgents(
@@ -191,7 +246,7 @@ function resolveTaskModel(
 	return { entry: resolved.entry };
 }
 
-function progressText(mode: "create" | "resume", results: Array<AgentRun | undefined>): string {
+function progressText(mode: AgentToolMode, results: Array<AgentRun | undefined>): string {
 	const present = results.filter((run): run is AgentRun => Boolean(run));
 	const completed = present.filter((run) => run.status === "completed").length;
 	const failed = present.filter(isFailedRun).length;
@@ -201,7 +256,7 @@ function progressText(mode: "create" | "resume", results: Array<AgentRun | undef
 }
 
 function makeResult(
-	mode: "create" | "resume",
+	mode: AgentToolMode,
 	results: AgentRun[],
 	final: boolean,
 ): AgentToolResult<AgentToolDetails> {
@@ -228,12 +283,13 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		name: "Agent",
 		label: "Agent",
 		description:
-			"Delegate one task or independent parallel tasks with explicit agent_type, exact provider/modelId and thinking level. " +
+			"Delegate one task or independent parallel tasks with explicit agent_type, exact provider/modelId and thinking level for new agents. " +
 			"Every new task and resume run requires a concise task-specific label in the user's language; labels are titles, not model-pool combination identifiers. " +
 			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
-			"Use subagent_arr to create agents, or resume plus prompt plus a newly generated label to continue one completed agent. " +
+			"Combine all independent create and resume work in one subagent_arr: create items use label, agent_type, prompt, model, and thinking; resume items use only label, resume, and prompt and inherit the existing agent configuration. " +
+			"The legacy top-level resume plus prompt plus label form remains available for one resume. " +
 			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
-		promptSnippet: "Delegate isolated tasks or resume agents with explicit per-run titles, agent types, and exact model configurations",
+		promptSnippet: "Combine new and follow-up tasks in one subagent_arr; resume items inherit their agent type, model, and thinking",
 		parameters: AgentParams,
 		executionMode: "parallel",
 
@@ -241,10 +297,13 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			const params = rawParams as AgentToolInput;
 			const hasCreate = params.subagent_arr !== undefined;
 			const hasResume = params.resume !== undefined;
-			const mode = hasResume ? "resume" : "create";
 			const agentId = params.resume?.trim() ?? "";
 			const prompt = params.prompt?.trim() ?? "";
 			const validatedLabel = validateResumeLabel(params.label);
+			const tasks: TaskInput[] = hasResume
+				? [{ label: params.label ?? "", resume: agentId, prompt }]
+				: params.subagent_arr ?? [];
+			const mode = hasResume ? "resume" : taskMode(tasks);
 			const resumeFailureInput = (label = validatedLabel.label ?? "(missing task label)") =>
 				resumeRunInput(agentId, prompt, label, runtime.records?.get(agentId));
 			if (hasCreate === hasResume) {
@@ -275,48 +334,24 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 				);
 			}
 			if (process.env[SUBAGENT_ENV] === "1") {
-				const tasks = params.subagent_arr ?? [
-					{ label: hasResume ? params.resume || "resume" : "invalid-request", agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
-				];
 				const results = tasks.map((task) =>
 					createFailureRun(
-						hasResume
-							? {
-									kind: "resume",
-									...(params.resume ? { agentId: params.resume } : {}),
-									label: validatedLabel.label!,
-									agentType: "unknown",
-									model: "unknown",
-									thinking: "off",
-									prompt: params.prompt ?? "",
-							}
-							: failureInput(task),
+						failureInput(task, runtime.records),
 						"nested_delegation",
 						"Subagents cannot delegate to other subagents; return the requested follow-up to the parent agent",
 					),
 				);
-				return makeResult(hasResume ? "resume" : "create", results, true);
+				return makeResult(mode, results, true);
 			}
 			const config = runtime.getConfig();
 			const configError = runtime.getConfigError();
 			if (!config || configError) {
-				if (mode === "resume") {
-					const input = resumeFailureInput();
-					return makeResult("resume", [createFailureRun(input, "configuration_error", configError ?? "Configuration is not initialized")], true);
-				}
-				const tasks = params.subagent_arr ?? [
-					{ label: "invalid-request", agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
-				];
 				const results = tasks.map((task) =>
-					createFailureRun(failureInput(task), "configuration_error", configError ?? "Configuration is not initialized"),
+					createFailureRun(failureInput(task, runtime.records), "configuration_error", configError ?? "Configuration is not initialized"),
 				);
 				return makeResult(mode, results, true);
 			}
-			if (mode === "resume") {
-				const result = await executeResume(params, config, ctx, runtime, signal, onUpdate);
-				return result;
-			}
-			return executeCreate(params.subagent_arr ?? [], config, ctx, runtime, signal, onUpdate);
+			return executeBatch(tasks, config, ctx, runtime, signal, onUpdate);
 		},
 
 		renderCall(args, theme) {
@@ -329,108 +364,210 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 	});
 }
 
-async function executeCreate(
-	tasks: NewTaskInput[],
+interface CreateCandidate {
+	kind: "create";
+	index: number;
+	task: NewTaskInput;
+	definition: AgentDefinition;
+	entry: ModelRuntimeEntry;
+}
+
+interface ResumeCandidate {
+	kind: "resume";
+	index: number;
+	task: ResumeTaskInput;
+	definition: AgentDefinition;
+	entry: ModelRuntimeEntry;
+	existing: AgentRecord;
+}
+
+type TaskCandidate = CreateCandidate | ResumeCandidate;
+
+async function executeBatch(
+	tasks: TaskInput[],
 	config: ConfigSnapshot,
 	ctx: ExtensionToolContext,
 	runtime: AgentToolRuntime,
 	signal: AbortSignal | undefined,
 	onUpdate: ((result: AgentToolResult<AgentToolDetails>) => void) | undefined,
 ): Promise<AgentToolResult<AgentToolDetails>> {
-	const shapeError = validateTaskShape(tasks, config);
-	if (shapeError) {
-		const failures = tasks.length > 0
-			? tasks.map((task) => createFailureRun(failureInput(task), "invalid_request", shapeError))
-			: [
-					createFailureRun(
-						{
-							kind: "create",
-							label: "invalid-request",
-							agentType: "unknown",
-							model: "unknown",
-							thinking: "off",
-							prompt: "",
-						},
-						"invalid_request",
-						shapeError,
-					),
-				];
-		return makeResult("create", failures, true);
+	const mode = taskMode(tasks);
+	if (tasks.length === 0) {
+		const message = `Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`;
+		return makeResult(mode, [createFailureRun(
+			{
+				kind: "create",
+				label: "invalid-request",
+				agentType: "unknown",
+				model: "unknown",
+				thinking: "off",
+				prompt: "",
+			},
+			"invalid_request",
+			message,
+		)], true);
 	}
-	const registry = runtime.getRegistry();
+
+	const shapeErrors = validateTaskShapes(tasks, config);
 	const results: Array<AgentRun | undefined> = new Array(tasks.length);
-	const candidates: Array<{ index: number; task: NewTaskInput; definition: AgentDefinition; entry: ModelRuntimeEntry }> = [];
+	const fail = (index: number, kind: FailureKind, message: string) => {
+		const task = tasks[index];
+		if (task) results[index] = createFailureRun(failureInput(task, runtime.records), kind, message);
+	};
+	for (const [index, error] of shapeErrors.entries()) {
+		if (error) fail(index, "invalid_request", error);
+	}
+
+	const registry = runtime.getRegistry();
+	const candidates: TaskCandidate[] = [];
+	const resumedAgentIds = new Set<string>();
 	for (const [index, task] of tasks.entries()) {
-		const definition = registry.agents.get(task.agent_type);
-		if (!definition) {
-			results[index] = createFailureRun(
-				failureInput(task),
-				"unknown_agent",
-				`Unknown agent_type: ${task.agent_type}. Available: ${[...registry.agents.keys()].join(", ") || "none"}`,
-			);
+		if (results[index]) continue;
+		if (!isResumeTask(task)) {
+			const definition = registry.agents.get(task.agent_type);
+			if (!definition) {
+				fail(index, "unknown_agent", `Unknown agent_type: ${task.agent_type}. Available: ${[...registry.agents.keys()].join(", ") || "none"}`);
+				continue;
+			}
+			if (!isEnabled(config, task.agent_type)) {
+				fail(index, "agent_disabled", `agent_type ${task.agent_type} is disabled. Use /scoped-agents and then /reload.`);
+				continue;
+			}
+			const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getModelPoolEntries());
+			if (!resolved.entry) {
+				fail(index, resolved.kind ?? "model_unavailable", resolved.message ?? "Model validation failed");
+				continue;
+			}
+			candidates.push({ kind: "create", index, task, definition, entry: resolved.entry });
 			continue;
 		}
-		if (!isEnabled(config, task.agent_type)) {
-			results[index] = createFailureRun(
-				failureInput(task),
-				"agent_disabled",
-				`agent_type ${task.agent_type} is disabled. Use /scoped-agents and then /reload.`,
-			);
+
+		const agentId = task.resume.trim();
+		if (resumedAgentIds.has(agentId)) {
+			fail(index, "resume_busy", `Duplicate resume for agent ${agentId} in the same batch; resume each agent at most once per call`);
 			continue;
 		}
-		const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getModelPoolEntries());
+		resumedAgentIds.add(agentId);
+		const existing = runtime.records.get(agentId);
+		if (!existing) {
+			fail(index, "unknown_resume", `Unknown or invisible agent ID: ${agentId}`);
+			continue;
+		}
+		if (runtime.manager.isAgentBusy(agentId) || ["queued", "running"].includes(existing.runs.at(-1)?.status ?? "")) {
+			fail(index, "resume_busy", `Agent ${agentId} is still running`);
+			continue;
+		}
+		if (existing.runs.length === 0 || !existing.sessionFile || !fs.existsSync(existing.sessionFile)) {
+			fail(index, "resume_unavailable", "The persisted child session is missing");
+			continue;
+		}
+		try {
+			if (!fs.statSync(existing.snapshotPath).isFile()) throw new Error("not a file");
+			if (fs.readFileSync(existing.snapshotPath, "utf8") !== existing.agentSnapshot.systemPrompt) {
+				fail(index, "resume_unavailable", "The immutable prompt snapshot changed or is corrupt");
+				continue;
+			}
+		} catch {
+			fail(index, "resume_unavailable", "The immutable prompt snapshot is missing");
+			continue;
+		}
+		try {
+			runtime.records.sessions.ensureSubagentRestrictions(existing);
+		} catch (error) {
+			fail(index, "resume_unavailable", error instanceof Error ? error.message : String(error));
+			continue;
+		}
+		if (!isEnabled(config, existing.agentType)) {
+			fail(index, "agent_disabled", `agent_type ${existing.agentType} is disabled. Use /scoped-agents and then /reload.`);
+			continue;
+		}
+		const resolved = resolveTaskModel(
+			ctx,
+			existing.requestedModel,
+			existing.requestedThinking,
+			runtime.getModelPoolEntries(),
+			false,
+		);
 		if (!resolved.entry) {
-			results[index] = createFailureRun(
-				failureInput(task),
-				resolved.kind ?? "model_unavailable",
-				resolved.message ?? "Model validation failed",
-			);
+			fail(index, resolved.kind ?? "model_unavailable", resolved.message ?? "Model validation failed");
 			continue;
 		}
-		candidates.push({ index, task, definition, entry: resolved.entry });
+		if (path.resolve(existing.cwd) !== path.resolve(ctx.cwd)) {
+			fail(index, "resume_unavailable", `Working directory differs from the original run: ${existing.cwd}`);
+			continue;
+		}
+		try {
+			if (!fs.statSync(existing.cwd).isDirectory()) throw new Error("not a directory");
+		} catch {
+			fail(index, "resume_unavailable", `Working directory is no longer valid: ${existing.cwd}`);
+			continue;
+		}
+		if (existing.projectTrusted && !ctx.isProjectTrusted()) {
+			fail(index, "project_agent_denied", "The original run required project trust, which is no longer active");
+			continue;
+		}
+		candidates.push({
+			kind: "resume",
+			index,
+			task,
+			definition: { ...existing.agentSnapshot, ignoredDirectives: [] },
+			entry: resolved.entry,
+			existing,
+		});
 	}
 
 	const denied = await confirmProjectAgents(ctx, config, candidates.map((candidate) => candidate.definition));
 	if (denied) {
 		for (const candidate of candidates) {
-			if (candidate.definition.source === "project") {
-				results[candidate.index] = createFailureRun(
-					failureInput(candidate.task),
-					"project_agent_denied",
-					denied,
-				);
-			}
+			if (candidate.definition.source === "project") fail(candidate.index, "project_agent_denied", denied);
 		}
 	}
 
 	const prepared: PreparedTask[] = [];
-	const indices = new Map<string, number>();
-	const parentSessionFile = ctx.sessionManager.getSessionFile();
 	for (const candidate of candidates) {
 		if (results[candidate.index]) continue;
 		try {
-			const record = runtime.records.sessions.createRecord({
-				parentSessionId: ctx.sessionManager.getSessionId(),
-				...(parentSessionFile ? { parentSessionFile } : {}),
-				label: candidate.task.label.trim(),
-				definition: candidate.definition,
-				model: candidate.task.model,
-				thinking: candidate.task.thinking,
-				contextWindow: candidate.entry.contextWindow,
-				cwd: ctx.cwd,
-				projectTrusted: ctx.isProjectTrusted(),
-			});
-			runtime.records.register(record, runtime.pi);
-			const run = createRun(record, "create", candidate.task.prompt.trim());
+			let record: AgentRecord;
+			let run: AgentRun;
+			let prompt: string;
+			let forkFromSessionFile: string | undefined;
+			if (candidate.kind === "create") {
+				const parentSessionFile = ctx.sessionManager.getSessionFile();
+				record = runtime.records.sessions.createRecord({
+					parentSessionId: ctx.sessionManager.getSessionId(),
+					...(parentSessionFile ? { parentSessionFile } : {}),
+					label: candidate.task.label.trim(),
+					definition: candidate.definition,
+					model: candidate.task.model,
+					thinking: candidate.task.thinking,
+					contextWindow: candidate.entry.contextWindow,
+					cwd: ctx.cwd,
+					projectTrusted: ctx.isProjectTrusted(),
+				});
+				runtime.records.register(record, runtime.pi);
+				prompt = candidate.task.prompt.trim();
+				run = createRun(record, "create", prompt);
+			} else {
+				record = candidate.existing;
+				if (candidate.existing.ownerParentSessionId !== ctx.sessionManager.getSessionId()) {
+					forkFromSessionFile = candidate.existing.sessionFile;
+					record = runtime.records.cloneForParent(candidate.existing, ctx, runtime.pi);
+				}
+				// Model and thinking stay frozen; the runtime context window is refreshed
+				// so this run's context percentage uses the current model metadata.
+				record.contextWindow = candidate.entry.contextWindow;
+				prompt = candidate.task.prompt.trim();
+				run = createRun(record, "resume", prompt, candidate.task.label.trim());
+			}
 			results[candidate.index] = run;
-			indices.set(record.id, candidate.index);
 			prepared.push({
 				index: candidate.index,
 				request: {
 					record,
 					run,
-					prompt: candidate.task.prompt.trim(),
+					prompt,
 					extensions: [...config.subagentExtensions],
+					...(forkFromSessionFile ? { forkFromSessionFile } : {}),
 					timeoutSec: config.execution.taskTimeoutSec,
 					onUpdate: (updated) => {
 						results[candidate.index] = updated;
@@ -439,9 +576,9 @@ async function executeCreate(
 				},
 			});
 		} catch (error) {
-			results[candidate.index] = createFailureRun(
-				failureInput(candidate.task),
-				"unknown_failure",
+			fail(
+				candidate.index,
+				candidate.kind === "resume" ? "resume_unavailable" : "unknown_failure",
 				error instanceof Error ? error.message : String(error),
 			);
 		}
@@ -449,110 +586,20 @@ async function executeCreate(
 
 	const emitUpdate = () => {
 		const present = results.filter((run): run is AgentRun => Boolean(run));
-		onUpdate?.(makeResult("create", present, false));
+		onUpdate?.(makeResult(mode, present, false));
 	};
 	emitUpdate();
 	if (prepared.length > 0) {
 		const runs = await runtime.manager.runBatch(prepared.map((item) => item.request), signal);
-		for (const run of runs) {
-			const index = indices.get(run.agentId);
-			if (index !== undefined) results[index] = run;
+		for (const [batchIndex, run] of runs.entries()) {
+			const item = prepared[batchIndex];
+			if (item) results[item.index] = run;
 		}
 	}
-	return makeResult("create", results.filter((run): run is AgentRun => Boolean(run)), true);
-}
-
-async function executeResume(
-	params: AgentToolInput,
-	config: ConfigSnapshot,
-	ctx: ExtensionToolContext,
-	runtime: AgentToolRuntime,
-	signal: AbortSignal | undefined,
-	onUpdate: ((result: AgentToolResult<AgentToolDetails>) => void) | undefined,
-): Promise<AgentToolResult<AgentToolDetails>> {
-	const agentId = params.resume?.trim() ?? "";
-	const prompt = params.prompt?.trim() ?? "";
-	const label = params.label!.trim();
-	const existing = runtime.records.get(agentId);
-	const baseInput = resumeRunInput(agentId, prompt, label, existing);
-	const fail = (kind: FailureKind, message: string) =>
-		makeResult("resume", [createFailureRun(baseInput, kind, message)], true);
-	if (!existing) return fail("unknown_resume", `Unknown or invisible agent ID: ${agentId}`);
-	if (runtime.manager.isAgentBusy(agentId) || ["queued", "running"].includes(existing.runs.at(-1)?.status ?? "")) {
-		return fail("resume_busy", `Agent ${agentId} is still running`);
-	}
-	if (existing.runs.length === 0 || !existing.sessionFile || !fs.existsSync(existing.sessionFile)) {
-		return fail("resume_unavailable", "The persisted child session is missing");
-	}
-	try {
-		if (!fs.statSync(existing.snapshotPath).isFile()) throw new Error("not a file");
-		if (fs.readFileSync(existing.snapshotPath, "utf8") !== existing.agentSnapshot.systemPrompt) {
-			return fail("resume_unavailable", "The immutable prompt snapshot changed or is corrupt");
-		}
-	} catch {
-		return fail("resume_unavailable", "The immutable prompt snapshot is missing");
-	}
-	try {
-		runtime.records.sessions.ensureSubagentRestrictions(existing);
-	} catch (error) {
-		return fail("resume_unavailable", error instanceof Error ? error.message : String(error));
-	}
-	if (!isEnabled(config, existing.agentType)) {
-		return fail("agent_disabled", `agent_type ${existing.agentType} is disabled. Use /scoped-agents and then /reload.`);
-	}
-	const resolved = resolveTaskModel(
-		ctx,
-		existing.requestedModel,
-		existing.requestedThinking,
-		runtime.getModelPoolEntries(),
-		false,
-	);
-	if (!resolved.entry) return fail(resolved.kind ?? "model_unavailable", resolved.message ?? "Model validation failed");
-	if (path.resolve(existing.cwd) !== path.resolve(ctx.cwd)) {
-		return fail("resume_unavailable", `Working directory differs from the original run: ${existing.cwd}`);
-	}
-	try {
-		if (!fs.statSync(existing.cwd).isDirectory()) throw new Error("not a directory");
-	} catch {
-		return fail("resume_unavailable", `Working directory is no longer valid: ${existing.cwd}`);
-	}
-	if (existing.projectTrusted && !ctx.isProjectTrusted()) {
-		return fail("project_agent_denied", "The original run required project trust, which is no longer active");
-	}
-	const denied = await confirmProjectAgents(ctx, config, [
-		{
-			...existing.agentSnapshot,
-			ignoredDirectives: [],
-		},
-	]);
-	if (denied) return fail("project_agent_denied", denied);
-
-	let record = existing;
-	let forkFromSessionFile: string | undefined;
-	if (existing.ownerParentSessionId !== ctx.sessionManager.getSessionId()) {
-		try {
-			forkFromSessionFile = existing.sessionFile;
-			record = runtime.records.cloneForParent(existing, ctx, runtime.pi);
-		} catch (error) {
-			return fail("resume_unavailable", error instanceof Error ? error.message : String(error));
-		}
-	}
-	// Model and thinking stay frozen; the runtime context window is refreshed
-	// so this run's context percentage uses the current model metadata.
-	record.contextWindow = resolved.entry.contextWindow;
-	const run = createRun(record, "resume", prompt, label);
-	const request: ExecutionRequest = {
-		record,
-		run,
-		prompt,
-		extensions: [...config.subagentExtensions],
-		...(forkFromSessionFile ? { forkFromSessionFile } : {}),
-		timeoutSec: config.execution.taskTimeoutSec,
-		onUpdate: (updated) => {
-			onUpdate?.(makeResult("resume", [updated], false));
-		},
-	};
-	onUpdate?.(makeResult("resume", [run], false));
-	const [result] = await runtime.manager.runBatch([request], signal);
-	return makeResult("resume", [result ?? run], true);
+	const finalResults = results.map((run, index) => {
+		if (run) return run;
+		const task = tasks[index]!;
+		return createFailureRun(failureInput(task, runtime.records), "unknown_failure", "The task did not produce a result");
+	});
+	return makeResult(mode, finalResults, true);
 }
