@@ -83,7 +83,7 @@ export function formatRunSummary(run: AgentRun, width = 100, now = Date.now(), s
 		failed: "✗",
 		aborted: "■",
 	};
-	const title = `${icons[run.status]}  ${run.agentType}`;
+	const title = `${icons[run.status]}  ${run.agentType.charAt(0).toUpperCase()}${run.agentType.slice(1)}`;
 	const model = run.effectiveModel ?? run.requestedModel;
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
 	const execution = formatModelThinking(model, thinking);
@@ -136,7 +136,9 @@ function formatActivity(run: AgentRun, spinner: string): string[] {
 
 export function renderAgentCall(args: AgentToolInput, theme: Theme): Component {
 	const count = args.subagent_arr?.length ?? 0;
-	const title = args.resume ? `Agent resume ${args.resume}` : `Agent ${count} task${count === 1 ? "" : "s"}`;
+	const title = args.resume
+		? `Agent resume ${args.label?.trim() || args.resume}`
+		: `Agent ${count} task${count === 1 ? "" : "s"}`;
 	return new Text(theme.fg("accent", theme.bold(title)), 0, 0);
 }
 

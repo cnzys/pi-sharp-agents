@@ -171,11 +171,14 @@ test("legacy aid records migrate to label on load", () => {
 	assert.equal("aid" in loaded, false);
 	assert.equal(loaded.runs[0]?.label, "implement");
 	assert.equal("aid" in loaded.runs[0]!, false);
-	const resumed = createRun(loaded, "resume", "continue");
-	assert.equal(resumed.label, "implement");
+	const resumed = createRun(loaded, "resume", "continue", "new resume title");
+	assert.equal(resumed.label, "new resume title");
+	assert.equal(loaded.label, "implement");
+	assert.equal(loaded.runs[0]?.label, "implement");
 	store.saveRecord(loaded);
 	const persisted = JSON.parse(fs.readFileSync(record.recordPath, "utf8")) as Record<string, unknown>;
 	assert.equal(persisted.label, "implement");
+	assert.equal((persisted.runs as Array<{ label: string }>)[0]?.label, "implement");
 	assert.equal("aid" in persisted, false);
 });
 

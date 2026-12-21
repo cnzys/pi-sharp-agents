@@ -85,11 +85,16 @@ resume 每次只恢复一个已经结束的 agent：
 ```json
 {
   "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
-  "prompt": "根据最新错误继续修复，并返回本轮改动和验证结果。"
+  "label": "修复登录接口类型错误",
+  "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
 }
 ```
 
-resume 沿用创建时的 agent 定义快照、工具、模型、thinking 和任务标题，只返回本轮新增结果。它忽略模型池条目和空池回退，但重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照，但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
+resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建时的 agent 定义快照、工具、模型和 thinking。
+
+`label` 是与 `resume`、`prompt` 并列的顶层必填参数，使用用户语言，高度概括本轮任务，不得复用旧标题；`prompt` 仍是本轮完整指令。resume 只返回本轮新增结果，并把新标题保存到本轮 `AgentRun.label`；`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。
+
+resume 忽略模型池条目和空池回退，但重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照，但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
 
 ## 子进程扩展白名单
 

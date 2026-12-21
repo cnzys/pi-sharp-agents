@@ -61,6 +61,12 @@ export const AgentParams = Type.Object(
 		),
 		resume: Type.Optional(Type.String({ description: "Existing agent ID visible in this parent branch" })),
 		prompt: Type.Optional(Type.String({ description: "New instructions for this resume run" })),
+		label: Type.Optional(
+			Type.String({
+				description: "Required for resume: a new concise title for this run, generated from the current task in the user's language; trimmed length must be 1-80 characters",
+				minLength: 1,
+			}),
+		),
 	},
 	{ additionalProperties: false },
 );
@@ -91,17 +97,28 @@ function failureInput(task: NewTaskInput) {
 	};
 }
 
-function resumeRunInput(agentId: string, prompt: string, existing: AgentRecord | undefined) {
+function resumeRunInput(agentId: string, prompt: string, label: string, existing: AgentRecord | undefined) {
 	return {
 		kind: "resume" as const,
 		agentId,
 		runIndex: existing?.runCount ? existing.runCount + 1 : 0,
-		label: existing?.label ?? agentId,
+		label,
 		agentType: existing?.agentType ?? "unknown",
 		model: existing?.requestedModel ?? "unknown",
 		thinking: existing?.requestedThinking ?? ("off" as const),
 		prompt,
 	};
+}
+
+function validateResumeLabel(label: string | undefined): { label?: string; error?: string } {
+	if (typeof label !== "string" || !label.trim()) {
+		return { error: "Resume label is required; provide a non-empty title for this run in the user's language" };
+	}
+	const normalized = label.trim();
+	if (normalized.length > 80 || /[\r\n\0]/.test(label)) {
+		return { error: "Invalid resume label: use a single-line title of at most 80 characters" };
+	}
+	return { label: normalized };
 }
 
 function isEnabled(config: ConfigSnapshot, agentType: string): boolean {
@@ -212,18 +229,52 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		label: "Agent",
 		description:
 			"Delegate one task or independent parallel tasks with explicit agent_type, exact provider/modelId and thinking level. " +
-			"Every new task requires a concise task-specific label in the user's language; task labels are titles, not model-pool combination identifiers. " +
+			"Every new task and resume run requires a concise task-specific label in the user's language; labels are titles, not model-pool combination identifiers. " +
 			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
-			"Use subagent_arr to create agents, or resume plus prompt to continue one completed agent. " +
+			"Use subagent_arr to create agents, or resume plus prompt plus a newly generated label to continue one completed agent. " +
 			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
-		promptSnippet: "Delegate isolated tasks with explicit task titles, agent types, and exact model configurations",
+		promptSnippet: "Delegate isolated tasks or resume agents with explicit per-run titles, agent types, and exact model configurations",
 		parameters: AgentParams,
 		executionMode: "parallel",
 
 		async execute(_toolCallId, rawParams, signal, onUpdate, ctx) {
 			const params = rawParams as AgentToolInput;
+			const hasCreate = params.subagent_arr !== undefined;
+			const hasResume = params.resume !== undefined;
+			const mode = hasResume ? "resume" : "create";
+			const agentId = params.resume?.trim() ?? "";
+			const prompt = params.prompt?.trim() ?? "";
+			const validatedLabel = validateResumeLabel(params.label);
+			const resumeFailureInput = (label = validatedLabel.label ?? "(missing task label)") =>
+				resumeRunInput(agentId, prompt, label, runtime.records?.get(agentId));
+			if (hasCreate === hasResume) {
+				const run = createFailureRun(
+					hasResume
+						? resumeFailureInput()
+						: {
+								kind: "create",
+								label: "invalid-request",
+								agentType: "unknown",
+								model: "unknown",
+								thinking: "off",
+								prompt,
+							},
+					"invalid_request",
+					"Provide exactly one mode: subagent_arr, or resume plus a non-empty prompt and label",
+				);
+				return makeResult(mode, [run], true);
+			}
+			if (hasResume && validatedLabel.error) {
+				return makeResult("resume", [createFailureRun(resumeFailureInput(), "invalid_request", validatedLabel.error)], true);
+			}
+			if (hasResume && !prompt) {
+				return makeResult(
+					"resume",
+					[createFailureRun(resumeFailureInput(), "invalid_request", "Provide a non-empty prompt for resume")],
+					true,
+				);
+			}
 			if (process.env[SUBAGENT_ENV] === "1") {
-				const hasResume = params.resume !== undefined;
 				const tasks = params.subagent_arr ?? [
 					{ label: hasResume ? params.resume || "resume" : "invalid-request", agent_type: "unknown", prompt: params.prompt ?? "", model: "unknown", thinking: "off" as const },
 				];
@@ -233,7 +284,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 							? {
 									kind: "resume",
 									...(params.resume ? { agentId: params.resume } : {}),
-									label: params.resume || "resume",
+									label: validatedLabel.label!,
 									agentType: "unknown",
 									model: "unknown",
 									thinking: "off",
@@ -246,32 +297,11 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 				);
 				return makeResult(hasResume ? "resume" : "create", results, true);
 			}
-			const hasCreate = params.subagent_arr !== undefined;
-			const hasResume = params.resume !== undefined;
-			const invalidMode = hasCreate === hasResume || (hasResume && !params.prompt?.trim());
-			if (invalidMode) {
-				const run = createFailureRun(
-					{
-						kind: hasResume ? "resume" : "create",
-						label: params.resume || "invalid-request",
-						agentType: "unknown",
-						model: "unknown",
-						thinking: "off",
-						prompt: params.prompt ?? "",
-					},
-					"invalid_request",
-					"Provide exactly one mode: subagent_arr, or resume plus a non-empty prompt",
-				);
-				return makeResult(hasResume ? "resume" : "create", [run], true);
-			}
-
-			const mode = hasResume ? "resume" : "create";
 			const config = runtime.getConfig();
 			const configError = runtime.getConfigError();
 			if (!config || configError) {
 				if (mode === "resume") {
-					const agentId = params.resume?.trim() ?? "";
-					const input = resumeRunInput(agentId, params.prompt?.trim() ?? "", runtime.records.get(agentId));
+					const input = resumeFailureInput();
 					return makeResult("resume", [createFailureRun(input, "configuration_error", configError ?? "Configuration is not initialized")], true);
 				}
 				const tasks = params.subagent_arr ?? [
@@ -442,8 +472,9 @@ async function executeResume(
 ): Promise<AgentToolResult<AgentToolDetails>> {
 	const agentId = params.resume?.trim() ?? "";
 	const prompt = params.prompt?.trim() ?? "";
+	const label = params.label!.trim();
 	const existing = runtime.records.get(agentId);
-	const baseInput = resumeRunInput(agentId, prompt, existing);
+	const baseInput = resumeRunInput(agentId, prompt, label, existing);
 	const fail = (kind: FailureKind, message: string) =>
 		makeResult("resume", [createFailureRun(baseInput, kind, message)], true);
 	if (!existing) return fail("unknown_resume", `Unknown or invisible agent ID: ${agentId}`);
@@ -509,7 +540,7 @@ async function executeResume(
 	// Model and thinking stay frozen; the runtime context window is refreshed
 	// so this run's context percentage uses the current model metadata.
 	record.contextWindow = resolved.entry.contextWindow;
-	const run = createRun(record, "resume", prompt);
+	const run = createRun(record, "resume", prompt, label);
 	const request: ExecutionRequest = {
 		record,
 		run,

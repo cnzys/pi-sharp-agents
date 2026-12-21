@@ -221,18 +221,19 @@ tools: read, grep, find, ls
 
 每个任务都必须提供 `agent_type`、非空 `prompt`、精确 `model`、`thinking` 和任务标题 `label`。`label` 是本次任务的短标题，应高度概括任务内容，并使用与用户输入相同的语言；中文请求使用中文标题，英文请求使用英文标题。不要复制模型池目录中的配置 label，也不要用模型名、思考强度或 `agent_type` 代替任务标题。模型池配置的派生 label 只标识模型组合，不再作为任务标题传入。
 
-多个任务可以选择同一 `model + thinking` 组合，只要各自提供清晰且唯一的任务标题。同一 `subagent_arr` 内仍要求任务标题唯一；重复标题会返回 `invalid_request`。任务标题会持久化，并用于工具行、结果和运行记录的识别。
+多个任务可以选择同一 `model + thinking` 组合，只要各自提供清晰且唯一的任务标题。同一 `subagent_arr` 内仍要求任务标题唯一；重复标题会返回 `invalid_request`。创建时的标题保存在 `AgentRecord.label` 中，每次运行的本轮标题保存在对应的 `AgentRun.label` 中，并用于工具行和结果识别。
 
-恢复模式使用 `resume` 和 `prompt`，每次只恢复一个 agent：
+恢复模式使用顶层的 `resume`、`label` 和 `prompt`，每次只恢复一个 agent。主 Agent 必须根据本轮任务，用用户语言重新生成高度概括任务的短标题 `label`，不得复用旧标题；`prompt` 仍是完整指令：
 
 ```json
 {
   "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
-  "prompt": "根据最新类型错误继续修复。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
+  "label": "修复认证模块类型错误",
+  "prompt": "根据最新类型错误继续修复认证模块。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
 }
 ```
 
-resume 沿用创建时的 agent、工具、模型、推理强度和任务标题 `label`，但会重新检查当前启用名单、当前扩展白名单、模型可用性、scoped models、Pi 对原推理强度的支持、工作目录和项目信任。扩展白名单不随旧 agent record 冻结；删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。resume 始终保留创建时的任务标题，不根据新 `prompt` 重命名；新指令可以是补充、修复或方向调整，标题无需与之完全对应。跨父会话 fork/clone 后的后续运行也保留原标题。`label` 与 `agent_id` 一起帮助用户识别原来的 subagent。
+resume 沿用创建时的 agent 定义快照、工具、模型和 thinking，但会重新检查当前启用名单、当前扩展白名单、模型可用性、scoped models、Pi 对原 thinking 的支持、工作目录和项目信任。变化的是本轮任务标题：每次 resume 都把新 `label` 保存到本轮 `AgentRun`，`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。扩展白名单不随旧 agent record 冻结；删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。
 
 后来修改模型池配置文件不会改写旧快照，也不会单独阻止 resume。需要改变执行配置时，新建 agent 并传递必要的 handoff。
 

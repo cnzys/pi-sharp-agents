@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aggregateUsage, createFailureRun, formatRunForModel } from "../src/run-record.ts";
+import { aggregateUsage, createFailureRun, createRun, formatRunForModel } from "../src/run-record.ts";
 import type { Usage } from "@earendil-works/pi-ai";
+import type { AgentRecord } from "../src/types.ts";
 
 function usage(output: number, totalTokens: number): Usage {
 	return {
@@ -27,6 +28,22 @@ test("usage aggregation does not substitute context snapshots for per-run consum
 	assert.equal(total?.output, 30);
 	assert.equal(total?.totalTokens, 280);
 	assert.equal(total?.cost.total, 0.66);
+});
+
+test("createRun uses the supplied run label without changing the record title", () => {
+	const record = {
+		id: "agent-one",
+		label: "Original title",
+		runCount: 1,
+		agentType: "coder",
+		requestedModel: "provider/model",
+		requestedThinking: "low",
+	} as AgentRecord;
+	const run = createRun(record, "resume", "continue", "New resume title");
+	assert.equal(run.label, "New resume title");
+	assert.equal(run.runIndex, 2);
+	assert.equal(record.label, "Original title");
+	assert.match(formatRunForModel(run), /^### New resume title · queued$/m);
 });
 
 test("failure formatting keeps the error before partial output", () => {

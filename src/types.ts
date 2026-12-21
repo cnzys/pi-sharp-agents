@@ -224,6 +224,7 @@ export interface AgentToolInput {
 	subagent_arr?: NewTaskInput[];
 	resume?: string;
 	prompt?: string;
+	label?: string;
 }
 
 export interface ParentEntryData {

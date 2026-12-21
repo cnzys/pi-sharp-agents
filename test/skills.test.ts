@@ -24,7 +24,7 @@ test("sharp-help retains core delegation guidance and links real references", ()
 	assert.match(skill, /精确的 `agent_type`/);
 	assert.match(skill, /`Agent` 工具负责校验这些参数/);
 	assert.match(skill, /子 agent 不得继续委派/);
-	assert.match(skill, /resume 沿用创建时的 agent 定义快照、工具、模型、thinking 和任务标题/);
+	assert.match(skill, /resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建时的 agent 定义快照、工具、模型和 thinking。/);
 	assert.match(skill, /`\/skill:sharp-write-model-pool`/);
 	assert.match(skill, /`\/reload`/);
 

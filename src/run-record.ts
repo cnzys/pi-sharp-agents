@@ -7,12 +7,17 @@ export function emptyMetrics() {
 	return { executionMs: 0, generationMs: 0, outputTokens: 0 };
 }
 
-export function createRun(record: AgentRecord, kind: "create" | "resume", prompt: string): AgentRun {
+export function createRun(
+	record: AgentRecord,
+	kind: "create" | "resume",
+	prompt: string,
+	label = record.label,
+): AgentRun {
 	return {
 		agentId: record.id,
 		runIndex: record.runCount + 1,
 		kind,
-		label: record.label,
+		label,
 		agentType: record.agentType,
 		requestedModel: record.requestedModel,
 		requestedThinking: record.requestedThinking,

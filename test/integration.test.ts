@@ -182,7 +182,7 @@ test(
 			});
 			const resumed = await resumedTool.execute(
 				"resume-call",
-				{ resume: agentId, prompt: "Continue and report the current user-message count." },
+				{ resume: agentId, prompt: "Continue and report the current user-message count.", label: "Report resumed message count" },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -191,7 +191,7 @@ test(
 			assert.equal(resumeRun?.status, "completed", textOf(resumed));
 			assert.equal(resumeRun?.agentId, agentId);
 			assert.equal(resumeRun?.runIndex, 2);
-			assert.equal(resumeRun?.label, "Remember ALPHA");
+			assert.equal(resumeRun?.label, "Report resumed message count");
 			assert.equal(resumeRun?.prompt, "Continue and report the current user-message count.");
 			assert.equal(reopenedRecords.get(agentId)?.label, "Remember ALPHA");
 			assert.match(resumeRun?.output ?? "", /users=2/);
@@ -207,7 +207,7 @@ test(
 			fs.writeFileSync(calibrationFile, "  \n");
 			const third = await resumedTool.execute(
 				"third-resume-call",
-				{ resume: agentId, prompt: "Continue once more after the calibration change." },
+				{ resume: agentId, prompt: "Continue once more after the calibration change.", label: "Verify calibration reset" },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -215,9 +215,13 @@ test(
 			const thirdRun = third.details.results[0];
 			assert.equal(thirdRun?.status, "completed", textOf(third));
 			assert.equal(thirdRun?.runIndex, 3);
-			assert.equal(thirdRun?.label, "Remember ALPHA");
+			assert.equal(thirdRun?.label, "Verify calibration reset");
 			assert.equal(thirdRun?.prompt, "Continue once more after the calibration change.");
 			assert.equal(reopenedRecords.get(agentId)?.label, "Remember ALPHA");
+			assert.deepEqual(
+				reopenedRecords.get(agentId)?.runs.map((run) => run.label),
+				["Remember ALPHA", "Report resumed message count", "Verify calibration reset"],
+			);
 			assert.match(third.details.results[0]?.output ?? "", /users=3/);
 			assert.match(third.details.results[0]?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
 			assert.doesNotMatch(third.details.results[0]?.output ?? "", /SUBAGENT_CALIBRATION/);
@@ -252,7 +256,7 @@ test(
 			});
 			const branched = await forkedTool.execute(
 				"fork-resume-call",
-				{ resume: agentId, prompt: "Continue independently on the forked parent branch." },
+				{ resume: agentId, prompt: "Continue independently on the forked parent branch.", label: "Continue forked branch" },
 				undefined,
 				undefined,
 				forkedCtx,
@@ -261,11 +265,15 @@ test(
 			assert.equal(branchedRun?.status, "completed", textOf(branched));
 			assert.ok(branchedRun?.agentId && branchedRun.agentId !== agentId);
 			assert.equal(branchedRun?.runIndex, 4);
-			assert.equal(branchedRun?.label, "Remember ALPHA");
+			assert.equal(branchedRun?.label, "Continue forked branch");
 			assert.equal(branchedRun?.prompt, "Continue independently on the forked parent branch.");
 			assert.match(branchedRun?.output ?? "", /users=4/);
 			const clonedRecord = forkedRecords.get(branchedRun.agentId);
 			assert.equal(clonedRecord?.label, "Remember ALPHA");
+			assert.deepEqual(
+				clonedRecord?.runs.map((run) => run.label),
+				["Remember ALPHA", "Report resumed message count", "Verify calibration reset", "Continue forked branch"],
+			);
 			assert.equal(clonedRecord?.sourceAgentId, agentId);
 			assert.equal(clonedRecord?.ownerParentSessionId, "parent-fork");
 			assert.ok(clonedRecord?.sessionFile && clonedRecord.sessionFile !== originalSessionFile);
@@ -325,7 +333,7 @@ test(
 			assert.equal(disabledCreate.details.results[0]?.error?.kind, "agent_disabled");
 			const disabledResume = await disabledTool.execute(
 				"disabled-resume",
-				{ resume: agentId, prompt: "Do not bypass the disabled type" },
+				{ resume: agentId, prompt: "Do not bypass the disabled type", label: "Reject disabled resume" },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -348,7 +356,7 @@ test(
 			});
 			const outOfScope = await scopedTool.execute(
 				"out-of-scope-resume",
-				{ resume: agentId, prompt: "Do not bypass scoped models" },
+				{ resume: agentId, prompt: "Do not bypass scoped models", label: "Reject out-of-scope resume" },
 				undefined,
 				undefined,
 				outOfScopeCtx,
@@ -376,7 +384,7 @@ test(
 			});
 			const resumedWithChangedModelPoolEntry = await modelPoolTool.execute(
 				"changed-model-pool-resume",
-				{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot." },
+				{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot.", label: "Verify immutable thinking" },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -384,6 +392,7 @@ test(
 			assert.equal(resumedWithChangedModelPoolEntry.details.results[0]?.status, "completed", textOf(resumedWithChangedModelPoolEntry));
 			assert.equal(resumedWithChangedModelPoolEntry.details.results[0]?.runIndex, 4);
 			assert.equal(resumedWithChangedModelPoolEntry.details.results[0]?.requestedThinking, "low");
+			assert.equal(resumedWithChangedModelPoolEntry.details.results[0]?.label, "Verify immutable thinking");
 			assert.match(resumedWithChangedModelPoolEntry.details.results[0]?.output ?? "", /users=4/);
 
 			const mainModel = models.getAvailable().find((candidate) =>

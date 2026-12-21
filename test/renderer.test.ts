@@ -110,7 +110,7 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 		contextPercent: 3.68,
 	};
 	const metrics = "28 tok/s · 97% · 36.8k/1.0M (4%) · 12s";
-	const expected = `✓  explore · model (low) · inspect · ${metrics}`;
+	const expected = `✓  Explore · model (low) · inspect · ${metrics}`;
 	const wide = formatRunSummary(value, 200);
 	assert.equal(wide, expected);
 	assert.equal(formatRunSummary(value, visibleWidth(expected)), expected);
@@ -120,7 +120,7 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 	assert.equal(narrow.split("\n").length, 1);
 	assert.equal(visibleWidth(narrow), narrowWidth);
 	assert.ok(stripTerminalSequences(narrow).endsWith("..."));
-	assert.ok(narrow.startsWith("✓  explore · model (low) · inspect"));
+	assert.ok(narrow.startsWith("✓  Explore · model (low) · inspect"));
 	assert.doesNotMatch(wide, /Agent /);
 
 	const veryNarrow = formatRunSummary(value, 40);
@@ -144,7 +144,7 @@ test("collapsed and expanded summaries keep the task title and model thinking", 
 	value.metrics.executionMs = 90_500;
 	const result = {
 		content: [{ type: "text" as const, text: "" }],
-		details: { mode: "create" as const, results: [value], isError: false },
+		details: { mode: "resume" as const, results: [value], isError: false },
 	};
 	const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
 	const context = { state: {}, invalidate: () => {} };
@@ -154,6 +154,20 @@ test("collapsed and expanded summaries keep the task title and model thinking", 
 		assert.match(rendered, /检查认证模块/);
 		assert.match(rendered, /1m30s/);
 		assert.doesNotMatch(rendered, /k3\.1-pro-low/);
+	}
+});
+
+test("summaries capitalize agent types only for display", () => {
+	const value = run();
+	value.status = "completed";
+	for (const [agentType, title] of [
+		["explore", "Explore"],
+		["coder", "Coder"],
+		["reviewer", "Reviewer"],
+	] as const) {
+		value.agentType = agentType;
+		assert.match(formatRunSummary(value, 140), new RegExp(`^✓  ${title} ·`));
+		assert.equal(value.agentType, agentType);
 	}
 });
 
@@ -177,11 +191,11 @@ test("collapsed and expanded running results advance through the same braille fr
 	for (const expanded of [false, true]) {
 		const value = runningRun();
 		const harness = rendererHarness(value, expanded);
-		assert.match(harness.render(), /⠋  explore/);
+		assert.match(harness.render(), /⠋  Explore/);
 		assert.doesNotMatch(harness.render(), /Agent /);
 		for (const [index, frame] of AGENT_SPINNER_FRAMES.entries()) {
 			const rendered = harness.render();
-			assert.match(rendered, new RegExp(`${frame}  explore`));
+			assert.match(rendered, new RegExp(`${frame}  Explore`));
 			assert.doesNotMatch(rendered, /Agent /);
 			if (expanded) assert.match(rendered, new RegExp(`${frame} read \{\}`));
 			if (index < AGENT_SPINNER_FRAMES.length - 1) t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
@@ -202,13 +216,13 @@ test("repeated partial renders reuse the timer and preserve animation progress",
 	for (let index = 0; index < 3; index++) harness.render();
 	assert.equal(harness.context.state.timer, timer);
 	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS / 2);
-	assert.match(harness.render(), /⠙  explore/);
+	assert.match(harness.render(), /⠙  Explore/);
 	for (let index = 0; index < 3; index++) harness.render();
 	assert.equal(harness.context.state.timer, timer);
 	assert.equal(harness.context.invalidations, 1);
 
 	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
-	assert.match(harness.render(), /⠹  explore/);
+	assert.match(harness.render(), /⠹  Explore/);
 	assert.equal(harness.context.invalidations, 2);
 });
 
@@ -302,8 +316,8 @@ test("agent call titles use the accent theme color", () => {
 		fg: (color: string, text: string) => `[${color}]${text}`,
 		bold: (text: string) => text,
 	} as unknown as Theme;
-	const rendered = renderAgentCall({ resume: "agent-id" }, theme).render(80).join("\n");
-	assert.equal(rendered.trimEnd(), "[accent]Agent resume agent-id");
+	const rendered = renderAgentCall({ resume: "agent-id", label: "继续修复认证问题" }, theme).render(80).join("\n");
+	assert.equal(rendered.trimEnd(), "[accent]Agent resume 继续修复认证问题");
 });
 
 test("model display removes only the provider prefix and keeps the model id", () => {
@@ -346,7 +360,7 @@ test("run list truncates the tree prefix at widths from one to four", () => {
 test("single results use the final tree branch and reserve prefix width", () => {
 	const line = formatRunList([run()], 40);
 	assert.equal(line.split("\n").length, 1);
-	assert.match(line, /^└─ ✗  explore/);
+	assert.match(line, /^└─ ✗  Explore/);
 	assert.doesNotMatch(line, /Agent /);
 	assert.equal(visibleWidth(line), 40);
 	assert.ok(stripTerminalSequences(line).endsWith("..."));
@@ -358,15 +372,15 @@ test("parallel results keep one tree row per subagent at narrow widths", () => {
 	const third = { ...run(), label: "policy" };
 	const wide = formatRunList([first, second, third], 200).split("\n");
 	assert.equal(wide.length, 3);
-	assert.match(wide[0]!, /^├─ ✗  explore/);
-	assert.match(wide[1]!, /^├─ ✗  explore/);
-	assert.match(wide[2]!, /^└─ ✗  explore/);
+	assert.match(wide[0]!, /^├─ ✗  Explore/);
+	assert.match(wide[1]!, /^├─ ✗  Explore/);
+	assert.match(wide[2]!, /^└─ ✗  Explore/);
 	for (const line of wide) assert.doesNotMatch(line, /Agent /);
 
 	const narrow = formatRunList([first, second], 40).split("\n");
 	assert.equal(narrow.length, 2);
-	assert.match(narrow[0]!, /^├─ ✗  explore/);
-	assert.match(narrow[1]!, /^└─ ✗  explore/);
+	assert.match(narrow[0]!, /^├─ ✗  Explore/);
+	assert.match(narrow[1]!, /^└─ ✗  Explore/);
 	for (const line of narrow) {
 		assert.equal(visibleWidth(line), 40);
 		assert.ok(stripTerminalSequences(line).endsWith("..."));
