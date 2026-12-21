@@ -400,6 +400,7 @@ async function executeCreate(
 					record,
 					run,
 					prompt: candidate.task.prompt.trim(),
+					extensions: [...config.subagentExtensions],
 					timeoutSec: config.execution.taskTimeoutSec,
 					onUpdate: (updated) => {
 						results[candidate.index] = updated;
@@ -513,6 +514,7 @@ async function executeResume(
 		record,
 		run,
 		prompt,
+		extensions: [...config.subagentExtensions],
 		...(forkFromSessionFile ? { forkFromSessionFile } : {}),
 		timeoutSec: config.execution.taskTimeoutSec,
 		onUpdate: (updated) => {

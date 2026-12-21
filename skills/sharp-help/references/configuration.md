@@ -1,6 +1,6 @@
 # 配置参考
 
-本文件用于回答 pi-sharp-agents 的配置路径、字段、合并、scope 和自定义 agent 问题。阅读者只需知道扩展已经安装，不需要读取仓库源码或其他帮助文件。
+本文件用于回答 pi-sharp-agents 的配置路径、字段、合并、scope、子进程扩展白名单和自定义 agent 问题。阅读者只需知道扩展已经安装，不需要读取仓库源码或其他帮助文件。
 
 ## 1. 确认实际路径
 
@@ -22,19 +22,19 @@
 <项目>/.pi/sharp-agents/model_pool.toml
 ```
 
-项目级文件只在项目受信任时读取。两个辅助文件 `model-candidates.toml` 和 `model-capabilities.toml` 只有用户级形式，不支持项目级覆盖。
+项目级文件只在项目受信任时读取。两个辅助文件 `model-candidates.toml` 和 `model-capabilities.toml` 只有用户级形式，不支持项目级覆盖。`[subagent]` 只能出现在用户级 `config.toml`；项目级文件只要出现该表，即使表为空，也会使配置加载失败。
 
-手动修改运行配置、模型池或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
+手动修改运行配置、模型池、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
 
 ## 2. 运行配置与辅助文件的边界
 
-扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，以及内置、用户级和受信任项目级的 agent Markdown。`model-candidates.toml` 与 `model-capabilities.toml` 只供 `sharp-write-model-pool` 配置助手读取，扩展运行时代码不会直接读取它们，也不会用它们自动路由或改变 resume。
+扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]` 表仅允许用户级配置。`model-candidates.toml` 与 `model-capabilities.toml` 只供 `sharp-write-model-pool` 配置助手读取，扩展运行时代码不会直接读取它们，也不会用它们自动路由或改变 resume。
 
 辅助文件的变化不会自动改写模型池。用户调整辅助文件后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，再执行 `/reload`。
 
 ## 3. config.toml
 
-用户级配置先应用于默认值，受信任项目级配置再覆盖它显式给出的 `execution` 字段。未给出的字段保留用户级值或内置默认值。`scoped_agents` 只能出现在用户级文件；项目级文件只要含 `scoped_agents` 表，即使表为空，也会使整份配置加载失败。
+用户级配置先应用于默认值，受信任项目级配置再覆盖它显式给出的 `execution` 字段。未给出的字段保留用户级值或内置默认值。`scoped_agents` 和 `subagent` 只能出现在用户级文件；项目级文件只要含其中任一表，即使表为空，也会使整份配置加载失败。
 
 | 字段 | 类型 | 默认值 | 取值与校验 |
 | --- | --- | --- | --- |
@@ -45,6 +45,7 @@
 | `execution.agent_scope` | string | `"user"` | 只能是 `"user"`、`"project"`、`"both"`；控制自定义 agent 的发现层级，内置 agent 始终保留 |
 | `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前是否请求确认；`false` 不绕过项目信任或 `agent_scope` |
 | `scoped_agents.enabled` | string[] | 未设置 | 仅用户级；元素必须是非空字符串，解析时 trim 并去重 |
+| `subagent.extensions` | string[] | `[]` | 仅用户级；支持 npm、git、HTTPS 包源和本地路径，拒绝 `builtin:` 条目；每项必须是已 trim 的非空单行字符串，解析时去重，拒绝换行和 NUL |
 
 `agent_scope` 的三个值含义如下：
 
@@ -74,7 +75,53 @@ confirm_project_agents = true
 [scoped_agents]
 # 省略 enabled 表示全部启用；enabled = [] 表示全部禁用。
 # enabled = ["coder", "explore", "reviewer", "documentalist", "generalist"]
+
+[subagent]
+# 可省略，默认 []；只允许用户级配置。
+# extensions = ["npm:pi-model-calibrate", "./extensions/local.ts"]
 ```
+
+### 子进程扩展白名单
+
+`[subagent].extensions` 沿用用户级 `getAgentDir()/sharp-agents/config.toml`，不新增 `settings.toml`。该表可省略，`extensions` 也可省略，默认值为 `[]`。项目级 `.pi/sharp-agents/config.toml` 只要出现 `[subagent]` 表，即使表为空，也会使配置加载失败，避免仓库扩大子进程的扩展权限。
+
+默认情况下，子进程通过 `--no-extensions` 禁用发现、配置和内置扩展，再显式用 `-e` 加载 Pi 1.10.0 的四个内置扩展：
+
+- `builtin:llama.cpp`
+- `builtin:codemode`
+- `builtin:tool-search`
+- `builtin:mcp`
+
+这些内置扩展始终自动加载，无需写入白名单；`builtin:` 条目会被拒绝。
+
+| 来源 | 示例 | 路径或解析规则 |
+| --- | --- | --- |
+| npm 包源 | `npm:@scope/pi-tools@1.0.0` | 按 Pi 包源规则安装或加载 |
+| git 仓库源 | `git:github.com/example/pi-tools@v1` | 按 Pi 包源规则获取 |
+| HTTPS 源 | `https://github.com/example/pi-tools` | 按 Pi 扩展源规则处理 |
+| 本地路径 | `./extensions/local.ts` | 相对路径以 `config.toml` 所在目录为 base，不以主会话工作目录为 base |
+| home 路径 | `~/extensions/custom.ts` | `~` 路径扩展到用户 home |
+
+完整示例：
+
+```toml
+[subagent]
+extensions = [
+  "npm:pi-model-calibrate",
+  "git:github.com/example/pi-tools@v1",
+  "https://github.com/example/pi-tools",
+  "./extensions/local.ts",
+  "~/extensions/custom.ts",
+]
+```
+
+每个条目必须是字符串。字符串必须已 trim，解析时再去重；空字符串、仅空白、首尾空白、含换行或 NUL 的条目都会使配置校验失败。`builtin:` 条目也会被拒绝，因为四个内置扩展始终自动加载，不通过白名单配置。
+
+新建和 resume 都使用当前已加载的白名单，扩展名单不会冻结到旧 agent record。修改文件本身不会改变当前运行时；先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单只影响后续任务，`/reload` 会取消所有排队和运行中的任务。删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。
+
+未配置白名单时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会在子进程加载。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，但现有 `mcp__*` 子代理工具排除规则不变；加载扩展不等于绕过工具 allowlist。`pi-rewind` 即使显式加入白名单，子进程仍有 `PI_REWIND_DISABLED=1` 作为第二道保险。
+
+白名单扩展会在子进程中执行代码，拥有当前用户的操作系统权限。只添加审查过的来源；白名单不是沙箱。该行为以 Pi 1.10.0 为基线，升级 Pi 后应检查四个内置扩展名称以及 `--no-extensions`、`-e` 的加载语义是否仍然兼容。
 
 ## 4. model_pool.toml
 
@@ -211,6 +258,6 @@ tools: read, grep, find, ls
 - 同名覆盖顺序是内置、用户级、受信任项目级，但 `agent_scope` 决定后两层是否参与发现。
 - 项目级同名覆盖不能扩大前一层工具权限：两层都省略 `tools` 时可以继续省略；两层都显式声明时，项目列表必须是前一层列表的子集；一层省略而另一层显式声明时，拒绝该项目覆盖并保留前层定义。
 - 新的项目级独立类型没有前层定义可比较，仍须通过项目信任、scope 和执行确认。
-- 显式工具列表会排除 `mcp__*`；所有子进程还排除继续委派工具。工具 allowlist 不是操作系统沙箱。
+- 显式工具列表会排除 `mcp__*`；所有子进程还排除继续委派工具。即使内置 MCP 扩展默认加载，`mcp__*` 排除规则仍然不变。工具 allowlist 不是操作系统沙箱。
 
 项目级 agent 默认在每次执行前请求确认。`confirm_project_agents = true` 时，如果当前模式无法显示确认界面，项目 agent 不能执行；设为 `false` 只跳过这次确认，不绕过其他限制。

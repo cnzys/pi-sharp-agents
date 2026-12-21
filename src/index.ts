@@ -15,8 +15,8 @@ import type { AgentRegistry, ConfigSnapshot, ModelPoolEntry } from "./types.ts";
 const EMPTY_REGISTRY: AgentRegistry = { agents: new Map(), diagnostics: [] };
 
 export default function sharpAgents(pi: ExtensionAPI): void {
-	// Only this extension is suppressed. Other extensions, including pi-model-calibrate,
-	// still load normally in the child process.
+	// The child extension set is controlled by the user-level subagent whitelist.
+	// This extension never registers itself or discovered project extensions there.
 	if (process.env[SUBAGENT_ENV] === "1") return;
 
 	let config: ConfigSnapshot | undefined;

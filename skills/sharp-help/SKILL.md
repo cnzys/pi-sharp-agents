@@ -1,6 +1,6 @@
 ---
 name: sharp-help
-description: 提供 pi-sharp-agents 的当前用户帮助，解释 Agent 委派、模型与 agent 选路、resume、配置文件、内置 agent、随包 skill 和斜杠命令；用户询问如何使用、配置、排查或恢复 pi-sharp-agents 时使用。
+description: 提供 pi-sharp-agents 的当前用户帮助，解释 Agent 委派、模型与 agent 选路、resume、配置文件、子进程扩展白名单、内置 agent、随包 skill 和斜杠命令；用户询问如何使用、配置、排查或恢复 pi-sharp-agents 时使用。
 disable-model-invocation: false
 ---
 
@@ -89,19 +89,42 @@ resume 每次只恢复一个已经结束的 agent：
 }
 ```
 
-resume 沿用创建时的 agent 定义快照、工具、模型、thinking 和任务标题，只返回本轮新增结果。它忽略模型池条目和空池回退，但重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、工作目录、项目信任和项目 agent 确认。后续修改模型池不会单独阻止 resume，也不会改写旧快照；配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
+resume 沿用创建时的 agent 定义快照、工具、模型、thinking 和任务标题，只返回本轮新增结果。它忽略模型池条目和空池回退，但重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照，但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
+
+## 子进程扩展白名单
+
+白名单只配置在用户级 `getAgentDir()/sharp-agents/config.toml` 的 `[subagent].extensions`，可省略，默认 `[]`；扩展不新增 `settings.toml`。项目级 `.pi/sharp-agents/config.toml` 只要出现 `[subagent]` 表，即使为空也会报错，避免项目扩大子进程扩展权限。
+
+默认禁用第三方和自动发现的扩展，但 Pi 1.10.0 的 `builtin:llama.cpp`、`builtin:codemode`、`builtin:tool-search`、`builtin:mcp` 始终自动加载，无需写入白名单。子进程先传 `--no-extensions`，再显式用 `-e` 加载这些内置扩展和白名单项。
+
+```toml
+[subagent]
+extensions = [
+  "npm:pi-model-calibrate",
+  "git:github.com/example/pi-tools@v1",
+  "https://github.com/example/pi-tools",
+  "./extensions/local.ts",
+  "~/extensions/custom.ts",
+]
+```
+
+白名单项支持 `npm:包源`、`git:仓库源`、`https://` 源和本地路径，不支持 `builtin:` 条目；`builtin:` 会被拒绝。字符串必须已 trim，解析时去重；空值、首尾空白、换行或 NUL 会使配置校验失败。相对路径以 `config.toml` 所在目录为 base，`~` 路径扩展到用户 home。
+
+未配置时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会加载；模型、provider 或工具依赖扩展时必须显式加入白名单。内置 MCP 仍保留，但 `mcp__*` 子代理工具排除规则不变。`pi-rewind` 即使加入白名单，子进程仍有 `PI_REWIND_DISABLED=1` 作为第二道保险。
+
+修改白名单后，先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单影响后续新建和 resume，不会冻结到旧 agent record；`/reload` 会取消排队和运行中的任务。该行为以 Pi 1.10.0 为基线，升级 Pi 后需核对内置扩展名称和 `--no-extensions`、`-e` 语义。
 
 ## 命令与配置入口
 
 | 命令 | 用途 |
 | --- | --- |
-| `/agents` | 在对话中添加一次性诊断，显示配置路径、agent 来源与启停状态、模型候选、scope、运行数量、持久 agent ID 和子会话位置；不是常驻面板 |
+| `/agents` | 在对话中添加一次性诊断，显示配置路径、agent 来源与启停状态、模型候选、scope、子进程扩展白名单、运行数量、持久 agent ID 和子会话位置；不是常驻面板 |
 | `/scoped-agents` | 在交互式 TUI 中编辑用户级 `scoped_agents.enabled`；单独保存只写磁盘，不取消任务，执行 `/reload` 后新名单才影响当前会话的新建与 resume |
 | `/scoped-models` | Pi 内置命令，交互调整当前模型 scope；扩展在生成候选和执行校验时使用该 scope |
-| `/reload` | 重新加载扩展及配置快照；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |
+| `/reload` | 重新加载扩展、运行配置、模型池和子进程扩展白名单；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |
 | `/skill:sharp-write-model-pool` | 全量重建用户级模型池；不能在自动选路中代替用户触发 |
 | `/skill:sharp-help` | 显式加载本帮助 |
 
 需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从完整运行时候选中全量重建；它不是增量追加命令。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。
 
-所有路径、运行配置字段、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及四个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。
+所有路径、运行配置字段、子进程扩展白名单、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及四个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。

@@ -11,3 +11,17 @@ confirm_project_agents = true
 # Use enabled = [] to disable all types, or list the enabled types explicitly.
 [scoped_agents]
 # enabled = ["coder", "explore", "reviewer", "documentalist", "generalist"]
+
+# User-level only. Subagents load no discovered/configured extensions by default.
+# Pi's built-in llama.cpp, codemode, tool-search, and MCP extensions load automatically;
+# do not add builtin: entries here. Only local paths and npm:/git:/https:// package sources are accepted.
+# Relative local paths resolve from this config.toml's directory; ~ expands home.
+[subagent]
+extensions = []
+# extensions = [
+#   "./extensions/my-extension.ts",
+#   "~/agent-extensions/my-extension.ts",
+#   "npm:@scope/pi-extension",
+#   "git:github.com/owner/pi-extension",
+#   "https://github.com/owner/pi-extension",
+# ]

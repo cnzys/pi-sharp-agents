@@ -57,6 +57,7 @@ function configAt(cwd: string, scopedAgents?: string[]): ConfigSnapshot {
 	return {
 		version: 1,
 		execution: { maxTasksPerCall: 8, maxConcurrency: 4, taskTimeoutSec: 900, agentScope: "user", confirmProjectAgents: true },
+		subagentExtensions: [],
 		...(scopedAgents !== undefined ? { scopedAgents } : {}),
 		paths: getConfigPaths(cwd, path.join(cwd, "agent")),
 	};

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { getConfigPaths } from "../src/config.ts";
+import { getConfigPaths, loadConfiguration } from "../src/config.ts";
 import { PiProcessExecutor } from "../src/process-executor.ts";
 import { createRun } from "../src/run-record.ts";
 import { SessionStore } from "../src/session-store.ts";
@@ -28,6 +28,11 @@ test(
 			fs.mkdirSync(cwd, { recursive: true });
 			const fixturePath = fileURLToPath(new URL("./fixtures/faux-provider.ts", import.meta.url));
 			fs.writeFileSync(path.join(agentDir, "settings.json"), `${JSON.stringify({ extensions: [fixturePath] })}\n`);
+			const paths = getConfigPaths(cwd, agentDir);
+			fs.mkdirSync(path.dirname(paths.userConfig), { recursive: true });
+			fs.writeFileSync(paths.userConfig, `[subagent]\nextensions = [${JSON.stringify(fixturePath)}]\n`);
+			const config = loadConfiguration(cwd, { agentDir }).snapshot;
+			assert.ok(config);
 			process.env.PI_CODING_AGENT_DIR = agentDir;
 			delete process.env.PI_SHARP_AGENTS_SUBAGENT;
 			const packageEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
@@ -42,7 +47,7 @@ test(
 				filePath: "built-in",
 				ignoredDirectives: [],
 			};
-			const store = new SessionStore(getConfigPaths(cwd, agentDir).storageRoot);
+			const store = new SessionStore(config.paths.storageRoot);
 			const record = store.createRecord({
 				parentSessionId: "cancel-parent",
 				label: "slow-task",
@@ -57,7 +62,7 @@ test(
 			const executor = new PiProcessExecutor();
 			const controller = new AbortController();
 			const pending = executor.execute(
-				{ record, run, prompt: run.prompt, timeoutSec: 30 },
+				{ record, run, prompt: run.prompt, extensions: config.subagentExtensions, timeoutSec: 30 },
 				controller.signal,
 			);
 			const deadline = Date.now() + 10_000;

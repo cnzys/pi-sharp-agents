@@ -12,7 +12,7 @@
 | `documentalist` | 撰写、修改、重构、审校和整理技术文档、使用手册、架构说明与知识材料；不执行命令，不修改源代码、测试或运行配置 | `read`、`edit`、`write`、`grep`、`find`、`ls` |
 | `generalist` | 处理当前专业类型均不适合的通用任务 | 未声明 `tools`，沿用子进程 Pi 的 `defaultTools`；Pi 默认是 `read`、`bash`、`edit`、`write`，用户或项目设置可以改变实际默认工具 |
 
-所有子进程都会排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 和 `mcp__*`，不得通过 shell 启动新 Pi 会话绕过禁止继续委派的限制。显式工具列表控制工具暴露，但不构成操作系统沙箱。
+所有子进程都会排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 和 `mcp__*`，不得通过 shell 启动新 Pi 会话绕过禁止继续委派的限制。内置 MCP 扩展默认仍会加载，但它提供的 `mcp__*` 工具仍被子进程排除。显式工具列表控制工具暴露，但不构成操作系统沙箱。
 
 修改任务通常先由 `explore` 调查，再由 `coder` 或 `documentalist` 实现，最后由 `reviewer` 独立收尾。纯读取和调研不追加实现或评审。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
 

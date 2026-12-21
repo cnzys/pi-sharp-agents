@@ -79,12 +79,12 @@ export function formatRunSummary(run: AgentRun, width = 100, now = Date.now()): 
 		failed: "✗",
 		aborted: "■",
 	};
-	const title = `Agent ${icons[run.status]}  ${run.agentType} · ${runLabel(run)}`;
+	const title = `Agent ${icons[run.status]}  ${run.agentType}`;
 	const model = run.effectiveModel ?? run.requestedModel;
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
 	const execution = formatModelThinking(model, thinking);
 	const metrics = formatRunMetrics(run, now);
-	return truncateToWidth(`${title} · ${execution} · ${metrics}`, width);
+	return truncateToWidth(`${title} · ${execution} · ${runLabel(run)} · ${metrics}`, width);
 }
 
 function prefixTreeItem(summary: string, last: boolean): string {
@@ -95,8 +95,9 @@ function prefixTreeItem(summary: string, last: boolean): string {
 }
 
 export function formatRunList(runs: AgentRun[], width = 100, now = Date.now()): string {
-	if (runs.length <= 1) return runs[0] ? formatRunSummary(runs[0], width, now) : "";
-	const itemWidth = Math.max(1, width - 3);
+	if (runs.length === 0 || width <= 0) return "";
+	if (width <= 3) return truncateToWidth("└─ ", width, "");
+	const itemWidth = width - 3;
 	return runs
 		.map((run, index) => prefixTreeItem(formatRunSummary(run, itemWidth, now), index === runs.length - 1))
 		.join("\n");

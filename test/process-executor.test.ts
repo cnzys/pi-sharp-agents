@@ -6,7 +6,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, test } from "node:test";
 import type { Usage } from "@earendil-works/pi-ai";
-import { CHILD_EXCLUDED_TOOLS, NESTED_DELEGATION_TOOLS, REWIND_DISABLED_ENV } from "../src/constants.ts";
+import { BUILTIN_SUBAGENT_EXTENSIONS, CHILD_EXCLUDED_TOOLS, NESTED_DELEGATION_TOOLS, REWIND_DISABLED_ENV } from "../src/constants.ts";
 import {
 	PiProcessExecutor,
 	type PiProcessExecutorOptions,
@@ -57,7 +57,7 @@ interface Fixture {
 	writeSession: () => string;
 }
 
-function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: string[]; prompt?: string } = {}): Fixture {
+function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: string[]; prompt?: string; extensions?: string[] } = {}): Fixture {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-agents-executor-"));
 	directories.push(root);
 	const id = options.id ?? "agent-1";
@@ -110,6 +110,7 @@ function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: str
 		record,
 		run,
 		prompt: run.prompt,
+		extensions: options.extensions ?? [],
 		timeoutSec: 30,
 		...(kind === "resume" ? { forkFromSessionFile: path.join(root, "source.jsonl") } : {}),
 	};
@@ -214,14 +215,18 @@ test("create uses the persistent snapshot and exact invocation, with prompt on s
 	assert.equal(calls.length, 1);
 	const call = calls[0]!;
 	assert.equal(call.command, "current-pi");
-	assert.deepEqual(call.args.slice(0, 3), ["--mode", "json", "-p"]);
-	assert.deepEqual(call.args.slice(3, 7), ["--session-dir", current.record.sessionDir, "--session-id", current.record.id]);
-	assert.deepEqual(call.args.slice(7, 11), ["--model", "provider/model", "--thinking", "low"]);
-	assert.deepEqual(call.args.slice(11, 13), ["--tools", "read,grep"]);
+	assert.equal(call.args[0], "--no-extensions");
+	assert.deepEqual(call.args.slice(1, 4), ["--mode", "json", "-p"]);
+	assert.deepEqual(call.args.slice(4, 8), ["--session-dir", current.record.sessionDir, "--session-id", current.record.id]);
+	assert.deepEqual(call.args.slice(8, 12), ["--model", "provider/model", "--thinking", "low"]);
+	assert.deepEqual(call.args.slice(20, 22), ["--tools", "read,grep"]);
+	assert.deepEqual(
+		call.args.filter((_arg, index) => call.args[index - 1] === "-e"),
+		[...BUILTIN_SUBAGENT_EXTENSIONS],
+	);
 	assert.equal(call.args.includes("--fork"), false);
 	assert.equal(call.args.includes("--approve"), false);
 	assert.equal(call.args.includes("--agent-dir"), false);
-	assert.equal(call.args.includes("--no-extensions"), false);
 	assert.equal(call.args.includes(current.request.prompt), false);
 	assert.equal(call.args.includes("--"), false);
 	assert.equal(call.args[call.args.indexOf("--append-system-prompt") + 1], current.record.snapshotPath);
@@ -245,7 +250,25 @@ test("create uses the persistent snapshot and exact invocation, with prompt on s
 	assert.equal(fs.readFileSync(run.diagnosticPath!, "utf8").includes('"message_end"'), true);
 });
 
-test("a trusted project snapshot adds approve without replacing normal resource discovery", async () => {
+test("explicit extension whitelist entries follow built-ins and duplicates are removed", async () => {
+	const localExtension = path.join(os.tmpdir(), "extension with space.ts");
+	const current = fixture({ extensions: [localExtension, "npm:@scope/pi-extension", localExtension] });
+	const { executor, children, calls } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	complete(children[0]!, [{ type: "message_end", message: assistant("done") }]);
+	current.writeSession();
+	await pending;
+	const args = calls[0]!.args;
+	assert.deepEqual(
+		args.filter((_arg, index) => args[index - 1] === "-e"),
+		[...BUILTIN_SUBAGENT_EXTENSIONS, localExtension, "npm:@scope/pi-extension"],
+	);
+	assert.equal(args[0], "--no-extensions");
+	assert.equal(args[args.indexOf("--exclude-tools") + 1], CHILD_EXCLUDED_TOOLS.join(","));
+});
+
+test("a trusted project snapshot adds approve while keeping the extension allowlist", async () => {
 	const current = fixture();
 	current.record.projectTrusted = true;
 	const { executor, children, calls } = harness();
@@ -256,7 +279,7 @@ test("a trusted project snapshot adds approve without replacing normal resource 
 	const args = calls[0]!.args;
 	assert.equal(args.includes("--approve"), true);
 	assert.equal(args.includes("--agent-dir"), false);
-	assert.equal(args.includes("--no-extensions"), false);
+	assert.equal(args[0], "--no-extensions");
 });
 
 test("resume forks into a new session ID without passing the prompt as an argument", async () => {
@@ -269,7 +292,7 @@ test("resume forks into a new session ID without passing the prompt as an argume
 	const run = await pending;
 	const args = calls[0]!.args;
 
-	assert.deepEqual(args.slice(11, 13), ["--fork", current.request.forkFromSessionFile]);
+	assert.deepEqual(args.slice(20, 22), ["--fork", current.request.forkFromSessionFile]);
 	assert.equal(args[args.indexOf("--session-id") + 1], "agent-new");
 	assert.equal(args.some((arg) => arg.includes("continue exactly")), false);
 	assert.equal(children[0]!.input, "continue exactly");

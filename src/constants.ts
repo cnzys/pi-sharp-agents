@@ -14,6 +14,14 @@ export const OUTPUT_MAX_LINES = 2000;
 export const STREAM_UPDATE_INTERVAL_MS = 80;
 export const PROCESS_KILL_GRACE_MS = 5000;
 
+/** Pi 1.10.0 built-ins that remain available to every subagent. */
+export const BUILTIN_SUBAGENT_EXTENSIONS = [
+	"builtin:llama.cpp",
+	"builtin:codemode",
+	"builtin:tool-search",
+	"builtin:mcp",
+] as const;
+
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export const TASK_DIFFICULTIES = ["L0", "L1", "L2", "L3"] as const;
 

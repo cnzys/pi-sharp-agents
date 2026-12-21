@@ -7,6 +7,7 @@ import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { calculateContextTokens, estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
+	BUILTIN_SUBAGENT_EXTENSIONS,
 	CHILD_EXCLUDED_TOOLS,
 	REWIND_DISABLED_ENV,
 	PROCESS_KILL_GRACE_MS,
@@ -389,6 +390,7 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 function buildArguments(request: ExecutionRequest): string[] {
 	const { record } = request;
 	const args = [
+		"--no-extensions",
 		"--mode",
 		"json",
 		"-p",
@@ -401,6 +403,9 @@ function buildArguments(request: ExecutionRequest): string[] {
 		"--thinking",
 		record.requestedThinking,
 	];
+	// Pi's --no-extensions also disables built-ins, so restore only the fixed set and approved sources.
+	const extensions = new Set([...BUILTIN_SUBAGENT_EXTENSIONS, ...request.extensions]);
+	for (const extension of extensions) args.push("-e", extension);
 	if (record.projectTrusted === true) args.push("--approve");
 	if (request.forkFromSessionFile) args.push("--fork", request.forkFromSessionFile);
 	if (record.agentSnapshot.tools !== undefined) args.push("--tools", record.agentSnapshot.tools.join(","));

@@ -118,6 +118,10 @@ label = "model-a-low"
 			const extensionPath = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 			fs.writeFileSync(path.join(agentDir, "settings.json"), `${JSON.stringify({ extensions: [fixturePath] })}\n`);
 			fs.writeFileSync(
+				path.join(agentDir, "sharp-agents", "config.toml"),
+				`[subagent]\nextensions = [${JSON.stringify(fixturePath)}]\n`,
+			);
+			fs.writeFileSync(
 				path.join(agentDir, "agents", "marker.md"),
 				"---\nname: marker\ndescription: E2E marker agent\n---\n\nUNIQUE_AGENT_ADDENDUM\n",
 			);

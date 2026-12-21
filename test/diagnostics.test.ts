@@ -20,6 +20,7 @@ function validConfig(): ConfigSnapshot {
 	return {
 		version: 1,
 		execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+		subagentExtensions: [],
 		paths: {
 			userConfig: "user-config", projectConfig: "project-config",
 			userModelPool: "user-model-pool", projectModelPool: "project-model-pool",
@@ -40,8 +41,10 @@ test("diagnostics identify base runtime models, missing configuration and orphan
 		scopedModels: [{ model: configured }, { model: missing }, { model: unsupported }],
 		isProjectTrusted: () => false,
 	} as unknown as ExtensionCommandContext;
+	const config = validConfig();
+	config.subagentExtensions = ["npm:user-approved", "/extensions/local.ts"];
 	const state: DiagnosticsState = {
-		config: validConfig(),
+		config,
 		registry: { agents: new Map(), diagnostics: [] },
 		modelPoolEntries: {
 			"configured-low": modelPoolEntry("p/configured", "low"),
@@ -53,6 +56,7 @@ test("diagnostics identify base runtime models, missing configuration and orphan
 		records: [], recordDiagnostics: [], activeCount: 0, queuedCount: 0,
 	};
 	const text = formatAgentDiagnostics(ctx, state);
+	assert.match(text, /subagent extensions: npm:user-approved, \/extensions\/local\.ts/);
 	assert.match(text, /Available model \+ thinking combinations/);
 	assert.match(text, /model=p\/configured \| thinking=low \| source=configured \| difficulty=L1 \| label=configured-low/);
 	assert.match(text, /missing model pool configuration[\s\S]*- p\/org\/missing/);
@@ -80,6 +84,7 @@ test("diagnostics identify the main Agent fallback without reporting it as missi
 		modelPoolEntries: {}, records: [], recordDiagnostics: [], activeCount: 0, queuedCount: 0,
 	};
 	const text = formatAgentDiagnostics(ctx, state);
+	assert.match(text, /subagent extensions: \(none; Pi built-ins are always loaded\)/);
 	assert.match(text, /model=p\/main \| thinking=high \| source=main-agent-fallback \| label=main-high/);
 	assert.match(text, /modalities=text,image/);
 	assert.doesNotMatch(text, /source=main-agent-fallback[^\n]*difficulty=/);

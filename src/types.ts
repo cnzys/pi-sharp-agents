@@ -48,6 +48,8 @@ export interface ConfigSnapshot {
 	execution: ExecutionConfig;
 	/** Undefined means every discovered agent is enabled. An empty array disables all. */
 	scopedAgents?: string[];
+	/** User-approved extension sources for subagent processes; built-ins are added by the executor. */
+	subagentExtensions: string[];
 	paths: ConfigPaths;
 }
 
@@ -234,6 +236,8 @@ export interface ExecutionRequest {
 	record: AgentRecord;
 	run: AgentRun;
 	prompt: string;
+	/** Current ConfigSnapshot whitelist, never persisted on the agent record. */
+	extensions: string[];
 	forkFromSessionFile?: string;
 	timeoutSec: number;
 	onUpdate?: (run: AgentRun) => void;

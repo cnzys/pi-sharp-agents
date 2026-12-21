@@ -39,6 +39,7 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 			`storage: ${config.paths.storageRoot}`,
 			`execution: maxTasks=${config.execution.maxTasksPerCall}, concurrency=${config.execution.maxConcurrency}, timeout=${config.execution.taskTimeoutSec}s, agentScope=${config.execution.agentScope}`,
 			`scoped models: ${ctx.scopedModels.length === 0 ? "all available models" : ctx.scopedModels.map((entry) => modelKey(entry.model)).join(", ")}`,
+			`subagent extensions: ${config.subagentExtensions.length > 0 ? config.subagentExtensions.join(", ") : "(none; Pi built-ins are always loaded)"}`,
 			`running: ${state.activeCount}; queued: ${state.queuedCount}`,
 			"",
 		);

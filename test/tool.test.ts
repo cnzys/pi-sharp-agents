@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { AgentRun, AgentToolInput, ConfigSnapshot, ModelPoolEntry } from "../src/types.ts";
+import type { AgentRun, AgentToolInput, ConfigSnapshot, ExecutionRequest, ModelPoolEntry } from "../src/types.ts";
 import { SUBAGENT_ENV } from "../src/constants.ts";
 import { createAgentTool, type AgentToolRuntime } from "../src/tool.ts";
 import { RecordStore } from "../src/record-store.ts";
@@ -60,8 +60,9 @@ test("Agent tool does not execute the manager after a configuration error", asyn
 		const config = {
 			version: 1,
 			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
 			paths: {},
-		} as ConfigSnapshot;
+		} as unknown as ConfigSnapshot;
 		let managerCalls = 0;
 		const runtime = {
 			getConfig: () => config,
@@ -108,8 +109,9 @@ test("Agent tool preserves visible resume metadata after a configuration error",
 		const config = {
 			version: 1,
 			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
 			paths: {},
-		} as ConfigSnapshot;
+		} as unknown as ConfigSnapshot;
 		const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
 		const record = records.sessions.createRecord({
 			id: "agent-visible",
@@ -176,6 +178,92 @@ test("Agent tool preserves visible resume metadata after a configuration error",
 	}
 });
 
+test("Agent tool uses the current extension whitelist for create and resume without freezing it on records", async (t) => {
+	const previousMarker = process.env[SUBAGENT_ENV];
+	delete process.env[SUBAGENT_ENV];
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-tool-extensions-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	try {
+		const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+		let config = {
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: ["npm:create-approved"],
+			paths: {},
+		} as unknown as ConfigSnapshot;
+		const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+		const requests: ExecutionRequest[] = [];
+		const runtime = {
+			pi: { appendEntry: () => {} },
+			records,
+			manager: {
+				isAgentBusy: () => false,
+				runBatch: async (batch: ExecutionRequest[]) => {
+					requests.push(...batch);
+					for (const request of batch) {
+						request.run.status = "completed";
+						request.record.runCount += 1;
+						request.record.runs.push(request.run);
+						if (request.run.kind === "create") {
+							request.record.sessionFile = path.join(root, `${request.record.id}.jsonl`);
+							fs.writeFileSync(request.record.sessionFile, "{}\\n");
+						}
+						records.save(request.record);
+					}
+					return batch.map((request) => request.run);
+				},
+			},
+			getConfig: () => config,
+			getConfigError: () => undefined,
+			getRegistry: () => ({ agents: new Map([["coder", {
+				name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
+			}]]), diagnostics: [] }),
+			getModelPoolEntries: () => ({
+				"runtime-model-low": {
+					model: "p/runtime-model", thinking: "low", difficulty: "L0", label: "runtime-model-low",
+					signatureCapabilities: [], modalities: ["text"],
+				} satisfies ModelPoolEntry,
+			}),
+		} as unknown as AgentToolRuntime;
+		const ctx = {
+			cwd: root,
+			sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+			modelRegistry: { getAvailable: () => [model] },
+			model,
+			thinkingLevel: "low",
+			scopedModels: [],
+			isProjectTrusted: () => false,
+		} as unknown as ExtensionToolContext;
+		const tool = createAgentTool(runtime);
+		const created = await tool.execute(
+			"create-with-whitelist",
+			{ subagent_arr: [{ label: "Create", agent_type: "coder", prompt: "create", model: "p/runtime-model", thinking: "low" }] },
+			undefined,
+			undefined,
+			ctx,
+		);
+		assert.equal(created.details.results[0]?.status, "completed");
+		const agentId = created.details.results[0]!.agentId;
+		assert.deepEqual(requests[0]?.extensions, ["npm:create-approved"]);
+		assert.equal("extensions" in records.get(agentId)!, false);
+		assert.equal("subagentExtensions" in records.get(agentId)!, false);
+
+		config = { ...config, subagentExtensions: ["npm:resume-approved"] };
+		const resumed = await tool.execute(
+			"resume-with-current-whitelist",
+			{ resume: agentId, prompt: "resume" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		assert.equal(resumed.details.results[0]?.status, "completed");
+		assert.deepEqual(requests[1]?.extensions, ["npm:resume-approved"]);
+	} finally {
+		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
+		else process.env[SUBAGENT_ENV] = previousMarker;
+	}
+});
+
 test("Agent tool rejects an unconfigured main combination when model_pool is nonempty", async () => {
 	const previousMarker = process.env[SUBAGENT_ENV];
 	delete process.env[SUBAGENT_ENV];
@@ -184,8 +272,9 @@ test("Agent tool rejects an unconfigured main combination when model_pool is non
 		const config = {
 			version: 1,
 			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
 			paths: {},
-		} as ConfigSnapshot;
+		} as unknown as ConfigSnapshot;
 		const runtime = {
 			getConfig: () => config,
 			getConfigError: () => undefined,
@@ -248,8 +337,9 @@ test("Agent tool requires a non-empty task title for every new task", async () =
 		const config = {
 			version: 1,
 			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
 			paths: {},
-		} as ConfigSnapshot;
+		} as unknown as ConfigSnapshot;
 		let managerCalls = 0;
 		const runtime = {
 			getConfig: () => config,
@@ -284,8 +374,9 @@ test("Agent tool accepts distinct task titles that share one model and thinking 
 		const config = {
 			version: 1,
 			execution: { maxTasksPerCall: 8, maxConcurrency: 2, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
 			paths: {},
-		} as ConfigSnapshot;
+		} as unknown as ConfigSnapshot;
 		const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
 		let managerCalls = 0;
 		const runtime = {

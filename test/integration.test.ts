@@ -12,13 +12,13 @@ import {
 	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import { discoverAgents } from "../src/agents.ts";
-import { getConfigPaths } from "../src/config.ts";
+import { getConfigPaths, loadConfiguration } from "../src/config.ts";
 import { ExecutionManager } from "../src/execution-manager.ts";
 import { PiProcessExecutor } from "../src/process-executor.ts";
 import { RecordStore } from "../src/record-store.ts";
 import { SessionStore } from "../src/session-store.ts";
 import { createAgentTool } from "../src/tool.ts";
-import type { ConfigSnapshot, ModelPoolEntry } from "../src/types.ts";
+import type { ModelPoolEntry } from "../src/types.ts";
 import { faux } from "./fixtures/faux-provider.ts";
 
 const RUN_REAL_PI = process.env.SHARP_AGENTS_REAL_PI_TESTS !== "0";
@@ -46,6 +46,12 @@ test(
 			const calibratePath = fileURLToPath(new URL("./fixtures/model-calibrate.ts", import.meta.url));
 			const extensions = [fixturePath, calibratePath];
 			fs.writeFileSync(path.join(agentDir, "settings.json"), `${JSON.stringify({ extensions }, null, 2)}\n`);
+			const paths = getConfigPaths(cwd, agentDir);
+			fs.mkdirSync(path.dirname(paths.userConfig), { recursive: true });
+			const writeSubagentConfig = (allowed: string[]) => {
+				fs.writeFileSync(paths.userConfig, `[subagent]\nextensions = [${allowed.map((entry) => JSON.stringify(entry)).join(", ")}]\n`);
+			};
+			writeSubagentConfig(extensions);
 			fs.mkdirSync(path.join(agentDir, "agents"), { recursive: true });
 			fs.writeFileSync(
 				path.join(agentDir, "agents", "marker.md"),
@@ -72,18 +78,9 @@ test(
 			await models.refresh({ allowNetwork: false });
 			assert.ok(models.getAvailable().some((model) => model.provider === "sharp-test" && model.id === "model-a"));
 
-			const paths = getConfigPaths(cwd, agentDir);
-			const config: ConfigSnapshot = {
-				version: 1,
-				execution: {
-					maxTasksPerCall: 8,
-					maxConcurrency: 2,
-					taskTimeoutSec: 30,
-					agentScope: "user",
-					confirmProjectAgents: true,
-				},
-				paths,
-			};
+			let config = loadConfiguration(cwd, { agentDir }).snapshot;
+			assert.ok(config);
+			assert.deepEqual(config.subagentExtensions, extensions);
 			const registry = discoverAgents(config, { projectTrusted: false });
 			const configuredModelPoolEntries: Record<string, ModelPoolEntry> = {
 				"model-a-low": {
@@ -153,6 +150,10 @@ test(
 			assert.ok(persistedRecord?.sessionFile && fs.existsSync(persistedRecord.sessionFile));
 
 			fs.writeFileSync(calibrationFile, "SUBAGENT_CALIBRATION_V2\n");
+			writeSubagentConfig([fixturePath]);
+			config = loadConfiguration(cwd, { agentDir }).snapshot;
+			assert.ok(config);
+			assert.deepEqual(config.subagentExtensions, [fixturePath]);
 			fs.writeFileSync(
 				path.join(agentDir, "agents", "marker.md"),
 				"---\nname: marker\ndescription: changed marker agent\ntools: read\n---\n\nCHANGED_AGENT_DEFINITION\n",
@@ -197,10 +198,12 @@ test(
 			assert.doesNotMatch(resumeRun?.output ?? "", /users=1/);
 			assert.match(resumeRun?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
 			assert.doesNotMatch(resumeRun?.output ?? "", /MAIN_CALIBRATION/);
-			assert.match(resumeRun?.output ?? "", /SUBAGENT_CALIBRATION_V2/);
-			assert.doesNotMatch(resumeRun?.output ?? "", /SUBAGENT_CALIBRATION_V1/);
+			assert.doesNotMatch(resumeRun?.output ?? "", /SUBAGENT_CALIBRATION/);
 			assert.ok(resumed.usage && resumed.usage.output > 0);
 
+			writeSubagentConfig(extensions);
+			config = loadConfiguration(cwd, { agentDir }).snapshot;
+			assert.ok(config);
 			fs.writeFileSync(calibrationFile, "  \n");
 			const third = await resumedTool.execute(
 				"third-resume-call",

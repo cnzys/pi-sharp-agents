@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parse } from "smol-toml";
@@ -99,15 +100,56 @@ function parseScopedAgents(value: unknown, filePath: string): string[] {
 	return enabled;
 }
 
+function isNonLocalExtensionSource(source: string): boolean {
+	return source.startsWith("npm:") || source.startsWith("git:") || source.startsWith("https://");
+}
+
+function resolveExtensionSource(source: string, configDir: string): string {
+	if (isNonLocalExtensionSource(source)) return source;
+	if (source === "~") return os.homedir();
+	if (source.startsWith("~/") || source.startsWith("~\\")) {
+		return path.resolve(os.homedir(), source.slice(2));
+	}
+	return path.resolve(configDir, source);
+}
+
+function parseSubagentExtensions(value: unknown, filePath: string): string[] {
+	if (!Array.isArray(value)) {
+		throw new Error(`${filePath}: subagent.extensions must be an array of non-empty, trimmed strings`);
+	}
+	const configDir = path.dirname(filePath);
+	const extensions: string[] = [];
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (typeof item !== "string" || item.trim().length === 0 || item !== item.trim() || /[\r\n\0]/.test(item)) {
+			throw new Error(`${filePath}: subagent.extensions must contain only non-empty, trimmed, single-line strings`);
+		}
+		if (item.startsWith("builtin:")) {
+			throw new Error(`${filePath}: Pi built-in extensions load automatically; remove builtin: entries from subagent.extensions`);
+		}
+		const extension = resolveExtensionSource(item, configDir);
+		if (!seen.has(extension)) {
+			seen.add(extension);
+			extensions.push(extension);
+		}
+	}
+	return extensions;
+}
+
 function applyConfig(
 	execution: ExecutionConfig,
 	table: Record<string, unknown>,
 	filePath: string,
-): { scopedAgents: string[]; hasScopedAgents: true } | { hasScopedAgents: false } {
+): {
+	scopedAgents?: string[];
+	hasScopedAgents: boolean;
+	subagentExtensions?: string[];
+} {
 	validateConfigVersion(table, filePath);
 
 	let hasScopedAgents = false;
 	let scopedAgents: string[] | undefined;
+	let subagentExtensions: string[] | undefined;
 	if (hasOwn(table, "scoped_agents")) {
 		if (!isTable(table.scoped_agents)) {
 			throw new Error(`${filePath}: scoped_agents must be a table`);
@@ -115,6 +157,15 @@ function applyConfig(
 		if (hasOwn(table.scoped_agents, "enabled")) {
 			scopedAgents = parseScopedAgents(table.scoped_agents.enabled, filePath);
 			hasScopedAgents = true;
+		}
+	}
+
+	if (hasOwn(table, "subagent")) {
+		if (!isTable(table.subagent)) {
+			throw new Error(`${filePath}: subagent must be a table`);
+		}
+		if (hasOwn(table.subagent, "extensions")) {
+			subagentExtensions = parseSubagentExtensions(table.subagent.extensions, filePath);
 		}
 	}
 
@@ -155,9 +206,11 @@ function applyConfig(
 		}
 	}
 
-	return hasScopedAgents && scopedAgents !== undefined
-		? { scopedAgents, hasScopedAgents: true }
-		: { hasScopedAgents: false };
+	return {
+		...(hasScopedAgents && scopedAgents !== undefined ? { scopedAgents } : {}),
+		hasScopedAgents,
+		...(subagentExtensions !== undefined ? { subagentExtensions } : {}),
+	};
 }
 
 /** Only remove the first provider prefix; modelId may itself contain slashes and hyphens. */
@@ -270,11 +323,13 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 			confirmProjectAgents: true,
 		};
 		let scopedAgents: string[] | undefined;
+		let subagentExtensions: string[] | undefined;
 
 		const userConfig = readToml(paths.userConfig);
 		if (userConfig) {
-			const scoped = applyConfig(execution, userConfig, paths.userConfig);
-			if (scoped.hasScopedAgents) scopedAgents = scoped.scopedAgents;
+			const applied = applyConfig(execution, userConfig, paths.userConfig);
+			if (applied.hasScopedAgents) scopedAgents = applied.scopedAgents;
+			if (applied.subagentExtensions !== undefined) subagentExtensions = applied.subagentExtensions;
 		}
 
 		let projectConfig: Record<string, unknown> | undefined;
@@ -283,6 +338,9 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 			if (projectConfig) {
 				if (hasOwn(projectConfig, "scoped_agents")) {
 					throw new Error(`${paths.projectConfig}: project-level scoped_agents is not allowed`);
+				}
+				if (hasOwn(projectConfig, "subagent")) {
+					throw new Error(`${paths.projectConfig}: project-level subagent is not allowed`);
 				}
 				applyConfig(execution, projectConfig, paths.projectConfig);
 			}
@@ -304,6 +362,7 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 		const snapshot: ConfigSnapshot = {
 			version: CONFIG_VERSION,
 			execution,
+			subagentExtensions: subagentExtensions ?? [],
 			paths,
 			...(scopedAgents !== undefined ? { scopedAgents } : {}),
 		};

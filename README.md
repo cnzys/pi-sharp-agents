@@ -13,7 +13,8 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
 - 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-review-standard` 代码、文档与混合改动评审 skill、`sharp-write-model-pool` 模型池配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。
-- 子进程沿用正常扩展发现机制，兼容可选的 pi-model-calibrate。
+- 子进程默认禁用第三方和自动发现的扩展，Pi 1.10.0 的四个内置扩展始终自动加载；可通过用户级 `[subagent].extensions` 白名单按需补充本地路径或包源。新建和 resume 都使用当前白名单，修改后执行 `/reload` 才会影响后续任务。
+- 自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会默认继承；模型、provider 或工具依赖扩展时，必须显式加入白名单。
 
 本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或底部运行时面板。
 
@@ -26,6 +27,23 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 `SKILL.md`、`.doc/` 下的 Markdown 文档、`README.md`，以及其他以文档内容为交付物的撰写、修改、重构或审校任务，都必须委派 `documentalist`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。`coder` 只负责源代码、测试和运行配置；混合任务拆分给 `coder` 与 `documentalist`，纯文档任务不创建 `coder`。只读文档审校仍使用 `documentalist`，但没有文件修改时不追加实现或评审环节。
 
 同一独立任务的后续零碎探索、同角色改动和复审，优先 resume 对应的原 subagent，以保留独立上下文；全新独立任务才新建相应 subagent。`reviewer` 发现问题后，主 Agent resume 原实现 agent 修复，再 resume 原 `reviewer` 复审。resume 不可用或必须更换配置时，按失败处理规则新建并传递旧任务的 handoff。
+
+## 子代理实现方式
+
+Pi 子代理有两种可选实现：通过 SDK 在同一 Node/Bun 进程内创建多个独立会话，或为每次委派启动独立 Pi 子进程。官方 SDK 适合进程内 Node/Bun 集成，RPC 适合子进程隔离、跨语言以及 IDE 或自定义客户端；官方 `examples/extensions/subagent/` 示例采用独立 Pi 子进程。
+
+| 维度 | 进程内独立会话 | 独立 Pi 子进程 |
+| --- | --- | --- |
+| 进程边界 | 与宿主共享 Node/Bun 进程，会话上下文独立 | 每次委派创建独立操作系统进程 |
+| 启动成本 | 无需重复启动进程，通常较低 | 需要启动 Pi 并加载运行时和扩展，成本较高 |
+| 扩展加载 | 由宿主通过 SDK `ResourceLoader` 配置；以 pi-subagents 0.91.0 为例，前台子代理在父进程内运行且不加载 ambient extensions | 由父进程显式启动；pi-sharp-agents 先传 `--no-extensions`，再用 `-e` 加载内置扩展和用户白名单，不继承自动发现的第三方扩展 |
+| 隔离性 | 会话相互独立，但共享进程内存和运行时 | 进程边界隔离更彻底 |
+| 通信方式 | 直接调用 TypeScript 方法并订阅事件 | 一次性 JSON mode：stdin 写入普通 prompt 文本，stdout 输出 JSONL 事件；长驻 RPC：stdin/stdout 双向传输 JSONL 命令、响应和事件 |
+| 适用场景 | Node/Bun 进程内紧密集成、低启动开销 | 进程隔离、跨语言、IDE 或自定义客户端 |
+
+当前 pi-sharp-agents 选择独立 Pi 子进程。`src/process-executor.ts` 通过 `nodeSpawn` 启动 Pi，参数包含 `--mode json -p`，将普通 prompt 文本写入 stdin，并从 stdout 解析 JSONL 事件。子进程先通过 `--no-extensions` 禁用发现、配置和内置扩展，再显式用 `-e` 加载保留的内置扩展及 `[subagent].extensions` 白名单。每个 agent 使用独立会话存储；普通 resume 复用该 agent 的 session ID 和会话文件，跨父会话 fork/clone 恢复时才创建新会话文件。这里的“前台”仅表示 `Agent` 工具等待子进程完成并返回结果，不表示进程内会话。
+
+该方案的优点是隔离彻底，并接近官方 subagent 示例；缺点是每次启动进程和加载扩展都有额外成本。独立子进程不是唯一官方推荐方式：进程内 Node/Bun 集成优先使用 SDK；一次性子进程可采用 JSON mode 获取结构化事件流，长驻 RPC 则用于双向控制及跨语言集成。
 
 ## 环境与安装
 
@@ -51,7 +69,7 @@ pi -e ./src/index.ts
 
 当前 `pi-rewind` 只将 `write`、`edit` 和 `bash` 识别为修改文件的工具，不将 `Agent` 识别为修改工具。因此，如果主 Agent 某一轮只调用了子代理，轮末不会生成新的检查点；回退会使用更早的主会话检查点，粒度更粗，也可能同时回退该检查点之后的其他改动。如果同一轮主 Agent 还执行了 `write`、`edit` 或 `bash`，轮末检查点会包含子代理完成后的最终文件状态。
 
-子 Agent 不创建自己的检查点。子进程启动时会设置 `PI_REWIND_DISABLED=1`，避免子代理会话共享仓库中的检查点不断累积，也避免每次主会话启动加载大量无关检查点。对话历史和子会话恢复记录仍由本扩展独立保存，不受该设置影响。
+子 Agent 不创建自己的检查点。`pi-rewind` 属于第三方扩展，默认不会在子进程加载；如需加载，必须显式加入 `[subagent].extensions`。即使加入白名单，子进程启动时仍会设置 `PI_REWIND_DISABLED=1`，避免子代理会话共享仓库中的检查点不断累积，也避免每次主会话启动加载大量无关检查点。对话历史和子会话恢复记录仍由本扩展独立保存，不受该设置影响。
 
 该行为需要 `pi-rewind` 识别 `PI_REWIND_DISABLED`。仓库中的 `patches/pi-rewind@0.5.1.patch` 是对应补丁；升级 `pi-rewind` 后应先确认新版本是否已包含该行为，否则需重新应用补丁。以 Windows Git Bash 为例，在 Pi 进程全部退出后执行：
 
@@ -65,7 +83,7 @@ git apply --unsafe-paths \
 
 ## 配置
 
-用户级配置位于 `getAgentDir()/sharp-agents/`：
+用户级配置位于 `getAgentDir()/sharp-agents/`。扩展沿用这里的 `config.toml`，不新增 `settings.toml`：
 
 ```text
 config.toml
@@ -74,7 +92,7 @@ model-candidates.toml
 model-capabilities.toml
 ```
 
-受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents`。项目级模型池配置按完整表键（等于派生 label）覆盖用户级条目；合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-candidates.toml` 和 `model-capabilities.toml` 只位于用户级目录，不支持项目级覆盖；它们仅供配置 skill 使用，不是扩展运行时直接读取的配置。
+受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents` 或 `subagent` 表。项目级模型池配置按完整表键（等于派生 label）覆盖用户级条目；合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-candidates.toml` 和 `model-capabilities.toml` 只位于用户级目录，不支持项目级覆盖；它们仅供配置 skill 使用，不是扩展运行时直接读取的配置。
 
 从示例开始：
 
@@ -97,6 +115,41 @@ cp examples/model-capabilities.toml ~/.pi/agent/sharp-agents/model-capabilities.
 | `execution.agent_scope` | string | `"user"` | `"user"`、`"project"`、`"both"` |
 | `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前请求确认 |
 | `scoped_agents.enabled` | string[] | 未设置 | 省略表示全部启用；空数组表示全部禁用；只能出现在用户级文件 |
+| `subagent.extensions` | string[] | `[]` | 仅用户级；支持 npm、git、HTTPS 包源和本地路径，拒绝 `builtin:` 条目 |
+
+### 子进程扩展白名单
+
+`[subagent].extensions` 可省略，默认是空数组。它只从用户级 `getAgentDir()/sharp-agents/config.toml` 读取，不新增 `settings.toml`。项目级 `.pi/sharp-agents/config.toml` 只要出现 `[subagent]` 表，即使表为空，也会使配置加载失败，避免项目扩大子进程的扩展权限。
+
+默认情况下，子进程通过 `--no-extensions` 禁用发现、配置和内置扩展，再显式用 `-e` 加载 Pi 1.10.0 的四个内置扩展：`builtin:llama.cpp`、`builtin:codemode`、`builtin:tool-search`、`builtin:mcp`。它们始终自动加载，无需写入白名单；`builtin:` 条目会被拒绝。
+
+白名单项支持以下来源：
+
+| 形式 | 示例 | 说明 |
+| --- | --- | --- |
+| npm 包源 | `npm:@scope/pi-tools@1.0.0` | 按 Pi 包源规则安装或加载 |
+| git 仓库源 | `git:github.com/example/pi-tools@v1` | 按 Pi 包源规则获取 |
+| HTTPS 源 | `https://github.com/example/pi-tools` | 按 Pi 扩展源规则处理 |
+| 本地路径 | `./extensions/local.ts`、`~/extensions/local.ts` | 相对路径以 `config.toml` 所在目录为 base；`~` 路径扩展到用户 home |
+
+示例：
+
+```toml
+[subagent]
+extensions = [
+  "npm:pi-model-calibrate",
+  "git:github.com/example/pi-tools@v1",
+  "https://github.com/example/pi-tools",
+  "./extensions/local.ts",
+  "~/extensions/custom.ts",
+]
+```
+
+每个白名单字符串必须已 trim，解析时去重；空字符串、仅空白、首尾空白、含换行或 NUL 的项都会使配置校验失败。`builtin:` 条目也会被拒绝，因为四个内置扩展始终自动加载，不通过白名单配置。修改文件后，先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单影响后续新建和 resume，不会冻结到旧 agent record；删除扩展后，resume 可能因原 provider 或工具不可用而失败。
+
+未配置白名单时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会在子进程加载。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，但现有 `mcp__*` 子代理工具排除规则不变。`pi-rewind` 即使显式加入白名单，子进程仍有 `PI_REWIND_DISABLED=1` 作为第二道保险。
+
+该行为以 Pi 1.10.0 为基线。升级 Pi 后，应检查四个内置扩展名称以及 `--no-extensions`、`-e` 的加载语义是否仍然兼容。
 
 `model_pool.toml` 含任何配置条目时，新建委派只接受“Pi 运行时可用 ∩ scopedModels 允许 ∩ 已配置精确 model+thinking”的组合。即使当前主 Agent 的组合没有配置，也不会启用主模型回退。非空 scope 只限制基础模型；条目的 `thinkingLevel` 不是显式委派强度白名单。
 
@@ -167,7 +220,7 @@ tools: read, grep, find, ls
 }
 ```
 
-resume 沿用创建时的 agent、工具、模型、推理强度和任务标题 `label`，但会重新检查当前启用名单、模型可用性、scoped models、Pi 对原推理强度的支持、工作目录和项目信任。resume 始终保留创建时的任务标题，不根据新 `prompt` 重命名；新指令可以是补充、修复或方向调整，标题无需与之完全对应。跨父会话 fork/clone 后的后续运行也保留原标题。`label` 与 `agent_id` 一起帮助用户识别原来的 subagent。
+resume 沿用创建时的 agent、工具、模型、推理强度和任务标题 `label`，但会重新检查当前启用名单、当前扩展白名单、模型可用性、scoped models、Pi 对原推理强度的支持、工作目录和项目信任。扩展白名单不随旧 agent record 冻结；删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。resume 始终保留创建时的任务标题，不根据新 `prompt` 重命名；新指令可以是补充、修复或方向调整，标题无需与之完全对应。跨父会话 fork/clone 后的后续运行也保留原标题。`label` 与 `agent_id` 一起帮助用户识别原来的 subagent。
 
 后来修改模型池配置文件不会改写旧快照，也不会单独阻止 resume。需要改变执行配置时，新建 agent 并传递必要的 handoff。
 
@@ -183,7 +236,7 @@ resume 沿用创建时的 agent、工具、模型、推理强度和任务标题 
 
 ### `/agents`
 
-在对话中添加一次性的文本诊断，包括配置路径、agent 来源和启停状态、模型范围、运行数量、持久 agent ID 和子会话位置。该命令不会打开常驻面板，也不能用于直接消息或脚本编排。
+在对话中添加一次性的文本诊断，包括配置路径、agent 来源和启停状态、模型范围、子进程扩展白名单、运行数量、持久 agent ID 和子会话位置。该命令不会打开常驻面板，也不能用于直接消息或脚本编排。
 
 ## 持久数据与安全
 
@@ -191,7 +244,7 @@ resume 沿用创建时的 agent、工具、模型、推理强度和任务标题 
 
 记录会跨 `/reload` 和进程重启保留。本版本不自动清理记录；删除前请确认对应父会话分支不再需要 resume。会话和事件流可能包含敏感代码或用户内容，应限制目录访问并谨慎分享。
 
-子进程拥有当前用户的操作系统权限，不是沙箱。工具 allowlist 只限制工具暴露；显式列表还会排除 `mcp__*`，避免 MCP 工具绕过只读边界。项目级 agent 是仓库控制的提示词，必须同时通过项目信任、配置允许范围和执行确认。不要在不可信仓库中启用项目级 agent。
+子进程拥有当前用户的操作系统权限，不是沙箱。工具 allowlist 只限制工具暴露；显式列表还会排除 `mcp__*`，避免 MCP 工具绕过只读边界，即使内置 MCP 扩展已加载也遵循该规则。白名单中的扩展会在子进程中执行代码，只添加审查过的来源。项目级 agent 是仓库控制的提示词，必须同时通过项目信任、配置允许范围和执行确认。不要在不可信仓库中启用项目级 agent。
 
 ## 开发与验证
 

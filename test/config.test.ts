@@ -50,6 +50,7 @@ test("loadConfiguration applies defaults and preserves an omitted enabled list",
 	assert.ok(loaded.snapshot);
 	assert.deepEqual(loaded.snapshot.execution, { maxTasksPerCall: 8, maxConcurrency: 4, taskTimeoutSec: 900, agentScope: "user", confirmProjectAgents: true });
 	assert.equal(Object.prototype.hasOwnProperty.call(loaded.snapshot, "scopedAgents"), false);
+	assert.deepEqual(loaded.snapshot.subagentExtensions, []);
 	assert.deepEqual(loaded.modelPoolEntries, {});
 	assert.equal(loaded.snapshot.paths.userModelPool, getConfigPaths(cwd, agentDir).userModelPool);
 	assert.equal(path.basename(loaded.snapshot.paths.userModelPool), "model_pool.toml");
@@ -66,6 +67,90 @@ test("general config.toml retains the v1 contract", (t) => {
 	assert.equal(loaded.error, undefined);
 	assert.equal(loaded.snapshot?.version, 1);
 	assert.equal(loaded.snapshot?.execution.maxConcurrency, 3);
+});
+
+test("subagent extension whitelist resolves local paths from the user config directory and deduplicates", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	const absoluteExtension = path.join(cwd, "absolute-extension.ts");
+	write(paths.userConfig, `version = 1
+[subagent]
+extensions = [
+  "./extensions/relative.ts",
+  "extensions/relative.ts",
+  "~/extensions/home.ts",
+  ${JSON.stringify(absoluteExtension)},
+  "npm:@scope/pi-extension",
+  "git:github.com/owner/pi-extension",
+  "https://github.com/owner/pi-extension",
+]
+`);
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.equal(loaded.error, undefined);
+	assert.deepEqual(loaded.snapshot?.subagentExtensions, [
+		path.join(path.dirname(paths.userConfig), "extensions", "relative.ts"),
+		path.join(os.homedir(), "extensions", "home.ts"),
+		absoluteExtension,
+		"npm:@scope/pi-extension",
+		"git:github.com/owner/pi-extension",
+		"https://github.com/owner/pi-extension",
+	]);
+});
+
+test("subagent extension whitelist rejects builtin entries because built-ins load automatically", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userConfig;
+	write(filePath, '[subagent]\nextensions = ["builtin:mcp"]\n');
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.equal(loaded.snapshot, undefined);
+	assert.deepEqual(loaded.modelPoolEntries, {});
+	assert.match(
+		loaded.error ?? "",
+		/Pi built-in extensions load automatically; remove builtin: entries from subagent\.extensions/,
+	);
+});
+
+test("subagent extension whitelist rejects invalid tables and entries", async (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userConfig;
+	const cases = [
+		'subagent = "extensions"',
+		'[subagent]\nextensions = "npm:example"',
+		'[subagent]\nextensions = [1]',
+		'[subagent]\nextensions = [""]',
+		'[subagent]\nextensions = [" "]',
+		'[subagent]\nextensions = [" leading"]',
+		'[subagent]\nextensions = ["trailing "]',
+		'[subagent]\nextensions = ["line\\nbreak"]',
+		'[subagent]\nextensions = ["nul\\u0000value"]',
+	];
+	for (const document of cases) {
+		await t.test(document.replace(/\n/g, " "), () => {
+			write(filePath, document);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.snapshot, undefined);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+			assert.match(loaded.error ?? "", /subagent(?:\.extensions)? must/);
+		});
+	}
+});
+
+test("project-level subagent configuration is rejected only when the project is trusted", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	write(paths.userConfig, '[subagent]\nextensions = ["npm:user-approved"]\n');
+	write(paths.projectConfig, '[subagent]\nextensions = ["npm:project-expansion"]\n');
+	const untrusted = loadConfiguration(cwd, { agentDir, projectTrusted: false });
+	assert.equal(untrusted.error, undefined);
+	assert.deepEqual(untrusted.snapshot?.subagentExtensions, ["npm:user-approved"]);
+	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
+	assert.equal(trusted.snapshot, undefined);
+	assert.deepEqual(trusted.modelPoolEntries, {});
+	assert.match(trusted.error ?? "", /project-level subagent is not allowed/);
 });
 
 test("model_pool rejects version and unknown top-level fields atomically", async (t) => {
@@ -305,6 +390,8 @@ max_concurrency = 7
 [scoped_agents]
 enabled = ["old"]
 retain = "yes"
+[subagent]
+extensions = ["npm:keep-me"]
 `);
 	saveScopedAgents(filePath, [" coder ", "coder", "explore"]);
 	let raw = parse(fs.readFileSync(filePath, "utf8")) as any;
@@ -312,6 +399,7 @@ retain = "yes"
 	assert.equal(raw.execution.max_concurrency, 7);
 	assert.equal(raw.scoped_agents.retain, "yes");
 	assert.deepEqual(raw.scoped_agents.enabled, ["coder", "explore"]);
+	assert.deepEqual(raw.subagent.extensions, ["npm:keep-me"]);
 	saveScopedAgents(filePath, undefined);
 	raw = parse(fs.readFileSync(filePath, "utf8")) as any;
 	assert.equal(Object.prototype.hasOwnProperty.call(raw.scoped_agents, "enabled"), false);

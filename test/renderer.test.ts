@@ -64,7 +64,7 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 		contextPercent: 3.68,
 	};
 	const metrics = "28 tok/s · 97% · 36.8k/1.0M (4%) · 12s";
-	const expected = `Agent ✓  explore · inspect · model (low) · ${metrics}`;
+	const expected = `Agent ✓  explore · model (low) · inspect · ${metrics}`;
 	const wide = formatRunSummary(value, 200);
 	assert.equal(wide, expected);
 	assert.equal(formatRunSummary(value, visibleWidth(expected)), expected);
@@ -74,7 +74,7 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 	assert.equal(narrow.split("\n").length, 1);
 	assert.equal(visibleWidth(narrow), narrowWidth);
 	assert.ok(stripTerminalSequences(narrow).endsWith("..."));
-	assert.ok(narrow.startsWith("Agent ✓  explore · inspect · model (low)"));
+	assert.ok(narrow.startsWith("Agent ✓  explore · model (low) · inspect"));
 
 	const veryNarrow = formatRunSummary(value, 40);
 	assert.equal(veryNarrow.split("\n").length, 1);
@@ -103,8 +103,8 @@ test("collapsed and expanded summaries keep the task title and model thinking", 
 	const context = { state: {}, invalidate: () => {} };
 	for (const expanded of [false, true]) {
 		const rendered = renderAgentResult(result, { expanded, isPartial: false }, theme, context, 200).render(200).join("\n");
+		assert.match(rendered, /k3\.1-pro \(low\) · 检查认证模块/);
 		assert.match(rendered, /检查认证模块/);
-		assert.match(rendered, /k3\.1-pro \(low\)/);
 		assert.match(rendered, /1m30s/);
 		assert.doesNotMatch(rendered, /k3\.1-pro-low/);
 	}
@@ -143,6 +143,42 @@ test("model display removes only the provider prefix and keeps the model id", ()
 		"unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M (off)",
 	);
 	assert.equal(formatModelThinking("step-5", "medium"), "step-5 (medium)");
+});
+
+test("run list handles empty input and non-positive widths", () => {
+	assert.equal(formatRunList([]), "");
+	assert.equal(formatRunList([run()], 0), "");
+	assert.equal(formatRunList([run()], -1), "");
+});
+
+test("run list truncates the tree prefix at widths from one to four", () => {
+	const first = run();
+	const runs = [first, { ...run(), label: "research" }];
+	for (const width of [1, 2, 3]) {
+		const expected = "└─ ".slice(0, width);
+		for (const result of [formatRunList([first], width), formatRunList(runs, width)]) {
+			assert.equal(stripTerminalSequences(result), expected);
+			assert.equal(visibleWidth(result), width);
+		}
+	}
+
+	const single = formatRunList([first], 4);
+	assert.match(single, /^└─ /);
+	assert.equal(visibleWidth(single), 4);
+
+	const multiple = formatRunList(runs, 4).split("\n");
+	assert.equal(multiple.length, 2);
+	assert.match(multiple[0]!, /^├─ /);
+	assert.match(multiple[1]!, /^└─ /);
+	for (const line of multiple) assert.equal(visibleWidth(line), 4);
+});
+
+test("single results use the final tree branch and reserve prefix width", () => {
+	const line = formatRunList([run()], 60);
+	assert.equal(line.split("\n").length, 1);
+	assert.match(line, /^└─ Agent/);
+	assert.equal(visibleWidth(line), 60);
+	assert.ok(stripTerminalSequences(line).endsWith("..."));
 });
 
 test("parallel results keep one tree row per subagent at narrow widths", () => {

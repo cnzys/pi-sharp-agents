@@ -42,7 +42,7 @@ function setup() {
 }
 
 function request(record: AgentRecord): ExecutionRequest {
-	return { record, run: createRun(record, "create", "test"), prompt: "test", timeoutSec: 30 };
+	return { record, run: createRun(record, "create", "test"), prompt: "test", extensions: [], timeoutSec: 30 };
 }
 
 class ControlledExecutor implements ProcessExecutor {
