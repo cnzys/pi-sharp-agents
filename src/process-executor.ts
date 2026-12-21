@@ -8,6 +8,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { calculateContextTokens, estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
 	CHILD_EXCLUDED_TOOLS,
+	REWIND_DISABLED_ENV,
 	PROCESS_KILL_GRACE_MS,
 	STREAM_UPDATE_INTERVAL_MS,
 	SUBAGENT_ENV,
@@ -669,7 +670,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 				setupErrorKind = "spawn_failed";
 				const child = this.spawnProcess(invocation.command, invocation.args, {
 					cwd: request.record.cwd,
-					env: { ...process.env, [SUBAGENT_ENV]: "1" },
+					env: { ...process.env, [SUBAGENT_ENV]: "1", [REWIND_DISABLED_ENV]: "1" },
 					shell: false,
 					detached: this.platform !== "win32",
 					windowsHide: true,

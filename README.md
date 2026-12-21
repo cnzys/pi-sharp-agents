@@ -45,6 +45,24 @@ pi -e ./src/index.ts
 
 `Agent` 工具名与 pi-subagents 冲突。本扩展以替换 pi-subagents 为目标，不要同时启用两者；安装后可以通过 `pi config` 禁用另一个扩展。
 
+## 代码检查点与 pi-rewind
+
+`pi-rewind` 保存的是代码文件检查点，不是对话检查点。主 Agent 每轮结束时会为该轮涉及的文件改动创建检查点，因此回退粒度通常是一轮委派或一轮主 Agent 操作，而不是每次子代理工具调用。
+
+本扩展将 `Agent` 视为可能修改文件的工具。只调用子代理的主 Agent 轮次也会在结束时创建检查点，回退点包含该轮子代理完成后的最终文件状态。
+
+子 Agent 不创建自己的检查点。子进程启动时会设置 `PI_REWIND_DISABLED=1`，避免子代理会话共享仓库中的检查点不断累积，也避免每次主会话启动加载大量无关检查点。对话历史和子会话恢复记录仍由本扩展独立保存，不受该设置影响。
+
+该行为需要 `pi-rewind` 识别 `PI_REWIND_DISABLED` 并把 `Agent` 加入修改工具集合。仓库中的 `patches/pi-rewind@0.5.1.patch` 是对应补丁；升级 `pi-rewind` 后应先确认新版本是否已包含这两项行为，否则需重新应用补丁。以 Windows Git Bash 为例，在 Pi 进程全部退出后执行：
+
+```bash
+git apply --unsafe-paths \
+  --directory="$(cygpath -w "$HOME")/.pi/agent/npm/node_modules/pi-rewind" \
+  patches/pi-rewind@0.5.1.patch
+```
+
+如果尚未应用补丁，子进程中的 `PI_REWIND_DISABLED` 会被原版 `pi-rewind` 忽略，子代理仍可能创建检查点。
+
 ## 配置
 
 用户级配置位于 `getAgentDir()/sharp-agents/`：

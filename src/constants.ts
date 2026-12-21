@@ -1,5 +1,6 @@
 export const EXTENSION_NAME = "pi-sharp-agents";
 export const SUBAGENT_ENV = "PI_SHARP_AGENTS_SUBAGENT";
+export const REWIND_DISABLED_ENV = "PI_REWIND_DISABLED";
 export const AGENT_ENTRY_TYPE = "sharp-agents/agent";
 export const CONFIG_VERSION = 1;
 export const RECORD_VERSION = 1;

@@ -6,7 +6,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, test } from "node:test";
 import type { Usage } from "@earendil-works/pi-ai";
-import { CHILD_EXCLUDED_TOOLS, NESTED_DELEGATION_TOOLS } from "../src/constants.ts";
+import { CHILD_EXCLUDED_TOOLS, NESTED_DELEGATION_TOOLS, REWIND_DISABLED_ENV } from "../src/constants.ts";
 import {
 	PiProcessExecutor,
 	type PiProcessExecutorOptions,
@@ -231,6 +231,7 @@ test("create uses the persistent snapshot and exact invocation, with prompt on s
 	}
 	assert.match(call.args[call.args.indexOf("--exclude-tools") + 1]!, /(?:^|,)mcp__\*(?:,|$)/);
 	assert.equal((call.options.env as NodeJS.ProcessEnv).PI_SHARP_AGENTS_SUBAGENT, "1");
+	assert.equal((call.options.env as NodeJS.ProcessEnv)[REWIND_DISABLED_ENV], "1");
 	assert.deepEqual(call.options.stdio, ["pipe", "pipe", "pipe"]);
 	assert.equal(call.options.detached, true);
 	assert.equal(child.input, "@not-a-file\n-do-not-parse");

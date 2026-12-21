@@ -1,0 +1,23 @@
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -44,7 +44,7 @@
+ ]);
+ 
+ /** Tools that modify the filesystem and warrant a checkpoint */
+-export const MUTATING_TOOLS = new Set(["write", "edit", "bash"]);
++export const MUTATING_TOOLS = new Set(["write", "edit", "bash", "Agent"]);
+ 
+ export interface CheckpointData {
+   /** Unique checkpoint ID (used as git ref name) */
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -53,6 +53,9 @@
+ }
+ 
+ export default function (pi: ExtensionAPI) {
++  // Child agents share the parent repository; only the parent session should create checkpoints.
++  if (process.env.PI_REWIND_DISABLED === "1") return;
++
+   const state = createInitialState();
+ 
+   // Register /rewind command and Esc+Esc shortcut
