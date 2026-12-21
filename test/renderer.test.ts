@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { formatDuration, formatModelThinking, formatRunList, formatRunMetrics, formatRunSummary, formatTokens, renderAgentCall, renderAgentResult } from "../src/renderer.ts";
+import {
+	AGENT_SPINNER_FRAMES,
+	AGENT_SPINNER_INTERVAL_MS,
+	formatDuration,
+	formatModelThinking,
+	formatRunList,
+	formatRunMetrics,
+	formatRunSummary,
+	formatTokens,
+	renderAgentCall,
+	renderAgentResult,
+	type AgentRendererState,
+} from "../src/renderer.ts";
 import { createFailureRun } from "../src/run-record.ts";
-import type { AgentRun } from "../src/types.ts";
+import type { AgentRun, AgentToolDetails } from "../src/types.ts";
 
 function run(): AgentRun {
 	return createFailureRun(
@@ -19,6 +32,39 @@ function run(): AgentRun {
 		"unknown_failure",
 		"failed",
 	);
+}
+
+const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
+
+function toolResult(value: AgentRun): AgentToolResult<AgentToolDetails> {
+	return {
+		content: [{ type: "text", text: "" }],
+		details: { mode: "create", results: [value], isError: false },
+	};
+}
+
+function runningRun(): AgentRun {
+	const value = run();
+	value.status = "running";
+	value.activities = [{ toolCallId: "call-1", toolName: "read", args: {}, status: "running" }];
+	return value;
+}
+
+function rendererHarness(value: AgentRun, expanded: boolean) {
+	const context = {
+		state: {} as AgentRendererState,
+		invalidations: 0,
+		invalidate() {
+			this.invalidations++;
+		},
+	};
+	const result = toolResult(value);
+	return {
+		context,
+		render(isPartial = true) {
+			return renderAgentResult(result, { expanded, isPartial }, theme, context, 200).render(200).join("\n");
+		},
+	};
 }
 
 test("token and missing-value formatting follows the display contract", () => {
@@ -64,7 +110,7 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 		contextPercent: 3.68,
 	};
 	const metrics = "28 tok/s · 97% · 36.8k/1.0M (4%) · 12s";
-	const expected = `Agent ✓  explore · model (low) · inspect · ${metrics}`;
+	const expected = `✓  explore · model (low) · inspect · ${metrics}`;
 	const wide = formatRunSummary(value, 200);
 	assert.equal(wide, expected);
 	assert.equal(formatRunSummary(value, visibleWidth(expected)), expected);
@@ -74,7 +120,8 @@ test("summaries stay on one left-aligned line and ellipsis-truncate overflow", (
 	assert.equal(narrow.split("\n").length, 1);
 	assert.equal(visibleWidth(narrow), narrowWidth);
 	assert.ok(stripTerminalSequences(narrow).endsWith("..."));
-	assert.ok(narrow.startsWith("Agent ✓  explore · model (low) · inspect"));
+	assert.ok(narrow.startsWith("✓  explore · model (low) · inspect"));
+	assert.doesNotMatch(wide, /Agent /);
 
 	const veryNarrow = formatRunSummary(value, 40);
 	assert.equal(veryNarrow.split("\n").length, 1);
@@ -118,9 +165,132 @@ test("every run status keeps the task title and model thinking in its summary", 
 	for (const status of ["queued", "running", "completed", "failed", "aborted"] as const) {
 		value.status = status;
 		const summary = formatRunSummary(value, 200);
+		assert.doesNotMatch(summary, /^Agent /);
 		assert.match(summary, /检查认证模块/);
 		assert.match(summary, /k3\.1-pro \(low\)/);
 	}
+});
+
+test("collapsed and expanded running results advance through the same braille frames", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.after(() => t.mock.timers.reset());
+	for (const expanded of [false, true]) {
+		const value = runningRun();
+		const harness = rendererHarness(value, expanded);
+		assert.match(harness.render(), /⠋  explore/);
+		assert.doesNotMatch(harness.render(), /Agent /);
+		for (const [index, frame] of AGENT_SPINNER_FRAMES.entries()) {
+			const rendered = harness.render();
+			assert.match(rendered, new RegExp(`${frame}  explore`));
+			assert.doesNotMatch(rendered, /Agent /);
+			if (expanded) assert.match(rendered, new RegExp(`${frame} read \{\}`));
+			if (index < AGENT_SPINNER_FRAMES.length - 1) t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+		}
+		assert.equal(harness.context.invalidations, AGENT_SPINNER_FRAMES.length - 1);
+	}
+});
+
+test("repeated partial renders reuse the timer and preserve animation progress", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.after(() => t.mock.timers.reset());
+	const harness = rendererHarness(runningRun(), false);
+	harness.render();
+	const timer = harness.context.state.timer;
+	assert.ok(timer);
+
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS / 2);
+	for (let index = 0; index < 3; index++) harness.render();
+	assert.equal(harness.context.state.timer, timer);
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS / 2);
+	assert.match(harness.render(), /⠙  explore/);
+	for (let index = 0; index < 3; index++) harness.render();
+	assert.equal(harness.context.state.timer, timer);
+	assert.equal(harness.context.invalidations, 1);
+
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+	assert.match(harness.render(), /⠹  explore/);
+	assert.equal(harness.context.invalidations, 2);
+});
+
+test("final and failed results clear the animation timer and stop invalidating", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.after(() => t.mock.timers.reset());
+	for (const status of ["completed", "failed", "aborted"] as const) {
+		const value = runningRun();
+		const harness = rendererHarness(value, false);
+		harness.render();
+		t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+		value.status = status;
+		value.activities = [];
+		assert.doesNotMatch(harness.render(false), /⠋|⠙/);
+		assert.equal(harness.context.state.timer, undefined);
+		assert.equal(harness.context.state.frameIndex, 0);
+		const invalidations = harness.context.invalidations;
+		t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS * 3);
+		harness.render(false);
+		assert.equal(harness.context.invalidations, invalidations);
+	}
+});
+
+test("parallel runs keep animating until the last running run settles", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.after(() => t.mock.timers.reset());
+	const first = runningRun();
+	const second = { ...runningRun(), label: "research" };
+	const context: { state: AgentRendererState; invalidations: number; invalidate(): void } = {
+		state: {},
+		invalidations: 0,
+		invalidate() {
+			this.invalidations++;
+		},
+	};
+	const result: AgentToolResult<AgentToolDetails> = {
+		content: [{ type: "text", text: "" }],
+		details: { mode: "create", results: [first, second], isError: false },
+	};
+	const render = () => renderAgentResult(result, { expanded: false, isPartial: true }, theme, context, 200);
+	render();
+	const timer = context.state.timer;
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+	first.status = "completed";
+	render();
+	assert.equal(context.state.timer, timer);
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+	second.status = "failed";
+	render();
+	assert.equal(context.state.timer, undefined);
+	assert.equal(context.invalidations, 2);
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS * 3);
+	assert.equal(context.invalidations, 2);
+});
+
+test("non-partial running results and missing details do not leave an animation timer", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.after(() => t.mock.timers.reset());
+	const value = runningRun();
+	const result = toolResult(value);
+	const context: { state: AgentRendererState; invalidations: number; invalidate(): void } = {
+		state: {},
+		invalidations: 0,
+		invalidate() {
+			this.invalidations++;
+		},
+	};
+	renderAgentResult(result, { expanded: false, isPartial: true }, theme, context, 200);
+	assert.ok(context.state.timer);
+	renderAgentResult(result, { expanded: false, isPartial: false }, theme, context, 200);
+	assert.equal(context.state.timer, undefined);
+	renderAgentResult(result, { expanded: false, isPartial: true }, theme, context, 200);
+	assert.ok(context.state.timer);
+	const withoutDetails: AgentToolResult<AgentToolDetails> = {
+		content: [{ type: "text", text: "Agent: no result" }],
+		details: undefined as unknown as AgentToolDetails,
+	};
+	renderAgentResult(withoutDetails, { expanded: false, isPartial: true }, theme, context, 200);
+	assert.equal(context.state.timer, undefined);
+	const invalidations = context.invalidations;
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS * 3);
+	assert.equal(context.invalidations, invalidations);
 });
 
 test("run summaries omit the wrench icon", () => {
@@ -174,10 +344,11 @@ test("run list truncates the tree prefix at widths from one to four", () => {
 });
 
 test("single results use the final tree branch and reserve prefix width", () => {
-	const line = formatRunList([run()], 60);
+	const line = formatRunList([run()], 40);
 	assert.equal(line.split("\n").length, 1);
-	assert.match(line, /^└─ Agent/);
-	assert.equal(visibleWidth(line), 60);
+	assert.match(line, /^└─ ✗  explore/);
+	assert.doesNotMatch(line, /Agent /);
+	assert.equal(visibleWidth(line), 40);
 	assert.ok(stripTerminalSequences(line).endsWith("..."));
 });
 
@@ -187,16 +358,17 @@ test("parallel results keep one tree row per subagent at narrow widths", () => {
 	const third = { ...run(), label: "policy" };
 	const wide = formatRunList([first, second, third], 200).split("\n");
 	assert.equal(wide.length, 3);
-	assert.match(wide[0]!, /^├─ /);
-	assert.match(wide[1]!, /^├─ /);
-	assert.match(wide[2]!, /^└─ /);
+	assert.match(wide[0]!, /^├─ ✗  explore/);
+	assert.match(wide[1]!, /^├─ ✗  explore/);
+	assert.match(wide[2]!, /^└─ ✗  explore/);
+	for (const line of wide) assert.doesNotMatch(line, /Agent /);
 
-	const narrow = formatRunList([first, second], 60).split("\n");
+	const narrow = formatRunList([first, second], 40).split("\n");
 	assert.equal(narrow.length, 2);
-	assert.match(narrow[0]!, /^├─ Agent/);
-	assert.match(narrow[1]!, /^└─ Agent/);
+	assert.match(narrow[0]!, /^├─ ✗  explore/);
+	assert.match(narrow[1]!, /^└─ ✗  explore/);
 	for (const line of narrow) {
-		assert.equal(visibleWidth(line), 60);
+		assert.equal(visibleWidth(line), 40);
 		assert.ok(stripTerminalSequences(line).endsWith("..."));
 	}
 });

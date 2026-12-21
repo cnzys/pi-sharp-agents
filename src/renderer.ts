@@ -3,8 +3,12 @@ import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import type { AgentRun, AgentToolDetails, AgentToolInput } from "./types.ts";
 
+export const AGENT_SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+export const AGENT_SPINNER_INTERVAL_MS = 80;
+
 export interface AgentRendererState {
 	timer?: NodeJS.Timeout | undefined;
+	frameIndex?: number;
 }
 
 interface RendererContext {
@@ -71,15 +75,15 @@ function runLabel(run: AgentRun): string {
 	return "task";
 }
 
-export function formatRunSummary(run: AgentRun, width = 100, now = Date.now()): string {
+export function formatRunSummary(run: AgentRun, width = 100, now = Date.now(), spinner = "⠋"): string {
 	const icons: Record<AgentRun["status"], string> = {
 		queued: "⋯",
-		running: "⠋",
+		running: spinner,
 		completed: "✓",
 		failed: "✗",
 		aborted: "■",
 	};
-	const title = `Agent ${icons[run.status]}  ${run.agentType}`;
+	const title = `${icons[run.status]}  ${run.agentType}`;
 	const model = run.effectiveModel ?? run.requestedModel;
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
 	const execution = formatModelThinking(model, thinking);
@@ -94,12 +98,12 @@ function prefixTreeItem(summary: string, last: boolean): string {
 	return [`${branch}${first}`, ...rest.map((line) => `${continuation}${line}`)].join("\n");
 }
 
-export function formatRunList(runs: AgentRun[], width = 100, now = Date.now()): string {
+export function formatRunList(runs: AgentRun[], width = 100, now = Date.now(), spinner = "⠋"): string {
 	if (runs.length === 0 || width <= 0) return "";
 	if (width <= 3) return truncateToWidth("└─ ", width, "");
 	const itemWidth = width - 3;
 	return runs
-		.map((run, index) => prefixTreeItem(formatRunSummary(run, itemWidth, now), index === runs.length - 1))
+		.map((run, index) => prefixTreeItem(formatRunSummary(run, itemWidth, now, spinner), index === runs.length - 1))
 		.join("\n");
 }
 
@@ -116,7 +120,7 @@ function formatUsage(run: AgentRun): string {
 	].join(" ");
 }
 
-function formatActivity(run: AgentRun): string[] {
+function formatActivity(run: AgentRun, spinner: string): string[] {
 	return run.activities.map((activity) => {
 		let args = "";
 		try {
@@ -125,7 +129,7 @@ function formatActivity(run: AgentRun): string[] {
 			args = String(activity.args);
 		}
 		if (args.length > 180) args = `${args.slice(0, 177)}...`;
-		const icon = activity.status === "completed" ? "✓" : activity.status === "failed" ? "✗" : "⠋";
+		const icon = activity.status === "completed" ? "✓" : activity.status === "failed" ? "✗" : spinner;
 		return `${icon} ${activity.toolName} ${args}`;
 	});
 }
@@ -144,26 +148,33 @@ export function renderAgentResult(
 	width = process.stdout.columns ?? 100,
 ): Component {
 	const details = result.details;
-	if (context.state.timer) {
-		clearInterval(context.state.timer);
+	// Pi rebuilds the result component on every invalidate; the row-local state must retain one timer and its frame.
+	const animating = options.isPartial && (details?.results.some((run) => run.status === "running") ?? false);
+	if (!animating) {
+		if (context.state.timer) clearInterval(context.state.timer);
 		context.state.timer = undefined;
-	}
-	if (options.isPartial && details?.results.some((run) => run.status === "running")) {
-		context.state.timer = setInterval(() => context.invalidate(), 250);
+		context.state.frameIndex = 0;
+	} else if (!context.state.timer) {
+		context.state.frameIndex ??= 0;
+		context.state.timer = setInterval(() => {
+			context.state.frameIndex = ((context.state.frameIndex ?? 0) + 1) % AGENT_SPINNER_FRAMES.length;
+			context.invalidate();
+		}, AGENT_SPINNER_INTERVAL_MS);
 		context.state.timer.unref();
 	}
+	const spinner = AGENT_SPINNER_FRAMES[context.state.frameIndex ?? 0] ?? "⠋";
 	if (!details || details.results.length === 0) {
 		const content = result.content[0];
 		return new Text(content?.type === "text" ? content.text : "Agent: no result", 0, 0);
 	}
 	if (!options.expanded) {
-		return new Text(formatRunList(details.results, width), 0, 0);
+		return new Text(formatRunList(details.results, width, Date.now(), spinner), 0, 0);
 	}
 
 	const container = new Container();
 	for (const [index, run] of details.results.entries()) {
 		if (index > 0) container.addChild(new Spacer(1));
-		container.addChild(new Text(formatRunSummary(run, width), 0, 0));
+		container.addChild(new Text(formatRunSummary(run, width, Date.now(), spinner), 0, 0));
 		container.addChild(
 			new Text(
 				theme.fg(
@@ -178,7 +189,7 @@ export function renderAgentResult(
 		container.addChild(new Text(theme.fg("dim", run.prompt), 0, 0));
 		if (run.activities.length > 0) {
 			container.addChild(new Text(theme.fg("muted", "─── Activity ───"), 0, 0));
-			container.addChild(new Text(formatActivity(run).join("\n"), 0, 0));
+			container.addChild(new Text(formatActivity(run, spinner).join("\n"), 0, 0));
 		}
 		if (run.error) {
 			container.addChild(new Text(theme.fg("error", `${run.error.kind}: ${run.error.message}`), 0, 0));
