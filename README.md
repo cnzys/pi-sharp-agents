@@ -63,6 +63,18 @@ pi -e ./src/index.ts
 
 `Agent` 工具名与 pi-subagents 冲突。本扩展以替换 pi-subagents 为目标，不要同时启用两者；安装后可以通过 `pi config` 禁用另一个扩展。
 
+## 已适配扩展
+
+以下是本扩展与可选第三方扩展的适配情况，二者均不是随包依赖。
+
+- **npm:pi-rewind（本机验证版本 0.5.1）**
+  - `src/constants.ts` 定义 `PI_REWIND_DISABLED`；`src/process-executor.ts` 为子进程注入 `PI_REWIND_DISABLED=1`，并在 `--no-extensions` 之后用 `-e` 显式加载内置扩展及白名单扩展。
+  - `patches/pi-rewind@0.5.1.patch` 在扩展入口检测 `PI_REWIND_DISABLED=1` 并直接返回，避免子进程注册命令、Hook 或创建检查点；`test/process-executor.test.ts` 覆盖环境变量注入和白名单转 `-e` 参数。检查点协调和补丁应用详见下一节。
+- **npm:pi-tidy（本机验证版本 0.14.2）**
+  - 仓库没有专用集成代码或依赖，适配主要依赖标准 Pi 工具渲染协议：`src/tool.ts` 通过 `renderCall`/`renderResult` 接入 `src/renderer.ts`。
+  - `src/renderer.ts` 输出单行摘要和树形任务列表，保留模型 ID 内部斜杠，并使用每 80ms 推进一次、结束后清理的 braille spinner；`test/renderer.test.ts` 覆盖摘要格式、窄屏截断、spinner 推进与清理。
+  - 仓库外的用户级 `settings.json` 可通过 `tidy.alwaysShowTools` 包含 `edit`、`write`、`Agent`，在折叠工具组时保留 Agent 工具框。这是用户手动配置，不随 npm 包分发，也不是本项目自动安装或写入的默认配置。
+
 ## 代码检查点与 pi-rewind
 
 `pi-rewind` 保存的是代码文件检查点，不是对话检查点。主 Agent 每轮结束时会为该轮涉及的文件改动创建检查点，因此回退粒度通常是一轮委派或一轮主 Agent 操作，而不是每次子代理工具调用。
