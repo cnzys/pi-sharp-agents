@@ -30,7 +30,7 @@ Pi 启动时只公布 skill 名称、描述和路径，任务匹配时才加载�
 | `sharp-write-model-pool` | 从完整运行时模型和两个辅助文件生成配置草稿，读取、严格校验并展示能力；完整组合列表通过全部校验后直接展示草稿与差异，将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认，不写入 `signature_capabilities` | 禁止自动调用，只能由用户显式执行 `/skill:sharp-write-model-pool`；写后校验成功后执行 `/reload` |
 | `sharp-help` | 提供当前扩展的委派、路由、配置、agent、skill 和命令帮助 | 允许自动加载；也可显式调用 `/skill:sharp-help`，或在命令后追加具体问题 |
 
-`sharp-write-model-pool` 是全量重建流程，不是增量追加。它只写模型池，不创建或修改 `model-candidates.toml`、`model-capabilities.toml`，也不修改 scopedModels 或 scopedAgents。`model-capabilities.toml` 同时供该 skill 读取、严格校验和展示，也供扩展运行时读取并派生委派目录中的能力；能力仍由用户手动维护。旧模型池条目的 `signature_capabilities` 会被忽略，并在全量重建时删除。模型池或能力文件写入成功后都需要 `/reload` 才会重新加载当前扩展配置。
+`sharp-write-model-pool` 是全量重建流程，不是增量追加。它只写模型池，不创建或修改 `model-excluded.toml`、`model-capabilities.toml`，也不修改 scopedModels 或 scopedAgents。`model-capabilities.toml` 同时供该 skill 读取、严格校验和展示，也供扩展运行时读取并派生委派目录中的能力；能力仍由用户手动维护。旧模型池条目的 `signature_capabilities` 会被忽略，并在全量重建时删除。模型池或能力文件写入成功后都需要 `/reload` 才会重新加载当前扩展配置。
 
 新增或修改已发现的 skill 后，执行 `/reload`；如果 Pi 没有重新扫描到新资源，重启 Pi 并检查启动诊断和对应的 `/skill:<name>` 命令。
 

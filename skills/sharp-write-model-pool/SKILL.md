@@ -1,6 +1,6 @@
 ---
 name: sharp-write-model-pool
-description: 全量重建 pi-sharp-agents 的用户级模型池配置 model_pool.toml，从全部 Pi 运行时模型中应用 model-candidates.toml 的候选排除规则，读取、严格校验并展示 model-capabilities.toml 中按完整模型精确匹配的标志性能力，把模型与思考强度配置为独立可路由组合且不写入 signature_capabilities；用户手动调用 /skill:sharp-write-model-pool 要求整理或写入模型池配置时使用。
+description: 全量重建 pi-sharp-agents 的用户级模型池配置 model_pool.toml，从全部 Pi 运行时模型中应用 model-excluded.toml 的模型排除规则，读取、严格校验并展示 model-capabilities.toml 中按完整模型精确匹配的标志性能力，把模型与思考强度配置为独立可路由组合且不写入 signature_capabilities；用户手动调用 /skill:sharp-write-model-pool 要求整理或写入模型池配置时使用。
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 只能通过 `/skill:sharp-write-model-pool` 手动触发。目标是把用户提交并通过全部校验的精确模型与思考强度组合按当前结构全量重建为 Pi sharp-agents 的模型池配置。文件位于当前 Pi agent 目录的 `sharp-agents/model_pool.toml`，不设置顶层 `version` 字段。
 
-这是全量重建，不是增量更新：未列出的旧组合会在全量重建时删除。只写这个文件，不创建或修改 `model-candidates.toml`、`model-capabilities.toml`，也不修改 providers、凭证、scopedModels、scopedAgents、Kimi 配置或其他文件。用户只要求查看、讨论或草稿时不写入。
+这是全量重建，不是增量更新：未列出的旧组合会在全量重建时删除。只写这个文件，不创建或修改 `model-excluded.toml`、`model-capabilities.toml`，也不修改 providers、凭证、scopedModels、scopedAgents、Kimi 配置或其他文件。用户只要求查看、讨论或草稿时不写入。
 
 用户调用本 skill 时，默认目标就是重新配置模型池。不要通过 `ask_user_question` 或其他结构化问卷询问配置目的；候选展示和配置输入都使用普通回复。需要用户输入时，直接展示候选表格与输入格式，等待用户在下一条普通消息中提供完整目标组合。用户随调用已经提供完整目标组合时，直接进入校验，不重复索取。用户要求重新配置或写入模型池时，完整目标组合通过全部校验后直接生成并展示完整草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，不再向用户询问或等待二次确认。
 
@@ -33,7 +33,7 @@ k3.1-pro high L2
 
 ### 1. 定位与读取
 
-通过 Pi 提供的 `getAgentDir()`、当前配置或 `PI_CODING_AGENT_DIR` 确认实际 agent-dir，不要假定默认路径。目标路径是 `<agent-dir>/sharp-agents/model_pool.toml`，候选排除文件是 `<agent-dir>/sharp-agents/model-candidates.toml`，能力文件是 `<agent-dir>/sharp-agents/model-capabilities.toml`。在列出候选之前读取候选排除文件：
+通过 Pi 提供的 `getAgentDir()`、当前配置或 `PI_CODING_AGENT_DIR` 确认实际 agent-dir，不要假定默认路径。目标路径是 `<agent-dir>/sharp-agents/model_pool.toml`，模型排除文件是 `<agent-dir>/sharp-agents/model-excluded.toml`，能力文件是 `<agent-dir>/sharp-agents/model-capabilities.toml`。本 skill 只读取 `model-excluded.toml`，不回退读取旧文件名。在列出候选之前读取模型排除文件：
 
 - 文件不存在表示没有排除项。
 - 文件存在时，使用 TOML 解析器读取 `excluded_models` 和 `excluded_prefixes`。两个字段都必须是字符串数组；省略的字段按空数组处理。`excluded_models` 对完整 `provider/modelId` 做精确匹配，`excluded_prefixes` 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配。
@@ -58,7 +58,7 @@ k3.1-pro high L2
 
 `scopedModels` 只影响实际委派，不影响这里展示或配置模型。本 skill 可以展示并接受 scope 外模型，但如果用户写入后仍未调整 scope，运行时会拒绝该模型的委派；由用户通过 `/scoped-models` 动态调整，本 skill 不调用该交互命令，也不修改 scopedModels。
 
-用户点名被排除模型时，不得接受该输入或写入配置。说明它不在当前候选范围，要求用户先手动修改 `<agent-dir>/sharp-agents/model-candidates.toml`，再重新调用 `/skill:sharp-write-model-pool`；本 skill 不代为创建或修改排除文件，重新读取前仍按原范围拒绝。
+用户点名被排除模型时，不得接受该输入或写入配置。说明它不在当前候选范围，要求用户先手动修改 `<agent-dir>/sharp-agents/model-excluded.toml`，再重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有任务全部结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）；本 skill 不代为创建或修改排除文件，重新读取前仍按原范围拒绝。
 
 收到用户的完整目标组合后，先完成第 3 节全部校验；任何失败都停止并让用户修正。全部校验通过后，展示已读取的现有配置；若旧条目含 `signature_capabilities`，标明它会被忽略并从重建结果中删除。再展示完整目标组合及相对旧配置的新增、保留和删除差异，逐项列出每个组合的完整 `model`、`thinking`、`difficulty`、派生 `label`、模态和能力。每项能力都必须标明来自 `model-capabilities.toml` 的精确模型条目，或说明因文件不存在、无对应条目或空数组而得到 `[]`，并说明能力不写入模型池。这些展示与第 4 节的完整 TOML 草稿均为执行过程中的信息展示，不构成等待确认的分支。
 

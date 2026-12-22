@@ -100,11 +100,11 @@ pi -e ./src/index.ts
 ```text
 config.toml
 model_pool.toml
-model-candidates.toml
+model-excluded.toml
 model-capabilities.toml
 ```
 
-受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents` 或 `subagent` 表。项目级模型池配置按完整表键（等于派生 label）合并用户级条目：仅当相同 label 的 `model` 与 `thinking` 都相同时，才用项目条目整体覆盖同 label 的用户条目；相同 label 对应不同 `model + thinking`（如不同 provider 派生同名 label）会合并报错，不会覆盖或静默改名。合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-candidates.toml` 和 `model-capabilities.toml` 只位于用户级目录，不支持项目级覆盖。候选排除文件只供配置 skill 使用；能力文件同时供配置 skill 和扩展运行时读取。
+受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents` 或 `subagent` 表。项目级模型池配置按完整表键（等于派生 label）合并用户级条目：仅当相同 label 的 `model` 与 `thinking` 都相同时，才用项目条目整体覆盖同 label 的用户条目；相同 label 对应不同 `model + thinking`（如不同 provider 派生同名 label）会合并报错，不会覆盖或静默改名。合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-excluded.toml` 和 `model-capabilities.toml` 只位于用户级目录，不支持项目级覆盖。模型排除文件只供配置 skill 使用；能力文件同时供配置 skill 和扩展运行时读取。
 
 从示例开始：
 
@@ -112,7 +112,7 @@ model-capabilities.toml
 mkdir -p ~/.pi/agent/sharp-agents
 cp examples/config.toml ~/.pi/agent/sharp-agents/config.toml
 cp examples/model_pool.toml ~/.pi/agent/sharp-agents/model_pool.toml
-cp examples/model-candidates.toml ~/.pi/agent/sharp-agents/model-candidates.toml
+cp examples/model-excluded.toml ~/.pi/agent/sharp-agents/model-excluded.toml
 cp examples/model-capabilities.toml ~/.pi/agent/sharp-agents/model-capabilities.toml
 ```
 
@@ -173,9 +173,11 @@ extensions = [
 
 扩展还向主 Agent 注入独立的完整 Pi 运行时基础模型目录，逐项包含 `provider/modelId`、输入模态和 `thinking_supported`。该目录不受 scope 或模型池配置限制，只供 `sharp-write-model-pool` 展示和接受配置候选，不是委派候选。
 
-`model-candidates.toml` 只由 `sharp-write-model-pool` 读取，扩展运行时不会读取它，因此它不会改变 `buildModelCatalog`、`resolveModel` 或 resume。`excluded_models` 对完整 `provider/modelId` 做精确匹配，`excluded_prefixes` 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配，两者都是字符串数组。文件不存在表示没有排除项；非法 TOML、字段类型错误或读取失败会阻止 skill 写入 `model_pool.toml`。配置助手从全部运行时模型中应用这些排除规则，完整展示剩余模型及其思考强度和输入模态，并报告运行时总数、可选数和排除并集数量。示例默认不排除任何模型，见 `examples/model-candidates.toml`。
+`model-excluded.toml`（模型排除文件）只由 `sharp-write-model-pool` 读取，扩展运行时不会读取它，因此它不会改变 `buildModelCatalog`、`resolveModel`、resume 或 `scopedModels`。`excluded_models` 对完整 `provider/modelId` 做精确匹配，`excluded_prefixes` 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配，两者都是字符串数组，默认 `[]`。文件不存在表示没有排除项；非法 TOML、字段类型错误或读取失败会阻止 skill 写入 `model_pool.toml`。配置助手从全部运行时模型中应用这些排除规则，完整展示剩余模型及其思考强度和输入模态，并报告运行时总数、可选数和排除并集数量。示例默认不排除任何模型，见 `examples/model-excluded.toml`。
 
-排除文件只能由用户手动调整，skill 不创建或修改它，也不修改 scopedModels。scopedModels 只影响实际委派；助手可以展示和配置 scope 外模型，但运行时若仍被 scope 排除，委派会失败，需要用户通过 `/scoped-models` 动态调整。
+排除文件只能由用户手动调整，skill 不创建或修改它，也不修改 scopedModels。scopedModels 只影响实际委派；助手可以展示和配置 scope 外模型，但运行时若仍被 scope 排除，委派会失败，需要用户通过 `/scoped-models` 动态调整。修改排除规则后需重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在任务全部结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）。
+
+迁移提示：从使用 `model-candidates.toml` 的旧版本升级的环境，需手动将 `<agent-dir>/sharp-agents/model-candidates.toml` 重命名为 `<agent-dir>/sharp-agents/model-excluded.toml`（`excluded_models`、`excluded_prefixes` 排除字段保持不变）。本扩展只读取 `model-excluded.toml`，不回退读取旧文件名，残留的旧文件不会被读取。
 
 `model-capabilities.toml` 同时由扩展运行时和 `sharp-write-model-pool` 读取。它使用 `[models."kimi-coding/k3.1-pro"]` 这样的完整 `provider/modelId` 表键，每个条目必须包含 `signature_capabilities` 字符串数组，且不能含其他字段。运行时按完整模型精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由；用户级和受信任项目级模型池条目都使用这一来源。匹配不经过 label、简写或 thinking，同一模型的所有 thinking 条目继承同一数组。文件不存在、模型无条目或数组为空都表示运行时目录能力和配置助手展示能力为 `[]`。数组项必须非空、已经 trim 且不含换行或 NUL，空数组合法；非法 TOML、未知字段、非完整模型表键、类型或字符串校验失败会使运行时配置加载原子失败，并阻止 skill 写入模型池。配置助手展示的完整运行时候选列表会逐项列出从该文件得到的能力（包括 `[]`）并标明来源，但不会把能力写入模型池，也不接受每次手动输入能力。该文件只能由用户手动维护，全量重建不会改写它，示例见 `examples/model-capabilities.toml`。单独修改能力文件后执行 `/reload` 即可生效，不需要重建模型池；重载会取消所有排队和运行中的任务，执行前必须等待这些任务结束。
 

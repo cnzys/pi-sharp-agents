@@ -193,19 +193,19 @@ test("example subagent relative and home extensions resolve from config director
 	]);
 });
 
-test("model-candidates.toml is a skill helper input ignored by runtime configuration", (t) => {
-	const root = makeTempDir(t, "sharp-agents-candidates-");
+test("model-excluded.toml is a skill helper input ignored by runtime configuration", (t) => {
+	const root = makeTempDir(t, "sharp-agents-excluded-");
 	const agentDir = path.join(root, "agent");
 	const cwd = path.join(root, "workspace");
 	const configDir = path.join(agentDir, "sharp-agents");
 	fs.mkdirSync(configDir, { recursive: true });
 	fs.mkdirSync(cwd, { recursive: true });
 
-	const candidatesPath = path.join(repoRoot, "examples", "model-candidates.toml");
-	const rawCandidates = parse(fs.readFileSync(candidatesPath, "utf8"), { unsafeKeyBehaviour: "throw" }) as unknown as Record<string, unknown>;
-	assert.deepEqual(Object.keys(rawCandidates).sort(), ["excluded_models", "excluded_prefixes"]);
+	const excludedPath = path.join(repoRoot, "examples", "model-excluded.toml");
+	const rawExcluded = parse(fs.readFileSync(excludedPath, "utf8"), { unsafeKeyBehaviour: "throw" }) as unknown as Record<string, unknown>;
+	assert.deepEqual(Object.keys(rawExcluded).sort(), ["excluded_models", "excluded_prefixes"]);
 	for (const key of ["excluded_models", "excluded_prefixes"]) {
-		const value = rawCandidates[key];
+		const value = rawExcluded[key];
 		assert.ok(Array.isArray(value) && value.every((item) => typeof item === "string"), key);
 	}
 
@@ -215,21 +215,21 @@ test("model-candidates.toml is a skill helper input ignored by runtime configura
 	assert.ok(Object.keys(baseline.modelPoolEntries).length > 0);
 
 	fs.writeFileSync(
-		path.join(configDir, "model-candidates.toml"),
+		path.join(configDir, "model-excluded.toml"),
 		'excluded_models = ["kimi-coding/k3.1-pro", "provider-a/small-model"]\nexcluded_prefixes = ["kimi-coding/", "provider-a/"]\n',
 	);
-	const withCandidates = loadConfiguration(cwd, { agentDir, projectTrusted: false });
-	assert.equal(withCandidates.error, undefined);
-	assert.deepEqual(withCandidates.modelPoolEntries, baseline.modelPoolEntries);
+	const withExcluded = loadConfiguration(cwd, { agentDir, projectTrusted: false });
+	assert.equal(withExcluded.error, undefined);
+	assert.deepEqual(withExcluded.modelPoolEntries, baseline.modelPoolEntries);
 
 	for (const invalidSource of [
 		'excluded_models = ["unterminated',
 		'excluded_models = "not-an-array"\n',
 	]) {
-		fs.writeFileSync(path.join(configDir, "model-candidates.toml"), invalidSource);
-		const withInvalidCandidates = loadConfiguration(cwd, { agentDir, projectTrusted: false });
-		assert.equal(withInvalidCandidates.error, undefined, invalidSource);
-		assert.deepEqual(withInvalidCandidates.modelPoolEntries, baseline.modelPoolEntries);
-		assert.deepEqual(withInvalidCandidates.snapshot, baseline.snapshot);
+		fs.writeFileSync(path.join(configDir, "model-excluded.toml"), invalidSource);
+		const withInvalidExcluded = loadConfiguration(cwd, { agentDir, projectTrusted: false });
+		assert.equal(withInvalidExcluded.error, undefined, invalidSource);
+		assert.deepEqual(withInvalidExcluded.modelPoolEntries, baseline.modelPoolEntries);
+		assert.deepEqual(withInvalidExcluded.snapshot, baseline.snapshot);
 	}
 });

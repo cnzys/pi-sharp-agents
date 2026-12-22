@@ -106,7 +106,7 @@ test("sharp-write-model-pool displays capabilities without writing them into the
 	assert.doesNotMatch(skill, /`signature_capabilities` 必须逐字段等于/);
 	assert.match(skill, /同一模型[^\n]*thinking[^\n]*同一数组/);
 	assert.match(skill, /不得从用户输入或旧模型池补充能力/);
-	assert.match(skill, /只写这个文件，不创建或修改 `model-candidates\.toml`、`model-capabilities\.toml`/);
+	assert.match(skill, /只写这个文件，不创建或修改 `model-excluded\.toml`、`model-capabilities\.toml`/);
 	assert.match(skill, /全量重建时不得创建、改写或删除它/);
 	assert.match(skill, /`signature_capabilities`[^\n]*(?:不存在|不包含)|(?:不存在|不包含)[^\n]*`signature_capabilities`/);
 });

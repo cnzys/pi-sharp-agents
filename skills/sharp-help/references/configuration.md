@@ -11,7 +11,7 @@
 ```text
 <agent-dir>/sharp-agents/config.toml
 <agent-dir>/sharp-agents/model_pool.toml
-<agent-dir>/sharp-agents/model-candidates.toml
+<agent-dir>/sharp-agents/model-excluded.toml
 <agent-dir>/sharp-agents/model-capabilities.toml
 ```
 
@@ -22,15 +22,15 @@
 <项目>/.pi/sharp-agents/model_pool.toml
 ```
 
-项目级文件只在项目受信任时读取。两个辅助文件 `model-candidates.toml` 和 `model-capabilities.toml` 只有用户级形式，不支持项目级覆盖。`[subagent]` 只能出现在用户级 `config.toml`；项目级文件只要出现该表，即使表为空，也会使配置加载失败。
+项目级文件只在项目受信任时读取。两个辅助文件 `model-excluded.toml` 和 `model-capabilities.toml` 只有用户级形式，不支持项目级覆盖。`[subagent]` 只能出现在用户级 `config.toml`；项目级文件只要出现该表，即使表为空，也会使配置加载失败。
 
 手动修改运行配置、模型池、能力文件、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
 
 ## 2. 运行配置与辅助文件的边界
 
-扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，用户级的 `model-capabilities.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]` 表仅允许用户级配置。运行时按完整 `provider/modelId` 从能力文件精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由。`model-candidates.toml` 只供 `sharp-write-model-pool` 配置助手读取，不影响运行时目录、模型解析或 resume。
+扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，用户级的 `model-capabilities.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]` 表仅允许用户级配置。运行时按完整 `provider/modelId` 从能力文件精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由。`model-excluded.toml` 只供 `sharp-write-model-pool` 配置助手读取，不影响运行时目录、模型解析或 resume。
 
-辅助文件的变化不会自动改写模型池。修改 `model-candidates.toml` 后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，再执行 `/reload`。修改 `model-capabilities.toml` 后只需执行 `/reload`，不需要为此重建模型池；运行时和配置助手都会读取新能力。
+辅助文件的变化不会自动改写模型池。修改 `model-excluded.toml` 后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有任务结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）。修改 `model-capabilities.toml` 后只需执行 `/reload`，不需要为此重建模型池；运行时和配置助手都会读取新能力。
 
 ## 3. config.toml
 
@@ -207,9 +207,11 @@ modalities = ["text", "image"]
 
 空池只允许符合条件的主 Agent 精确组合回退：当前主模型和 thinking 都存在，模型运行时可用且在 scope 内，并且 Pi 支持该 thinking。回退没有配置的难度或标志性能力。
 
-## 5. model-candidates.toml：候选排除辅助文件
+## 5. model-excluded.toml：模型排除文件
 
-此文件只由配置助手读取，用户手动维护，路径是 `<agent-dir>/sharp-agents/model-candidates.toml`。配置助手不会创建或修改它。
+此文件只由 `sharp-write-model-pool` 配置助手读取，由用户手动维护，路径是 `<agent-dir>/sharp-agents/model-excluded.toml`，不支持项目级覆盖。配置助手不会创建或修改它。本扩展只读取 `model-excluded.toml`，不回退读取旧文件名。
+
+从使用 `model-candidates.toml` 的旧版本升级的环境，需手动将 `<agent-dir>/sharp-agents/model-candidates.toml` 重命名为 `<agent-dir>/sharp-agents/model-excluded.toml`（`excluded_models`、`excluded_prefixes` 字段保持不变）。本扩展不回退读取旧文件名，残留的旧文件不会被读取。修改排除规则后需重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有排队和运行中的任务全部结束后执行 `/reload`（`/reload` 会取消这些任务）。
 
 | 字段 | 类型 | 默认值 | 匹配规则 |
 | --- | --- | --- | --- |
@@ -245,7 +247,7 @@ signature_capabilities = ["图片识别"]
 - 文件不存在、模型没有条目或条目为 `[]`，都表示该模型的运行时目录能力和配置助手展示能力为 `[]`。
 - 非法 TOML、未知字段、非完整模型表键、错误类型、非法字符串或读取失败有两项后果：使扩展运行时配置加载原子失败，并使配置助手停止、不得写入 `model_pool.toml`。
 
-配置助手展示应用候选排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不接受手动能力列表，也不从旧模型池继承能力。配置助手只展示能力，不写入模型池。第三列使用逗号分隔的一个或多个难度，例如 `step-5 high L1,L2`；逗号两侧不加空格，写盘时转换为 `difficulty = ["L1", "L2"]`。写后语义比对必须覆盖整个难度数组，不得只检查首个元素，并确认每个模型池条目不含 `signature_capabilities`，不把该字段与能力文件比对；保留数组顺序仅用于目录展示，不表示优先级，也不影响路由。
+配置助手展示应用模型排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不接受手动能力列表，也不从旧模型池继承能力。配置助手只展示能力，不写入模型池。第三列使用逗号分隔的一个或多个难度，例如 `step-5 high L1,L2`；逗号两侧不加空格，写盘时转换为 `difficulty = ["L1", "L2"]`。写后语义比对必须覆盖整个难度数组，不得只检查首个元素，并确认每个模型池条目不含 `signature_capabilities`，不把该字段与能力文件比对；保留数组顺序仅用于目录展示，不表示优先级，也不影响路由。
 
 需要新增或修改能力时，先手动编辑此文件，再执行 `/reload`；不需要为此重建模型池。`/reload` 会取消所有排队和运行中的任务，执行前必须等待这些任务结束。若同时需要调整模型池，再调用 `/skill:sharp-write-model-pool` 全量重建 `model_pool.toml`；未列入新目标的旧组合会在全量重建时删除，旧条目的 `signature_capabilities` 会被移除。该 skill 保留差异展示、直接覆盖写入和写后语义校验，但不会改写能力文件。
 
