@@ -45,7 +45,7 @@
 | `execution.agent_scope` | string | `"user"` | 只能是 `"user"`、`"project"`、`"both"`；控制自定义 agent 的发现层级，内置 agent 始终保留 |
 | `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前是否请求确认；`false` 不绕过项目信任或 `agent_scope` |
 | `scoped_agents.enabled` | string[] | 未设置 | 仅用户级；元素必须是非空字符串，解析时 trim 并去重 |
-| `subagent.extensions` | string[] | `[]` | 仅用户级；支持 npm、git、HTTPS 包源和本地路径，拒绝 `builtin:` 条目；每项必须是已 trim 的非空单行字符串，解析时去重，拒绝换行和 NUL |
+| `subagent.extensions` | string[] | `[]` | 仅用户级；支持 npm、git、HTTPS、`file://` 本地文件 URL 和本地路径；`builtin:`、其他协议及 SCP `git@host:` 写法在配置加载时使整份配置原子失败；每项必须是已 trim 的非空单行字符串，解析时去重，拒绝换行和 NUL |
 
 `agent_scope` 的三个值含义如下：
 
@@ -99,6 +99,7 @@ confirm_project_agents = true
 | npm 包源 | `npm:@scope/pi-tools@1.0.0` | 按 Pi 包源规则安装或加载 |
 | git 仓库源 | `git:github.com/example/pi-tools@v1` | 按 Pi 包源规则获取 |
 | HTTPS 源 | `https://github.com/example/pi-tools` | 按 Pi 扩展源规则处理 |
+| `file://` 本地文件 URL | `file:///absolute/path/to/extension.ts` | 必须以小写 `file://` 开头且能转成绝对本地路径；用 `fileURLToPath` 转为本地绝对路径（支持 `file://localhost/`、`%20` 等编码解码），与本地路径写法一起按解析后的路径字符串去重 |
 | 本地路径 | `./extensions/local.ts` | 相对路径以 `config.toml` 所在目录为 base，不以主会话工作目录为 base |
 | home 路径 | `~/extensions/custom.ts` | `~` 路径扩展到用户 home |
 
@@ -110,18 +111,46 @@ extensions = [
   "npm:pi-model-calibrate",
   "git:github.com/example/pi-tools@v1",
   "https://github.com/example/pi-tools",
+  "file:///absolute/path/to/extension.ts",
   "./extensions/local.ts",
   "~/extensions/custom.ts",
 ]
 ```
 
-每个条目必须是字符串。字符串必须已 trim，解析时再去重；空字符串、仅空白、首尾空白、含换行或 NUL 的条目都会使配置校验失败。`builtin:` 条目也会被拒绝，因为四个内置扩展始终自动加载，不通过白名单配置。
+每个条目必须是字符串，且必须已 trim；空字符串、仅空白、首尾空白、含换行或 NUL 的条目都会使配置校验失败。白名单在配置加载（`loadConfiguration`）阶段校验，支持以下 5 类来源：
+
+- `npm:` 包源、`git:` 仓库源：原样透传（如 `git:github.com/org/repo`）。
+- `https://` 来源：必须以精确小写 `https://` 开头，原样透传。
+- `file://` 本地文件 URL：必须以小写 `file://` 开头且能转成绝对本地路径，用 `fileURLToPath` 转为本地绝对路径（支持 `file:///...`、`%20` 等编码字符解码、`file://localhost/...`）。
+- 本地路径：相对路径以用户 `config.toml` 所在目录（`<agent-dir>/sharp-agents`）为 base 解析，`~` 展开为主目录，绝对路径原样归一；Windows `C:\`、`C:/` 盘符路径按本地路径接受。
+
+`file://` 转换出的本地绝对路径与 `./`、`~/`、绝对路径等本地路径写法，按最终解析出的路径字符串一起规范化去重（保留首次出现顺序；不做 realpath，也不要求文件在磁盘存在）。
+
+以下写法会在配置加载阶段直接拒绝：
+
+- `builtin:` 条目：最先专属拒绝（原有错误提示不变），因为四个内置扩展始终自动加载，不通过白名单配置。
+- `npm:`、`git:`、`https://` 以外的其他 URI scheme 及大小写、拼写变体：如 `http:`/`http://`、`ssh:`、`github:`、`HTTPS://`、`NPM:foo`、缺 `//` 的 `https:github.com/...`、单斜杠 `https:/...`、缺冒号的 `https//...`/`http//...`。
+- SCP 风格 SSH 简写：如 `git@github.com:org/repo.git`、`git@host:path`；git 仓库统一写 `git:github.com/...`。
+- 非 `file://` 形式或畸形的 `file:` URL：如 `file:./relative.ts`、`file:/single.ts`、带端口的 `file://localhost:99/x`、非法百分号编码 `file://%zz`、编码斜杠 `%2F` 等。要相对 `config.toml` 引用文件，请用 `./...` 本地路径。
+
+含 scheme/SCP 歧义的裸相对路径如 `foo:bar.ts` 会被当作 `foo:` scheme 拒绝；含 `@` 的相对路径同理可能产生歧义。规避方法：写 `./foo:bar.ts` 或 `dir/foo:bar.ts`（以 `.` 或带 `/` 的路径段开头就不会误判），含 `@` 时同理写 `./a@b:c.ts` 或 `dir/a@b:c.ts`。
+
+白名单任一条目格式错误都会使整份配置原子失败：`snapshot` 不生成，新建与 resume 在 `execute` 前直接返回 `configuration_error`，不再等到子进程启动后 exit 1。
 
 新建和 resume 都使用当前已加载的白名单，扩展名单不会冻结到旧 agent record。修改文件本身不会改变当前运行时；先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单只影响后续任务，`/reload` 会取消所有排队和运行中的任务。删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。
 
-未配置白名单时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会在子进程加载。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，但现有 `mcp__*` 子代理工具排除规则不变；加载扩展不等于绕过工具 allowlist。`pi-rewind` 即使显式加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
+未配置白名单时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会在子进程加载。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，且子进程 `--exclude-tools` 对所有子进程生效、只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用，由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）。省略 `tools` 的 `generalist` 或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。加载扩展或注册工具不等于绕过工具 allowlist；权限与只读边界主要靠 `tools` 配置，工具 allowlist 也不是操作系统沙箱。`pi-rewind` 即使显式加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
 
 白名单扩展会在子进程中执行代码，拥有当前用户的操作系统权限。只添加审查过的来源；白名单不是沙箱。该行为以 Pi 1.10.0 为基线，升级 Pi 后应检查四个内置扩展名称以及 `--no-extensions`、`-e` 的加载语义是否仍然兼容。
+
+#### 子进程的 skill 与 context 文件加载
+
+子进程不做 skill 隔离，也不隔离 context 文件。扩展给子进程传了 `--no-extensions` 和 `-e ...`，但没有传 `--no-skills` 或 `--no-context-files`；Pi 的 `--no-extensions` 只过滤扩展路径，不影响 skills 与 context 文件。
+
+- **skills 加载**：用户级 skills、包通过 `pi.skills` 声明的 skills（含 `-e` 包源附带的 skills），以及符合 Pi 项目信任规则的项目级 skills，仍按 Pi 规则加载。项目级 skills 受项目信任约束；项目信任规则按 Pi 的发现与信任机制执行。
+- **skill 调用**：Pi 在启动时只把 skill 的名称、描述和路径放入系统提示，不把完整正文放进上下文；子代理有 `read` 工具时可按需读取 `SKILL.md`。frontmatter `disable-model-invocation: false` 允许模型自动选择该 skill，`true` 时只能显式 `/skill:<name>` 调用。
+- **context 文件加载**：`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 等 context 文件按 Pi 规则从 agentDir 与 cwd 向上的祖先目录加载。context 文件加载不额外检查 `projectTrusted`，不要把它描述为只有受信任项目才加载。
+- **权限与沙箱边界**：skill 是指令引导而非权限沙箱，不授予也不收回工具权限。子代理的硬工具边界由 agent `tools` 列表和 `--exclude-tools`（上述 5 个委派工具）决定。不希望子代理使用某个工具时，在 agent `tools` 中限制；不要依赖 skill frontmatter `allowed-tools` 做权限限制（Pi 会解析但忽略该字段）。
 
 ## 4. model_pool.toml
 
@@ -234,9 +263,11 @@ signature_capabilities = ["图片识别"]
 
 `/scoped-agents` 是扩展提供的交互式 TUI 命令，用来编辑用户级 `config.toml` 的 `scoped_agents.enabled`：
 
-- 全部启用时删除 `enabled` 字段。
-- 全部禁用时写入 `enabled = []`。
-- 部分启用时写入名单，并保留名单中暂时未发现的已有名称。
+- 未改动勾选（净集合未变）时保存幂等：若磁盘原本有显式 `enabled` 数组，原样写回原数组（保留原顺序和其中暂时未发现的名称），即使已知项原本全选或全不选，也不会改成省略或 `[]`。
+- 原本省略 `enabled`（原本全开）时：仍全选则保持省略；取消部分勾选写选中项数组；全不选写 `enabled = []`。
+- 主动全不选（原本有可见勾选、净改为全不选）时：写入 `enabled = []`，这会清空包括暂时未发现名称在内的所有名单项（`enabled = []` 表示禁用所有 agent_type 的语义不变）。
+- 净变化后部分勾选时：写入合并数组，保留仍存活的未发现名称及其原相对顺序，新勾选已知类型按名称排序追加在末尾。
+- 原本有 `enabled`、净变化后全选已知类型时：若合并后不含未发现名称，删除 `enabled` 转为省略（通配全开）；若仍含未发现名称，保留非空数组，不因全选已知项转为全开，也不丢失未发现名称。原本为不含未发现名称的非全量显式名单时，净改选为全选已知类型会删除 `enabled` 转为通配全开；原本已是显式全量名单时，未改动保存仍保留该显式数组，如需转为省略 `enabled` 的通配全开，可手动编辑 `config.toml` 删除该字段，或先在 `/scoped-agents` 取消一项保存、再重新全选保存。
 - 非交互模式不会打开选择器，需要手动编辑用户级文件。
 - 保存只修改磁盘，不修改当前已加载快照，也不会取消任务。执行 `/reload` 后新名单才影响当前会话的新建和 resume，但重载会取消所有排队和运行中的任务；执行前必须等待这些任务结束。
 
@@ -260,6 +291,8 @@ tools: read, grep, find, ls
 - 同名覆盖顺序是内置、用户级、受信任项目级，但 `agent_scope` 决定后两层是否参与发现。
 - 项目级同名覆盖不能扩大前一层工具权限：两层都省略 `tools` 时可以继续省略；两层都显式声明时，项目列表必须是前一层列表的子集；一层省略而另一层显式声明时，拒绝该项目覆盖并保留前层定义。
 - 新的项目级独立类型没有前层定义可比较，仍须通过项目信任、scope 和执行确认。
-- 显式工具列表会排除 `mcp__*`；所有子进程还排除继续委派工具。即使内置 MCP 扩展默认加载，`mcp__*` 排除规则仍然不变。工具 allowlist 不是操作系统沙箱。
+- 显式 `tools` 列表作为 `--tools` allowlist 传给子进程，省略 `tools` 表示沿用子进程默认工具；所有子进程都通过 `--exclude-tools` 排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，`--exclude-tools` 不再排除 `mcp__*`。
+- 子进程**不再全局排除 MCP 工具**：MCP 工具是否注册、激活声明与可调用由服务器 `exposure`、agent `tools`（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。默认四个非通用内置 agent（`coder`、`explore`、`reviewer`、`documentalist`）的 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）。`generalist`（省略 `tools`）或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。
+- 权限与只读边界主要靠 `tools` 配置而非全局排除全部 MCP；工具 allowlist 不是操作系统沙箱，也不要依赖 skill frontmatter `allowed-tools` 做权限限制。
 
 项目级 agent 默认在每次执行前请求确认。`confirm_project_agents = true` 时，如果当前模式无法显示确认界面，项目 agent 不能执行；设为 `false` 只跳过这次确认，不绕过其他限制。

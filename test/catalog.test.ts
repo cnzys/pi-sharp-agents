@@ -200,6 +200,8 @@ test("missing user file gives current-structure skill guidance without guessed s
 	assert.doesNotMatch(section, /version\s*=|\bv1\b|\bv2\b|migrat/i);
 	assert.doesNotMatch(section, /billing_type|size =|strengths|excluded_tasks|thinking_levels|notes/);
 	assert.doesNotMatch(section, /difficulty =/);
+	assert.doesNotMatch(section, /经确认后/);
+	assert.match(section, /直接全量重建模型池，不再询问或等待二次确认/);
 	writeProjectModelPoolEntry(config, ctx);
 	const projectOnly = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent"), projectTrusted: true });
 	assert.equal(projectOnly.error, undefined);
@@ -241,9 +243,10 @@ test("routing section includes model routing and mandatory delegation workflow r
 	assert.doesNotMatch(section, /billing=|size=|strengths=|excluded=|note=/);
 	assert.match(section, /凡是不确定内容需要核实，都必须委派/);
 	assert.match(section, /代码库、日志和本地资料探索委派 `explore`/);
-	assert.match(section, /外部资料调研必须委派，并根据任务目的选择具备相应工具的专业 agent/);
+	assert.match(section, /外部资料调研必须委派/);
 	assert.match(section, /只有当前已定义且启用的类型中没有具备相应工具的合适专业类型时，才使用 `generalist`/);
-	assert.match(section, /不得承担外部资料调研/);
+	assert.doesNotMatch(section, /explore[^\n]*只有[^\n]*`read`[^\n]*`grep`|不能承担外部资料调研|不得承担外部资料调研/);
+	assert.match(section, /`tools=`/);
 	assert.match(section, /不得交给 `explore` 或由你亲自调研/);
 	assert.match(section, /不得因为任务小、修改少或看似直接而亲自探索或调研/);
 	assert.match(section, /修改任务默认按 `explore` → `Worker` → `reviewer` → 主 Agent 交付执行报告/);

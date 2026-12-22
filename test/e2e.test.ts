@@ -173,7 +173,19 @@ label = "model-a-low"
 			assert.match(run.output, /UNIQUE_AGENT_ADDENDUM/);
 			assert.match(run.output, /CHILD_TOOLS=/);
 			assert.match(run.output, /restriction=true/);
-			const childTools = run.output.match(/CHILD_TOOLS=([^;]*)/)?.[1]?.split(",") ?? [];
+			const rawTools = run.output.match(/CHILD_TOOLS=([^;]*)/)?.[1];
+			assert.ok(rawTools, `Missing CHILD_TOOLS in ${run.output}`);
+			const childTools = rawTools.split(",").filter(Boolean);
+			assert.ok(childTools.length > 0, `Empty CHILD_TOOLS in ${run.output}`);
+			assert.ok(childTools.includes("read"), `Missing positive control read in ${run.output}`);
+			assert.ok(childTools.includes("mcp__fixture__probe"), `Missing MCP-prefixed probe in ${run.output}`);
+
+			const rawFixtureRegistered = run.output.match(/fixture_registered=([^;]*)/)?.[1];
+			assert.notEqual(rawFixtureRegistered, undefined, `Missing fixture_registered in ${run.output}`);
+			const fixtureRegistered = (rawFixtureRegistered ?? "").split(",").filter(Boolean);
+			for (const tool of ["Agent", "subagent", "SubagentWorkflow", "steer_subagent", "send_subagent_message"]) {
+				assert.ok(fixtureRegistered.includes(tool), `Fixture did not register ${tool} in child: ${run.output}`);
+			}
 			for (const tool of ["Agent", "subagent", "SubagentWorkflow", "steer_subagent", "send_subagent_message"]) {
 				assert.equal(childTools.includes(tool), false, `Unexpected child tool ${tool}: ${run.output}`);
 			}
@@ -202,7 +214,6 @@ label = "model-a-low"
 				.join("");
 			assert.match(finalText, /E2E_DONE/);
 			assert.match(finalText, /tools=.*\bAgent\b/);
-			assert.doesNotMatch(finalText, /SubagentWorkflow|steer_subagent|send_subagent_message/);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}

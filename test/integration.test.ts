@@ -499,3 +499,212 @@ test(
 		}
 	},
 );
+
+test(
+	"real Pi child: explore keeps MCP tools out while generalist calls a direct MCP server tool",
+	{ skip: !RUN_REAL_PI, timeout: 120_000 },
+	async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-agents-mcp-integration-"));
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		const previousChildMarker = process.env.PI_SHARP_AGENTS_SUBAGENT;
+		const previousScript = process.argv[1];
+		let manager: ExecutionManager | undefined;
+		try {
+			const agentDir = path.join(root, "agent");
+			const cwd = path.join(root, "workspace");
+			const parentSessionDir = path.join(root, "parent-sessions");
+			fs.mkdirSync(cwd, { recursive: true });
+			fs.mkdirSync(agentDir, { recursive: true });
+
+			const fixturePath = fileURLToPath(new URL("./fixtures/faux-provider.ts", import.meta.url));
+			const mcpServerScript = `
+const readline = require("node:readline");
+const rl = readline.createInterface({ input: process.stdin });
+const tools = [
+  {
+    name: "echo",
+    description: "Echo input text",
+    inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }
+  },
+  {
+    name: "script_only",
+    description: "Script-only MCP tool",
+    inputSchema: { type: "object", properties: { text: { type: "string" } } }
+  }
+];
+function reply(id, result) {
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+}
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let request;
+  try { request = JSON.parse(line); } catch { return; }
+  if (request.id === undefined || request.id === null) return;
+  if (request.method === "initialize") {
+    reply(request.id, {
+      protocolVersion: request.params.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "sharptest", version: "1.0.0" }
+    });
+    return;
+  }
+  if (request.method === "ping") {
+    reply(request.id, {});
+    return;
+  }
+  if (request.method === "tools/list") {
+    reply(request.id, { tools });
+    return;
+  }
+  if (request.method === "tools/call") {
+    const name = request.params && request.params.name;
+    const args = (request.params && request.params.arguments) || {};
+    if (name === "echo") {
+      reply(request.id, { content: [{ type: "text", text: "echo:" + (args.text || "") }], isError: false });
+    } else {
+      reply(request.id, { content: [{ type: "text", text: "script-only" }], isError: false });
+    }
+    return;
+  }
+  reply(request.id, {});
+});
+rl.on("close", () => process.exit(0));
+`;
+			const mcpExtensionPath = path.join(root, "test-mcp-server.mjs");
+			fs.writeFileSync(
+				mcpExtensionPath,
+				`export default function registerSharpTestMcp(pi) {
+  pi.registerMcpServer("sharptest", {
+    command: process.execPath,
+    args: ["-e", ${JSON.stringify(mcpServerScript)}],
+    exposure: "direct",
+    toolExposure: { script_only: "codemode" }
+  });
+}
+`,
+			);
+
+			const paths = getConfigPaths(cwd, agentDir);
+			fs.mkdirSync(path.dirname(paths.userConfig), { recursive: true });
+			fs.writeFileSync(
+				paths.userConfig,
+				`[subagent]\nextensions = [${[fixturePath, mcpExtensionPath].map((entry) => JSON.stringify(entry)).join(", ")}]\n`,
+			);
+
+			process.env.PI_CODING_AGENT_DIR = agentDir;
+			delete process.env.PI_SHARP_AGENTS_SUBAGENT;
+			const packageEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+			process.argv[1] = path.join(path.dirname(packageEntry), "bundle", "cli.js");
+
+			const runtime = await ModelRuntime.create({
+				authPath: path.join(agentDir, "auth.json"),
+				modelsPath: null,
+				refreshOnCreate: false,
+			});
+			const models = new ModelRegistry(runtime);
+			models.registerProvider(faux.provider);
+			await models.refresh({ allowNetwork: false });
+			assert.ok(models.getAvailable().some((model) => model.provider === "sharp-test" && model.id === "model-a"));
+
+			const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: false });
+			assert.equal(loaded.error, undefined);
+			const config = loaded.snapshot;
+			assert.ok(config);
+			assert.deepEqual(config.subagentExtensions, [fixturePath, mcpExtensionPath]);
+			const registry = discoverAgents(config, { projectTrusted: false });
+			assert.ok(registry.agents.has("explore"));
+			assert.ok(registry.agents.has("generalist"));
+
+			const configuredModelPoolEntries: Record<string, ModelPoolEntry> = {
+				"model-a-low": {
+					model: "sharp-test/model-a", thinking: "low", difficulty: ["L0"], label: "model-a-low",
+					signatureCapabilities: [], modalities: ["text"],
+				},
+			};
+			const sessions = new SessionStore(paths.storageRoot);
+			const records = new RecordStore(sessions);
+			const parent = SessionManager.create(cwd, parentSessionDir, { id: "parent-mcp-test" });
+			parent.appendMessage({ role: "user", content: "parent conversation", timestamp: Date.now() });
+			const fakePi = {
+				appendEntry: (customType: string, data?: unknown) => {
+					parent.appendCustomEntry(customType, data);
+				},
+			} as unknown as ExtensionAPI;
+			const ctx = {
+				cwd,
+				sessionManager: parent,
+				modelRegistry: models,
+				scopedModels: [],
+				hasUI: false,
+				isProjectTrusted: () => false,
+				ui: { confirm: async () => false },
+			} as unknown as ExtensionToolContext;
+			manager = new ExecutionManager(new PiProcessExecutor(), records, 2);
+			const tool = createAgentTool({
+				pi: fakePi,
+				records,
+				manager,
+				getConfig: () => config,
+				getConfigError: () => undefined,
+				getRegistry: () => registry,
+				getModelPoolEntries: () => configuredModelPoolEntries,
+			});
+
+			const result = await tool.execute(
+				"mcp-policy-batch",
+				{
+					subagent_arr: [
+						{
+							mode: "create",
+							label: "Explore MCP visibility",
+							agent_type: "explore",
+							prompt: "REPORT_CHILD_TOOLS",
+							model: "sharp-test/model-a",
+							thinking: "low",
+						},
+						{
+							mode: "create",
+							label: "Generalist MCP call",
+							agent_type: "generalist",
+							prompt: "INVOKE_TEST_MCP",
+							model: "sharp-test/model-a",
+							thinking: "low",
+						},
+					],
+				},
+				undefined,
+				undefined,
+				ctx,
+			);
+			const exploreRun = result.details.results[0];
+			const generalistRun = result.details.results[1];
+			assert.equal(result.details.results.length, 2);
+			assert.equal(exploreRun?.status, "completed", textOf(result));
+			assert.equal(generalistRun?.status, "completed", textOf(result));
+
+			const rawExploreTools = exploreRun?.output.match(/CHILD_TOOLS=([^;]*)/)?.[1];
+			assert.ok(rawExploreTools, `Missing CHILD_TOOLS in ${exploreRun?.output}`);
+			const exploreTools = rawExploreTools.split(",").filter(Boolean);
+			assert.deepEqual([...exploreTools].sort(), ["find", "grep", "ls", "read"]);
+			assert.equal(exploreTools.some((toolName) => toolName.startsWith("mcp__")), false);
+			assert.equal(exploreTools.includes("codemode"), false);
+			assert.equal(exploreTools.includes("tool_search"), false);
+
+			const rawGeneralistTools = generalistRun?.output.match(/CHILD_TOOLS=([^;]*)/)?.[1];
+			assert.ok(rawGeneralistTools, `Missing CHILD_TOOLS in ${generalistRun?.output}`);
+			const generalistTools = rawGeneralistTools.split(",").filter(Boolean);
+			assert.ok(generalistTools.includes("mcp__sharptest__echo"), generalistRun?.output);
+			assert.match(generalistRun?.output ?? "", /MCP_CALL_RESULT=/);
+			assert.match(generalistRun?.output ?? "", /echo:hello-mcp/, generalistRun?.output);
+		} finally {
+			await manager?.cancelAll();
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+			if (previousChildMarker === undefined) delete process.env.PI_SHARP_AGENTS_SUBAGENT;
+			else process.env.PI_SHARP_AGENTS_SUBAGENT = previousChildMarker;
+			if (previousScript === undefined) process.argv.splice(1, 1);
+			else process.argv[1] = previousScript;
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	},
+);

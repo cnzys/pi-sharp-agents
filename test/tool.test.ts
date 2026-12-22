@@ -3,8 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
+import { runToolCall, type AgentTool as CoreAgentTool, type AgentToolCallOutcome } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import { validateToolArguments, type Api, type Model } from "@earendil-works/pi-ai";
+import { validateToolArguments, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import type { AgentRun, AgentToolInput, ConfigSnapshot, ExecutionRequest, ModelPoolEntry } from "../src/types.ts";
 import { SUBAGENT_ENV } from "../src/constants.ts";
 import { AgentParams, createAgentTool, prepareAgentArguments, type AgentToolRuntime } from "../src/tool.ts";
@@ -51,6 +52,35 @@ async function prepareValidateAndExecute(
 	const validated = validatePrepared(tool, prepared);
 	const result = await tool.execute("prepared-call", validated, undefined, onUpdate, ctx);
 	return { prepared, validated, result };
+}
+
+/** Runs Pi's real runToolCall (prepare -> schema -> execute), binding ctx as the 5th execute argument. */
+async function runRealToolCall(
+	tool: AgentTool,
+	arguments_: unknown,
+	ctx: ExtensionToolContext,
+): Promise<AgentToolCallOutcome> {
+	const boundTool: CoreAgentTool = {
+		...tool,
+		execute: (toolCallId, params, signal, onUpdate) => tool.execute(toolCallId, params, signal, onUpdate, ctx),
+	};
+	return runToolCall(
+		{ type: "toolCall", id: "real-call", name: "Agent", arguments: arguments_ as never },
+		{
+			tools: [boundTool],
+			assistantMessage: {
+				role: "assistant",
+				content: [{ type: "toolCall", id: "real-call", name: "Agent", arguments: arguments_ as never }],
+			} as unknown as AssistantMessage,
+			context: { messages: [], tools: [boundTool] },
+		},
+	);
+}
+
+function assertSchemaRejectedOutcome(outcome: AgentToolCallOutcome): void {
+	assert.equal(outcome.isError, true);
+	assert.equal(outcome.durationMs, undefined, "execute must not run when schema validation fails");
+	assert.match(textOf(outcome.result), /Validation failed for tool "Agent"/);
 }
 
 test("Agent tool rejects create and resume delegation from a subagent process", async () => {
@@ -331,54 +361,54 @@ test("Agent tool uses the current extension whitelist for create and resume with
 		assert.equal(records.get(agentId)?.label, "Create");
 		assert.deepEqual(requests[1]?.extensions, ["npm:resume-approved"]);
 
-		await t.test("direct execute cleans cross-branch fields without changing raw arguments", async () => {
-			const directCreate = {
+		await t.test("prepareValidateAndExecute cleans cross-branch fields without changing raw arguments", async () => {
+			const createWithCrossBranchFields = {
 				subagent_arr: [{
 					mode: "create",
-					label: "Direct create with empty resume",
+					label: "Prepared create with cross-branch resume",
 					agent_type: "coder",
-					prompt: "create directly",
+					prompt: "create after prepare and validate",
 					model: "p/runtime-model",
 					thinking: "low",
 					resume: "ignored-agent-id",
 					unknown: "drop me",
 				}],
 			};
-			const createSnapshot = structuredClone(directCreate);
-			const createdDirect = await tool.execute("direct-create-empty-resume", directCreate as never, undefined, undefined, ctx);
-			assert.deepEqual(directCreate, createSnapshot);
-			assert.equal(createdDirect.details.mode, "create");
-			assert.equal(createdDirect.details.results[0]?.kind, "create");
-			assert.equal(createdDirect.details.results[0]?.status, "completed", textOf(createdDirect));
-			const directAgentId = createdDirect.details.results[0]!.agentId;
+			const createSnapshot = structuredClone(createWithCrossBranchFields);
+			const { result: preparedCreateResult } = await prepareValidateAndExecute(tool, createWithCrossBranchFields, ctx);
+			assert.deepEqual(createWithCrossBranchFields, createSnapshot);
+			assert.equal(preparedCreateResult.details.mode, "create");
+			assert.equal(preparedCreateResult.details.results[0]?.kind, "create");
+			assert.equal(preparedCreateResult.details.results[0]?.status, "completed", textOf(preparedCreateResult));
+			const createdAgentId = preparedCreateResult.details.results[0]!.agentId;
 
-			const directResume = {
+			const resumeWithCrossBranchFields = {
 				subagent_arr: [{
 					mode: "resume",
-					label: "Direct resume with empty create fields",
-					resume: directAgentId,
-					prompt: "resume directly",
+					label: "Prepared resume with cross-branch create fields",
+					resume: createdAgentId,
+					prompt: "resume after prepare and validate",
 					agent_type: "ignored-type",
 					model: "ignored/model",
 					thinking: "high",
 					unknown: "drop me",
 				}],
 			};
-			const resumeSnapshot = structuredClone(directResume);
-			const resumedDirect = await tool.execute("direct-resume-empty-create-fields", directResume as never, undefined, undefined, ctx);
-			assert.deepEqual(directResume, resumeSnapshot);
-			assert.equal(resumedDirect.details.mode, "resume");
-			assert.equal(resumedDirect.details.results[0]?.kind, "resume");
-			assert.equal(resumedDirect.details.results[0]?.status, "completed", textOf(resumedDirect));
-			assert.equal(resumedDirect.details.results[0]?.runIndex, 2);
+			const resumeSnapshot = structuredClone(resumeWithCrossBranchFields);
+			const { result: preparedResumeResult } = await prepareValidateAndExecute(tool, resumeWithCrossBranchFields, ctx);
+			assert.deepEqual(resumeWithCrossBranchFields, resumeSnapshot);
+			assert.equal(preparedResumeResult.details.mode, "resume");
+			assert.equal(preparedResumeResult.details.results[0]?.kind, "resume");
+			assert.equal(preparedResumeResult.details.results[0]?.status, "completed", textOf(preparedResumeResult));
+			assert.equal(preparedResumeResult.details.results[0]?.runIndex, 2);
 
-			const directMixed = {
+			const mixedWithCrossBranchFields = {
 				subagent_arr: [
 					{
 						mode: "create",
-						label: "Direct mixed create",
+						label: "Prepared mixed create",
 						agent_type: "coder",
-						prompt: "create in a direct mixed batch",
+						prompt: "create in a mixed batch after prepare and validate",
 						model: "p/runtime-model",
 						thinking: "low",
 						resume: "ignored-agent-id",
@@ -386,9 +416,9 @@ test("Agent tool uses the current extension whitelist for create and resume with
 					},
 					{
 						mode: "resume",
-						label: "Direct mixed resume",
+						label: "Prepared mixed resume",
 						resume: agentId,
-						prompt: "resume in a direct mixed batch",
+						prompt: "resume in a mixed batch after prepare and validate",
 						agent_type: "ignored-type",
 						model: "ignored/model",
 						thinking: "high",
@@ -396,17 +426,17 @@ test("Agent tool uses the current extension whitelist for create and resume with
 					},
 				],
 			};
-			const mixedSnapshot = structuredClone(directMixed);
+			const mixedSnapshot = structuredClone(mixedWithCrossBranchFields);
 			const requestCount = requests.length;
-			const mixedDirect = await tool.execute("direct-mixed-empty-branch-fields", directMixed as never, undefined, undefined, ctx);
-			assert.deepEqual(directMixed, mixedSnapshot);
-			assert.equal(mixedDirect.details.mode, "mixed");
-			assert.deepEqual(mixedDirect.details.results.map((run) => run.kind), ["create", "resume"]);
-			assert.deepEqual(mixedDirect.details.results.map((run) => run.label), ["Direct mixed create", "Direct mixed resume"]);
-			assert.deepEqual(mixedDirect.details.results.map((run) => run.status), ["completed", "completed"]);
-			assert.deepEqual(mixedDirect.details.results.map((run) => run.runIndex), [1, 3]);
+			const { result: preparedMixedResult } = await prepareValidateAndExecute(tool, mixedWithCrossBranchFields, ctx);
+			assert.deepEqual(mixedWithCrossBranchFields, mixedSnapshot);
+			assert.equal(preparedMixedResult.details.mode, "mixed");
+			assert.deepEqual(preparedMixedResult.details.results.map((run) => run.kind), ["create", "resume"]);
+			assert.deepEqual(preparedMixedResult.details.results.map((run) => run.label), ["Prepared mixed create", "Prepared mixed resume"]);
+			assert.deepEqual(preparedMixedResult.details.results.map((run) => run.status), ["completed", "completed"]);
+			assert.deepEqual(preparedMixedResult.details.results.map((run) => run.runIndex), [1, 3]);
 			assert.deepEqual(requests.slice(requestCount).map((request) => request.run.kind), ["create", "resume"]);
-			assert.deepEqual(requests.slice(requestCount).map((request) => request.run.label), ["Direct mixed create", "Direct mixed resume"]);
+			assert.deepEqual(requests.slice(requestCount).map((request) => request.run.label), ["Prepared mixed create", "Prepared mixed resume"]);
 		});
 	} finally {
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
@@ -499,14 +529,18 @@ test("Agent tool requires a non-empty task title for every new task", async () =
 			manager: { runBatch: () => { managerCalls += 1; throw new Error("must not execute"); } },
 		} as unknown as AgentToolRuntime;
 		const tool = createAgentTool(runtime);
-		for (const label of [undefined, "", "   "]) {
+		for (const label of [undefined, ""]) {
 			const params = {
 				subagent_arr: [{ mode: "create", label, agent_type: "coder", prompt: "test", model: "p/runtime-model", thinking: "low" }],
 			} as unknown as AgentToolInput;
-			const result = await tool.execute("missing-task-title", params, undefined, undefined, {} as ExtensionToolContext);
-			assert.equal(result.details.results[0]?.error?.kind, "invalid_request");
-			assert.match(result.details.results[0]?.error?.message ?? "", /Task label is required/);
+			assert.throws(() => prepareAndValidate(tool, params), /Validation failed/);
+			assertSchemaRejectedOutcome(await runRealToolCall(tool, params, {} as ExtensionToolContext));
 		}
+		const { result } = await prepareValidateAndExecute(tool, {
+			subagent_arr: [{ mode: "create", label: "   ", agent_type: "coder", prompt: "test", model: "p/runtime-model", thinking: "low" }],
+		}, {} as ExtensionToolContext);
+		assert.equal(result.details.results[0]?.error?.kind, "invalid_request");
+		assert.match(result.details.results[0]?.error?.message ?? "", /Task label is required/);
 		assert.equal(managerCalls, 0);
 	} finally {
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
@@ -756,12 +790,16 @@ test("invalid resume labels are rejected before execution or persistence side ef
 			},
 		} as unknown as AgentToolRuntime;
 		const tool = createAgentTool(runtime);
-		for (const label of [undefined, "", "   ", "x".repeat(81), "two\nlines", "two\rlines", "two\0lines"]) {
-			const result = await tool.execute(
-				"invalid-resume-label",
+		for (const label of [undefined, ""]) {
+			const arguments_ = { subagent_arr: [{ mode: "resume", resume: record.id, prompt: "continue", label }] };
+			assert.throws(() => prepareAndValidate(tool, arguments_), /Validation failed/);
+			assertSchemaRejectedOutcome(await runRealToolCall(tool, arguments_, {} as ExtensionToolContext));
+			assert.equal(managerCalls, 0);
+		}
+		for (const label of ["   ", "x".repeat(81), "two\nlines", "two\rlines", "two\0lines"]) {
+			const { result } = await prepareValidateAndExecute(
+				tool,
 				{ subagent_arr: [{ mode: "resume", resume: record.id, prompt: "continue", label }] },
-				undefined,
-				undefined,
 				{} as ExtensionToolContext,
 			);
 			assert.equal(result.details.results[0]?.error?.kind, "invalid_request");
@@ -792,11 +830,9 @@ test("invalid resume labels are rejected before execution or persistence side ef
 		assert.equal(record.runCount, 1);
 		assert.deepEqual(record.runs, [historical]);
 		assert.equal(fs.readFileSync(record.recordPath, "utf8"), persistedBefore);
-		const missingPrompt = await tool.execute(
-			"missing-resume-prompt",
+		const { result: missingPrompt } = await prepareValidateAndExecute(
+			tool,
 			{ subagent_arr: [{ mode: "resume", resume: record.id, prompt: "   ", label: "  Missing prompt title  " }] },
-			undefined,
-			undefined,
 			{} as ExtensionToolContext,
 		);
 		assert.equal(missingPrompt.details.results[0]?.error?.kind, "invalid_request");
@@ -978,7 +1014,7 @@ function nonExecutingRuntime(counter: { managerCalls: number }): AgentToolRuntim
 	} as unknown as AgentToolRuntime;
 }
 
-test("schema and direct execute reject missing or invalid modes and malformed inputs without execution", async (t) => {
+test("schema rejects missing or invalid modes and malformed inputs without execution", async (t) => {
 	clearSubagentMarker(t);
 	const counter = { managerCalls: 0 };
 	const tool = createAgentTool(nonExecutingRuntime(counter));
@@ -1011,10 +1047,6 @@ test("schema and direct execute reject missing or invalid modes and malformed in
 		assert.throws(() => prepareAndValidate(tool, arguments_), /Validation failed/);
 		assert.deepEqual(arguments_, snapshot);
 	}
-	for (const arguments_ of [{}, null, [], { subagent_arr: null }, { subagent_arr: {} }, { subagent_arr: [] }]) {
-		const direct = await tool.execute("invalid-input", arguments_ as never, undefined, undefined, {} as ExtensionToolContext);
-		assert.equal(direct.details.results[0]?.error?.kind, "invalid_request");
-	}
 	const invalidModeTasks: unknown[] = [
 		{ label: "Missing mode resume", resume: "agent-existing", prompt: "continue" },
 		{ label: "Missing mode create", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low" },
@@ -1031,29 +1063,27 @@ test("schema and direct execute reject missing or invalid modes and malformed in
 		const prepared = tool.prepareArguments?.(arguments_) as { subagent_arr: Array<Record<string, unknown>> };
 		assert.equal(prepared.subagent_arr[0]?.mode, (task as Record<string, unknown>).mode);
 		assert.throws(() => validatePrepared(tool, prepared), /Validation failed/);
-		const direct = await tool.execute("invalid-mode", arguments_ as never, undefined, undefined, {} as ExtensionToolContext);
-		assert.equal(direct.details.results[0]?.error?.kind, "invalid_request");
-		assert.match(direct.details.results[0]?.error?.message ?? "", /mode.*exactly "create" or "resume"/);
 		assert.deepEqual(arguments_, snapshot);
 	}
-	const nonzeroInvalidMode = await tool.execute(
-		"invalid-mode-at-nonzero-index",
-		{ subagent_arr: [validCreate, { ...validCreate, mode: "" }] } as never,
-		undefined,
-		undefined,
-		{} as ExtensionToolContext,
-	);
-	assert.equal(nonzeroInvalidMode.details.results[0]?.error?.kind, "invalid_request");
-	assert.match(nonzeroInvalidMode.details.results[0]?.error?.message ?? "", /mode at index 1/);
 	for (const task of [null, "task", 42, []]) {
 		const arguments_ = { subagent_arr: [task] };
 		const snapshot = structuredClone(arguments_);
 		const prepared = tool.prepareArguments?.(arguments_) as unknown as typeof arguments_;
 		assert.deepEqual(prepared, arguments_);
 		assert.throws(() => validatePrepared(tool, prepared), /Validation failed/);
-		const direct = await tool.execute("non-object-task", arguments_ as never, undefined, undefined, {} as ExtensionToolContext);
-		assert.equal(direct.details.results[0]?.error?.kind, "invalid_request");
-		assert.match(direct.details.results[0]?.error?.message ?? "", /must be an object/);
+		assert.deepEqual(arguments_, snapshot);
+	}
+	for (const arguments_ of [
+		null,
+		{},
+		{ subagent_arr: [] },
+		{ subagent_arr: [validCreate, { ...validCreate, mode: "" }] },
+		{ subagent_arr: [{ ...validCreate, mode: "other" }] },
+		{ subagent_arr: [null] },
+	]) {
+		const snapshot = structuredClone(arguments_);
+		assert.throws(() => prepareAndValidate(tool, arguments_), /Validation failed/);
+		assertSchemaRejectedOutcome(await runRealToolCall(tool, arguments_, {} as ExtensionToolContext));
 		assert.deepEqual(arguments_, snapshot);
 	}
 	for (const [task, fields] of [
@@ -1069,7 +1099,7 @@ test("schema and direct execute reject missing or invalid modes and malformed in
 	assert.equal(counter.managerCalls, 0);
 });
 
-test("prepare strips every exact empty allowed field but preserves mode and direct create errors aggregate its full shape", async (t) => {
+test("prepare strips every exact empty allowed field but preserves mode and schema rejects the result", async (t) => {
 	clearSubagentMarker(t);
 	const counter = { managerCalls: 0 };
 	const tool = createAgentTool(nonExecutingRuntime(counter));
@@ -1083,24 +1113,21 @@ test("prepare strips every exact empty allowed field but preserves mode and dire
 	assert.notEqual(prepared.subagent_arr[0], arguments_.subagent_arr[0]);
 	assert.deepEqual(arguments_, snapshot);
 	assert.throws(() => validatePrepared(tool, prepared), /Validation failed/);
-	const result = await tool.execute("empty-create-fields", arguments_ as never, undefined, undefined, {} as ExtensionToolContext);
-	assert.equal(result.details.results[0]?.error?.kind, "invalid_request");
-	const message = result.details.results[0]?.error?.message ?? "";
-	for (const field of ["label", "agent_type", "prompt", "model", "thinking"]) assert.match(message, new RegExp(field));
-	assert.match(message, /\{ mode: create, label, agent_type, prompt, model, thinking \}/);
-	assert.doesNotMatch(message, /unknown_resume/i);
+	const outcome = await runRealToolCall(tool, arguments_, {} as ExtensionToolContext);
+	assertSchemaRejectedOutcome(outcome);
+	assert.doesNotMatch(textOf(outcome.result), /unknown_resume/i);
 
 	const emptyResume = { subagent_arr: [{ mode: "resume", label: "", resume: "", prompt: "" }] };
 	const preparedResume = tool.prepareArguments?.(emptyResume) as AgentToolInput;
 	assert.deepEqual(preparedResume, { subagent_arr: [{ mode: "resume" }] });
 	assert.throws(() => validatePrepared(tool, preparedResume), /Validation failed/);
-	const resumeResult = await tool.execute("empty-resume-fields", emptyResume as never, undefined, undefined, {} as ExtensionToolContext);
-	assert.equal(resumeResult.details.results[0]?.error?.kind, "invalid_request");
-	assert.match(resumeResult.details.results[0]?.error?.message ?? "", /Resume label is required/);
+	const resumeOutcome = await runRealToolCall(tool, emptyResume, {} as ExtensionToolContext);
+	assertSchemaRejectedOutcome(resumeOutcome);
+	assert.doesNotMatch(textOf(resumeOutcome.result), /unknown_resume/i);
 	assert.equal(counter.managerCalls, 0);
 });
 
-test("an incomplete item with an empty resume gets create guidance rather than unknown_resume", async (t) => {
+test("an incomplete item with an empty resume is rejected by schema rather than reaching unknown_resume", async (t) => {
 	clearSubagentMarker(t);
 	const counter = { managerCalls: 0 };
 	const tool = createAgentTool(nonExecutingRuntime(counter));
@@ -1110,13 +1137,9 @@ test("an incomplete item with an empty resume gets create guidance rather than u
 	assert.deepEqual(prepared, { subagent_arr: [{ mode: "create", label: "Incomplete create", prompt: "work" }] });
 	assert.deepEqual(arguments_, snapshot);
 	assert.throws(() => validatePrepared(tool, prepared), /Validation failed/);
-	const result = await tool.execute("incomplete-create", arguments_ as never, undefined, undefined, {} as ExtensionToolContext);
-	const run = result.details.results[0];
-	assert.equal(run?.kind, "create");
-	assert.equal(run?.error?.kind, "invalid_request");
-	assert.match(run?.error?.message ?? "", /agent_type, model, thinking/);
-	assert.match(run?.error?.message ?? "", /complete create shape/);
-	assert.doesNotMatch(run?.error?.message ?? "", /unknown_resume/i);
+	const outcome = await runRealToolCall(tool, arguments_, {} as ExtensionToolContext);
+	assertSchemaRejectedOutcome(outcome);
+	assert.doesNotMatch(textOf(outcome.result), /unknown_resume/i);
 	assert.equal(counter.managerCalls, 0);
 });
 
@@ -1144,6 +1167,7 @@ test("whitespace-only task fields are preserved and remain schema or invalid_req
 	const preparedThinking = (tool.prepareArguments?.(whitespaceThinking) ?? whitespaceThinking) as AgentToolInput;
 	assert.equal((preparedThinking.subagent_arr[0] as unknown as Record<string, unknown>).thinking, "   ");
 	assert.throws(() => validatePrepared(tool, preparedThinking), /Validation failed/);
+	assertSchemaRejectedOutcome(await runRealToolCall(tool, whitespaceThinking, {} as ExtensionToolContext));
 	const whitespaceResume = { subagent_arr: [{ mode: "resume", label: "Resume", resume: " \t ", prompt: "continue" }] };
 	const snapshot = structuredClone(whitespaceResume);
 	const resumed = await prepareValidateAndExecute(tool, whitespaceResume, {} as ExtensionToolContext);
@@ -1184,7 +1208,7 @@ function createHistoricalAgent(records: RecordStore, root: string, id: string, o
 	return record;
 }
 
-test("non-string task fields are removed before Pi coercion and rejected before direct execution side effects", async (t) => {
+test("non-string task fields are removed before Pi coercion and rejected by schema before side effects", async (t) => {
 	clearSubagentMarker(t);
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-task-field-types-"));
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -1231,9 +1255,7 @@ test("non-string task fields are removed before Pi coercion and rejected before 
 				};
 				assert.equal(Object.hasOwn(prepared.subagent_arr[1]!, field), false, `${valid.mode}.${field}`);
 				assert.throws(() => validatePrepared(tool, prepared), /Validation failed/, `${valid.mode}.${field}`);
-				const direct = await tool.execute("invalid-field-type", arguments_ as never, undefined, undefined, ctx);
-				assert.equal(direct.details.results[0]?.error?.kind, "invalid_request", `${valid.mode}.${field}`);
-				assert.match(direct.details.results[0]?.error?.message ?? "", new RegExp(`index 1 field "${field}" must be a string`));
+				assertSchemaRejectedOutcome(await runRealToolCall(tool, arguments_, ctx));
 				assert.deepEqual(arguments_, snapshot);
 			}
 		}
@@ -1421,4 +1443,146 @@ test("batched resumes reject a duplicate agent without blocking or cloning other
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
 		else process.env[SUBAGENT_ENV] = previousMarker;
 	}
+});
+
+test("unknown_agent Available lists only enabled agents or none while disabled types still return agent_disabled", async (t) => {
+	clearSubagentMarker(t);
+	const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	let scopedAgents: string[] | undefined = ["coder"];
+	let managerCalls = 0;
+	const agentDef = (name: string) => ({
+		name, description: name, systemPrompt: name, source: "user", filePath: `${name}.md`, ignoredDirectives: [],
+	});
+	const config = () => ({
+		version: 1,
+		execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+		subagentExtensions: [],
+		...(scopedAgents !== undefined ? { scopedAgents } : {}),
+		paths: {},
+	}) as unknown as ConfigSnapshot;
+	const runtime = {
+		getConfig: config,
+		getConfigError: () => undefined,
+		getRegistry: () => ({ agents: new Map([["coder", agentDef("coder")], ["explore", agentDef("explore")]]), diagnostics: [] }),
+		getModelPoolEntries: () => ({}),
+		manager: { runBatch: async () => { managerCalls += 1; return []; } },
+	} as unknown as AgentToolRuntime;
+	const ctx = {
+		cwd: process.cwd(),
+		modelRegistry: { getAvailable: () => [model] },
+		scopedModels: [],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionToolContext;
+	const tool = createAgentTool(runtime);
+	const callCreate = async (agentType: string) => {
+		const outcome = await runRealToolCall(tool, {
+			subagent_arr: [{ mode: "create", label: "Inspect", agent_type: agentType, prompt: "inspect", model: "p/runtime-model", thinking: "low" }],
+		}, ctx);
+		assert.equal(outcome.durationMs !== undefined, true);
+		return outcome.result.details.results[0]?.error;
+	};
+
+	const scopedError = await callCreate("missing-type");
+	assert.equal(scopedError?.kind, "unknown_agent");
+	assert.match(scopedError?.message ?? "", /Available: coder$/);
+	assert.doesNotMatch(scopedError?.message ?? "", /Available:[^\n]*explore/);
+	assert.equal((await callCreate("explore"))?.kind, "agent_disabled");
+
+	scopedAgents = [];
+	const emptyError = await callCreate("missing-type");
+	assert.equal(emptyError?.kind, "unknown_agent");
+	assert.match(emptyError?.message ?? "", /Available: none$/);
+	assert.equal((await callCreate("coder"))?.kind, "agent_disabled");
+
+	scopedAgents = undefined;
+	const allError = await callCreate("missing-type");
+	assert.equal(allError?.kind, "unknown_agent");
+	assert.match(allError?.message ?? "", /Available: coder, explore$/);
+	assert.equal(managerCalls, 0);
+});
+
+test("create returns unsupported_thinking only when the model is available and in scope but lacks runtime thinking support", async (t) => {
+	clearSubagentMarker(t);
+	const alpha = { provider: "p", id: "alpha", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const beta = { provider: "p", id: "beta", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const alphaLowPool = {
+		"alpha-low": {
+			model: "p/alpha", thinking: "low", difficulty: ["L1"], label: "alpha-low",
+			signatureCapabilities: [], modalities: ["text"],
+		} satisfies ModelPoolEntry,
+	};
+	let poolEntries: Record<string, ModelPoolEntry> = alphaLowPool;
+	let scopedModels: Array<{ model: Model<Api> }> = [];
+	let managerCalls = 0;
+	const runtime = {
+		getConfig: () => ({
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
+			paths: {},
+		}) as unknown as ConfigSnapshot,
+		getConfigError: () => undefined,
+		getRegistry: () => ({ agents: new Map([["coder", {
+			name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
+		}]]), diagnostics: [] }),
+		getModelPoolEntries: () => poolEntries,
+		manager: { runBatch: async () => { managerCalls += 1; return []; } },
+	} as unknown as AgentToolRuntime;
+	const ctx = {
+		cwd: process.cwd(),
+		modelRegistry: { getAvailable: () => [alpha, beta] },
+		model: alpha,
+		thinkingLevel: "low",
+		get scopedModels() { return scopedModels; },
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionToolContext;
+	const tool = createAgentTool(runtime);
+	const check = async (model: string, thinking: string, kind: string, messagePattern?: RegExp) => {
+		const outcome = await runRealToolCall(tool, {
+			subagent_arr: [{ mode: "create", label: "Model check", agent_type: "coder", prompt: "check", model, thinking }],
+		}, ctx);
+		assert.equal(outcome.durationMs !== undefined, true, "schema must accept these combinations");
+		const error = outcome.result.details.results[0]?.error;
+		assert.equal(error?.kind, kind, `${model} + ${thinking}: ${error?.message}`);
+		if (messagePattern) assert.match(error?.message ?? "", messagePattern);
+	};
+
+	await check("p/alpha", "xhigh", "unsupported_thinking", /p\/alpha does not support thinking=xhigh; Pi supports: off, minimal, low, medium, high/);
+	await check("p/missing", "xhigh", "model_unavailable");
+	scopedModels = [{ model: beta }];
+	await check("p/alpha", "xhigh", "model_unavailable");
+	scopedModels = [];
+	await check("p/alpha", "high", "model_unavailable");
+
+	poolEntries = {};
+	await check("p/alpha", "xhigh", "unsupported_thinking");
+	await check("p/alpha", "high", "model_unavailable");
+	assert.equal(managerCalls, 0);
+});
+
+test("configured maxTasksPerCall below 8 still rejects oversized batches after schema validation", async (t) => {
+	clearSubagentMarker(t);
+	const counter = { managerCalls: 0 };
+	const runtime = nonExecutingRuntime(counter);
+	(runtime.getConfig() as { execution: { maxTasksPerCall: number } }).execution.maxTasksPerCall = 2;
+	const tool = createAgentTool(runtime);
+	const arguments_ = {
+		subagent_arr: [1, 2, 3].map((index) => ({
+			mode: "create",
+			label: `Task ${index}`,
+			agent_type: "coder",
+			prompt: "work",
+			model: "p/runtime-model",
+			thinking: "low",
+		})),
+	};
+	const { result } = await prepareValidateAndExecute(tool, arguments_, {} as ExtensionToolContext);
+	assert.equal(result.details.results.length, 3);
+	for (const run of result.details.results) {
+		assert.equal(run.error?.kind, "invalid_request");
+		assert.match(run.error?.message ?? "", /Task count must be between 1 and 2/);
+	}
+	const outcome = await runRealToolCall(tool, arguments_, {} as ExtensionToolContext);
+	assert.equal(outcome.durationMs !== undefined, true);
+	assert.equal(counter.managerCalls, 0);
 });

@@ -160,21 +160,30 @@ function mergeSelection(
 	savedEnabled: string[] | undefined,
 	selected: Set<string>,
 	agents: AgentDefinition[],
+	initialSelected: ReadonlySet<string>,
 ): string[] | undefined {
-	if (selected.size === agents.length) return undefined;
-	if (selected.size === 0) return [];
-	if (savedEnabled === undefined) return agents.filter((agent) => selected.has(agent.name)).map((agent) => agent.name);
-
 	const knownNames = new Set(agents.map((agent) => agent.name));
-	const selectedNames = new Set(selected);
-	const merged = savedEnabled.filter((name) => !knownNames.has(name) || selectedNames.has(name));
+	const knownSelected = new Set([...selected].filter((name) => knownNames.has(name)));
+	const initialKnown = new Set([...initialSelected].filter((name) => knownNames.has(name)));
+	const unchanged = knownSelected.size === initialKnown.size && [...knownSelected].every((name) => initialKnown.has(name));
+
+	if (savedEnabled !== undefined && unchanged) return [...savedEnabled];
+	if (savedEnabled === undefined) {
+		return knownSelected.size === agents.length
+			? undefined
+			: agents.filter((agent) => knownSelected.has(agent.name)).map((agent) => agent.name);
+	}
+	if (knownSelected.size === 0) return [];
+
+	const merged = savedEnabled.filter((name) => !knownNames.has(name) || knownSelected.has(name));
 	const mergedSet = new Set(merged);
 	for (const agent of agents) {
-		if (selectedNames.has(agent.name) && !mergedSet.has(agent.name)) {
+		if (knownSelected.has(agent.name) && !mergedSet.has(agent.name)) {
 			merged.push(agent.name);
 			mergedSet.add(agent.name);
 		}
 	}
+	if (knownSelected.size === agents.length && merged.length === knownSelected.size) return undefined;
 	return merged;
 }
 
@@ -229,7 +238,13 @@ export async function runScopedAgentsCommand(
 	if (selected === undefined) return { status: "cancelled" };
 
 	const knownNames = new Set(agents.map((agent) => agent.name));
-	const enabled = mergeSelection(savedEnabled, new Set(selected.filter((name) => knownNames.has(name))), agents);
+	const initialKnownSelected = new Set(agents.filter((agent) => initiallyEnabled.has(agent.name)).map((agent) => agent.name));
+	const enabled = mergeSelection(
+		savedEnabled,
+		new Set(selected.filter((name) => knownNames.has(name))),
+		agents,
+		initialKnownSelected,
+	);
 	try {
 		saveScopedAgents(currentConfig.paths.userConfig, enabled);
 	} catch (error) {

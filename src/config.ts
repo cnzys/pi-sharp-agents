@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parse } from "smol-toml";
 import {
@@ -101,6 +102,11 @@ function parseScopedAgents(value: unknown, filePath: string): string[] {
 	return enabled;
 }
 
+const URI_SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+const WINDOWS_DRIVE_PATTERN = /^[A-Za-z]:[\\/]/;
+const SCP_SOURCE_PATTERN = /^[^/@\\~]+@[^/@\\:]+:/;
+const MISSING_COLON_REMOTE_TYPO_PATTERN = /^(?:https?|ssh)\/\//i;
+
 function isNonLocalExtensionSource(source: string): boolean {
 	return source.startsWith("npm:") || source.startsWith("git:") || source.startsWith("https://");
 }
@@ -112,6 +118,28 @@ function resolveExtensionSource(source: string, configDir: string): string {
 		return path.resolve(os.homedir(), source.slice(2));
 	}
 	return path.resolve(configDir, source);
+}
+
+function resolveFileUrlExtension(source: string, filePath: string): string {
+	if (!source.startsWith("file://")) {
+		throw new Error(`${filePath}: subagent.extensions invalid file URL "${source}": expected file:///absolute/path (or use a local path like ./relative.ts)`);
+	}
+	try {
+		const url = new URL(source);
+		if (/%2f|%5c/i.test(url.pathname)) throw new Error("encoded path separators are not allowed");
+		const resolved = fileURLToPath(url);
+		if (!path.isAbsolute(resolved)) throw new Error("expected an absolute path");
+		return resolved;
+	} catch (error) {
+		throw new Error(`${filePath}: subagent.extensions invalid file URL "${source}": ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+function assertAllowedLocalSource(source: string, filePath: string): void {
+	if (WINDOWS_DRIVE_PATTERN.test(source)) return;
+	if (URI_SCHEME_PATTERN.test(source) || SCP_SOURCE_PATTERN.test(source) || MISSING_COLON_REMOTE_TYPO_PATTERN.test(source)) {
+		throw new Error(`${filePath}: subagent.extensions has unsupported source "${source}"; expected npm:, git:, https://, file://, or a local path (use ./ for relative paths containing ':' or '@', and git:... instead of SCP git@host:...)`);
+	}
 }
 
 function parseSubagentExtensions(value: unknown, filePath: string): string[] {
@@ -128,7 +156,15 @@ function parseSubagentExtensions(value: unknown, filePath: string): string[] {
 		if (item.startsWith("builtin:")) {
 			throw new Error(`${filePath}: Pi built-in extensions load automatically; remove builtin: entries from subagent.extensions`);
 		}
-		const extension = resolveExtensionSource(item, configDir);
+		let extension: string;
+		if (item.startsWith("file:")) {
+			extension = resolveFileUrlExtension(item, filePath);
+		} else if (isNonLocalExtensionSource(item)) {
+			extension = item;
+		} else {
+			assertAllowedLocalSource(item, filePath);
+			extension = resolveExtensionSource(item, configDir);
+		}
 		if (!seen.has(extension)) {
 			seen.add(extension);
 			extensions.push(extension);

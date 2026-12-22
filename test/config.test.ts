@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { parse } from "smol-toml";
@@ -135,6 +136,133 @@ test("subagent extension whitelist rejects invalid tables and entries", async (t
 			assert.equal(loaded.snapshot, undefined);
 			assert.deepEqual(loaded.modelPoolEntries, {});
 			assert.match(loaded.error ?? "", /subagent(?:\.extensions)? must/);
+		});
+	}
+});
+
+test("subagent extension whitelist accepts file URLs, punctuation local paths and package sources", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	const configDir = path.dirname(paths.userConfig);
+	const firstTarget = path.join(configDir, "dir with space", "a b.ts");
+	const secondTarget = path.join(configDir, "other.ts");
+	const firstHref = pathToFileURL(firstTarget).href;
+	const firstLocalhostHref = firstHref.replace("file://", "file://localhost");
+	const secondHref = pathToFileURL(secondTarget).href;
+	const localInputs = [
+		"./a:b.ts",
+		"./foo:bar.ts",
+		"./http//foo.ts",
+		"dir/foo:bar.ts",
+		"dir/a@b:c.ts",
+		"./git@github.com:x.ts",
+		"dir/sub/git@x:y",
+		"foo/bar@baz:qux",
+		"/opt/a:b.ts",
+		"~/foo:bar.ts",
+		"ext.ts",
+		"dir/file.ts",
+		"C:\\ext.ts",
+		"C:/ext.ts",
+	];
+	const expectedLocal = [...new Set(localInputs.map((input) =>
+		input.startsWith("~/") ? path.resolve(os.homedir(), input.slice(2)) : path.resolve(configDir, input),
+	))];
+	const entries = [
+		firstLocalhostHref,
+		"./dir with space/a b.ts",
+		firstHref,
+		...localInputs,
+		"npm:foo",
+		"npm:@scope/pi-extension",
+		"git:github.com/owner/pi-extension",
+		"https://github.com/owner/pi-extension",
+		secondHref,
+	];
+	write(paths.userConfig, `[subagent]\nextensions = [${entries.map((entry) => JSON.stringify(entry)).join(", ")}]\n`);
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.equal(loaded.error, undefined);
+	assert.deepEqual(loaded.snapshot?.subagentExtensions, [
+		path.resolve(firstTarget),
+		...expectedLocal,
+		"npm:foo",
+		"npm:@scope/pi-extension",
+		"git:github.com/owner/pi-extension",
+		"https://github.com/owner/pi-extension",
+		path.resolve(secondTarget),
+	]);
+});
+
+test("subagent extension whitelist allows percent-encoded percent before 2F in file URL names", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userConfig;
+	const target = path.join(cwd, "a%2Fb.ts");
+	const source = pathToFileURL(target).href;
+	const expected = fileURLToPath(source);
+	write(filePath, `[subagent]\nextensions = [${JSON.stringify(source)}]\n`);
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.equal(loaded.error, undefined);
+	assert.deepEqual(loaded.snapshot?.subagentExtensions, [expected]);
+	assert.equal(source.includes("%252F"), true);
+	assert.equal(path.basename(expected).includes("%2F"), true);
+});
+
+test("subagent extension whitelist rejects unsupported protocols atomically", async (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userConfig;
+	const rejected = [
+		"http://example.com/x.ts",
+		"http:example.com/x.ts",
+		"https:github.com/owner/repo",
+		"https:/github.com/owner/repo",
+		"HTTPS://example.com/x.ts",
+		"https//example.com/x.ts",
+		"http//example.com/x.ts",
+		"ssh://github.com/x",
+		"ssh:github.com/x",
+		"ssh//github.com/x",
+		"github:org/repo",
+		"git@github.com:org/repo.git",
+		"git@github.com:org/repo",
+		"NPM:foo",
+		"FILE:///tmp/x.ts",
+		"foo:bar.ts",
+		"C:foo",
+	];
+	for (const source of rejected) {
+		await t.test(source, () => {
+			write(filePath, `[subagent]\nextensions = ["npm:ok", ${JSON.stringify(source)}]\n`);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.snapshot, undefined);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+			assert.match(loaded.error ?? "", /unsupported source/);
+		});
+	}
+});
+
+test("subagent extension whitelist rejects invalid file URLs atomically", async (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userConfig;
+	const rejected = [
+		"file:./relative.ts",
+		"file:/single-slash.ts",
+		"file://localhost:99/x.ts",
+		"file:///tmp/a%2Fb.ts",
+		"file:///tmp/a%5Cb.ts",
+		"file:///tmp/a%2fb.ts",
+		"file://%zz",
+	];
+	for (const source of rejected) {
+		await t.test(source, () => {
+			write(filePath, `[subagent]\nextensions = [${JSON.stringify(source)}]\n`);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.snapshot, undefined);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+			assert.match(loaded.error ?? "", /subagent\.extensions invalid file URL/);
 		});
 	}
 });
@@ -592,13 +720,94 @@ test("scoped-agents command supports all-enabled, all-disabled and cancellation"
 	const cwd = tempDir(t);
 	const config = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent") }).snapshot;
 	assert.ok(config);
-	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"ghost\"]\n");
 	const registry = registryOf("coder", "explore");
-	assert.deepEqual(await runScopedAgentsCommand(interactiveContext(["coder", "explore"], []), config, registry), { status: "saved" });
+
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"ghost\"]\n");
+	assert.deepEqual(await runScopedAgentsCommand(interactiveContext(["coder", "explore"], []), config, registry), {
+		status: "saved",
+		enabled: ["ghost", "coder", "explore"],
+	});
+	assert.deepEqual((parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any).scoped_agents.enabled, ["ghost", "coder", "explore"]);
+
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"coder\", \"ghost\"]\n");
 	assert.deepEqual(await runScopedAgentsCommand(interactiveContext([], []), config, registry), { status: "saved", enabled: [] });
+	assert.deepEqual((parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any).scoped_agents.enabled, []);
+
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"coder\"]\n");
 	const before = fs.readFileSync(config.paths.userConfig, "utf8");
 	assert.deepEqual(await runScopedAgentsCommand(interactiveContext(undefined, []), config, registry), { status: "cancelled" });
 	assert.equal(fs.readFileSync(config.paths.userConfig, "utf8"), before);
+});
+
+test("scoped-agents command keeps unchanged explicit lists and preserves unrelated tables", async (t) => {
+	const cwd = tempDir(t);
+	const config = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent") }).snapshot;
+	assert.ok(config);
+	const registry = registryOf("coder", "explore");
+
+	write(config.paths.userConfig, "[execution]\nmax_concurrency = 5\n[subagent]\nextensions = [\"npm:keep-me\"]\n[scoped_agents]\nenabled = [\"coder\", \"explore\"]\n");
+	assert.deepEqual(await runScopedAgentsCommand(interactiveContext(["explore", "coder"], []), config, registry), {
+		status: "saved",
+		enabled: ["coder", "explore"],
+	});
+	let raw = parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any;
+	assert.deepEqual(raw.scoped_agents.enabled, ["coder", "explore"]);
+	assert.equal(raw.execution.max_concurrency, 5);
+	assert.deepEqual(raw.subagent.extensions, ["npm:keep-me"]);
+
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"explore\", \"ghost-a\", \"coder\"]\n");
+	assert.deepEqual(await runScopedAgentsCommand(interactiveContext(["coder", "explore"], []), config, registry), {
+		status: "saved",
+		enabled: ["explore", "ghost-a", "coder"],
+	});
+	raw = parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any;
+	assert.deepEqual(raw.scoped_agents.enabled, ["explore", "ghost-a", "coder"]);
+
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"ghost\"]\n");
+	assert.deepEqual(await runScopedAgentsCommand(interactiveContext([], []), config, registry), {
+		status: "saved",
+		enabled: ["ghost"],
+	});
+	assert.deepEqual((parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any).scoped_agents.enabled, ["ghost"]);
+});
+
+test("scoped-agents command omits enabled only on changed ghost-free full selection", async (t) => {
+	const cwd = tempDir(t);
+	const config = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent") }).snapshot;
+	assert.ok(config);
+	const registry = registryOf("coder", "explore");
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"coder\"]\n");
+	assert.deepEqual(await runScopedAgentsCommand(interactiveContext(["explore", "coder"], []), config, registry), { status: "saved" });
+	const raw = parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any;
+	assert.equal(Object.prototype.hasOwnProperty.call(raw.scoped_agents, "enabled"), false);
+});
+
+test("scoped-agents command merges multiple ghosts in stable order on full selection", async (t) => {
+	const cwd = tempDir(t);
+	const config = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent") }).snapshot;
+	assert.ok(config);
+	const registry = registryOf("coder", "explore");
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"z-ghost\", \"coder\", \"a-ghost\"]\n");
+	assert.deepEqual(await runScopedAgentsCommand(interactiveContext(["explore", "coder"], []), config, registry), {
+		status: "saved",
+		enabled: ["z-ghost", "coder", "a-ghost", "explore"],
+	});
+	assert.deepEqual((parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any).scoped_agents.enabled, [
+		"z-ghost",
+		"coder",
+		"a-ghost",
+		"explore",
+	]);
+});
+
+test("scoped-agents command active all-disabled change clears ghosts", async (t) => {
+	const cwd = tempDir(t);
+	const config = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent") }).snapshot;
+	assert.ok(config);
+	const registry = registryOf("coder", "explore");
+	write(config.paths.userConfig, "[scoped_agents]\nenabled = [\"coder\", \"ghost\"]\n");
+	assert.deepEqual(await runScopedAgentsCommand(interactiveContext([], []), config, registry), { status: "saved", enabled: [] });
+	assert.deepEqual((parse(fs.readFileSync(config.paths.userConfig, "utf8")) as any).scoped_agents.enabled, []);
 });
 
 test("scoped-agents noninteractive fallback is read-only", async (t) => {

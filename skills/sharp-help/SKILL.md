@@ -72,7 +72,7 @@ disable-model-invocation: false
 
 ## 新建与 resume
 
-`subagent_arr` 是必填调用参数，每一项可以是新建任务，也可以是 resume 任务。每项必须显式提供 `mode`，严格取 `"create"` 或 `"resume"`；字段名是 `mode`，不是 `running_mode`。运行时先检查 `mode` 存在且非空，再严格检查允许值，不根据 `resume` 是否存在推断模式，不 trim，也不忽略大小写；缺失、空或非法 `mode` 都会被拒绝。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同批任务保持原始顺序并共享一次批次执行，同一数组内的任务标题必须唯一。没有真实现存 `agent_id` 时必须使用完整 create。严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
+`subagent_arr` 是必填调用参数，每一项可以是新建任务，也可以是 resume 任务。每项必须显式提供 `mode`，严格取 `"create"` 或 `"resume"`；字段名是 `mode`，不是 `running_mode`。参数先经 `prepareArguments` 处理，再进入 Pi schema 校验和 `execute`；`mode` 缺失、空串、非字符串或非法值（含只传 `running_mode`）会在 schema 阶段被拒绝，不根据 `resume` 推断模式，不 trim，也不忽略大小写。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同批任务保持原始顺序并共享一次批次执行，同一数组内的任务标题必须唯一。没有真实现存 `agent_id` 时必须使用完整 create。严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
 
 两种模式的完整形状为：
 
@@ -98,7 +98,7 @@ disable-model-invocation: false
 }
 ```
 
-只有上一次新建成功结果确实返回了当前父会话可见的真实 `agent_id`，才能使用该 ID resume；没有真实 ID 时必须改为完整 create。最小恢复示例中的尖括号内容必须替换为真实 ID，不得原样提交：
+只有当前父会话可见 records 中存在该 `agent_id`、当前不在排队或运行中，且存在持久化子会话文件（`sessionFile` 且磁盘文件存在）时，才能用该真实 ID resume；上一轮 `failed` 或 `aborted` 但已落盘持久子会话也可以 resume，不要求上一轮 `status === 'completed'`。预检失败且从未创建 AgentRecord 的任务没有真实 ID（诊断中显示 `(not created)`），必须完整 create。最小恢复示例中的尖括号内容必须替换为真实 ID，不得原样提交：
 
 ```json
 {
@@ -106,22 +106,29 @@ disable-model-invocation: false
     {
       "mode": "resume",
       "label": "修复登录接口类型错误",
-      "resume": "<从上一次成功结果复制的真实 agent_id>",
+      "resume": "<从上一次已持久化的运行结果中复制的真实 agent_id>",
       "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
     }
   ]
 }
 ```
 
-`label` 是本次运行的任务短标题，不是模型池的派生组合 label；`prompt` 是本轮完整、自包含的指令。create 的 `agent_type`、`model`、`thinking` 分别指定精确启用类型、精确 `provider/modelId` 和受支持的思考强度。resume 的 `resume` 必须由此前可见的成功运行返回真实 `agent_id`，并沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
+`label` 是本次运行的任务短标题，不是模型池的派生组合 label；`prompt` 是本轮完整、自包含的指令。建议任务标题尽量控制在 20 字以内（推荐值，不是硬上限）。统一硬约束是 trim 后非空、单行（原串不含 `\r`、`\n`、NUL）、硬上限 80 字符，保存与重复比较用 trim 后字符串。create 的 schema 先按原始字符串卡 `1..80`（首尾空格占额度），execute 再查 trim 后非空与原串无换行/NUL；resume 的 schema 只查原始 `minLength: 1`，execute 再按 trim 后长度 `1..80` 且原串无换行/NUL 检查。create 的 `agent_type`、`model`、`thinking` 分别指定精确启用类型、精确 `provider/modelId` 和受支持的思考强度。resume 的 `resume` 必须指向当前父会话可见 records 中已存在、非排队/运行中且有持久化子会话文件的真实 `agent_id`，并沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
 
-`mode` 合法后，其余允许字段中的精确空串 `""` 仍沿用兼容语义，视为未提供；`mode` 本身除外，空串会被拒绝。纯空白不归一化，其余字段沿用现有校验。按所选模式校验必填字段；create 缺字段时，错误提示给出包含 `mode` 的完整新建形状，按提示补齐字段。非空但未知或不可见的 `resume` ID 返回 `unknown_resume`，绝不自动新建；应改为使用真实 ID 续跑，或提交完整 create。
+链路顺序是 `prepareArguments` → Pi schema 校验 → `execute`，`AgentParams` 严格 schema 不变：
 
-resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建时的 agent 定义快照、工具、模型和 thinking。`label` 使用用户语言，高度概括本轮任务，不得复用旧标题；`prompt` 仍是本轮完整指令。resume 只返回本轮新增结果，并把新标题保存到本轮 `AgentRun.label`；`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。
+- `mode` 缺失、空串、非字符串或非法值（含只传 `running_mode`）时，schema 阶段返回 Pi 的 `Validation failed for tool "Agent": ...` 错误文本，不进入 `execute`，不返回扩展的 `invalid_request` 结果数组。
+- `mode` 合法后，prepare 按白名单复制到新任务数组，不修改原对象；除 `mode` 外的允许字段中，非字符串值与精确空串 `""` 被剔除，跨模式字段与未知字段被丢弃（不报错）。随后 schema 拒绝必填字段缺失（含被剔除后缺失）、create `label` 原始长度大于 80、`thinking` 不在 `off,minimal,low,medium,high,xhigh,max` 枚举内（含 `thinking: "   "`）等。schema 失败返回 `Validation failed for tool "Agent"`（含字段路径与 prepare 后参数），不会给出完整 create 形状模板，整次调用不执行任何子任务。纯空白字符串（如 `" "`）不会被 prepare 剔除。
+- 通过 schema 后进入 `execute` 预检：单任务预检失败（纯空白字符串字段如 `label`、`agent_type`、`prompt`、`model`、`resume` 为 `" "` 等；`thinking` 纯空白过不了枚举 schema；`label` 含 `\r`/`\n`/NUL；resume `label` trim 后长度大于 80；批次内 trim 后 `label` 重复使重复项失败等）按单项返回 `invalid_request`，同批其他合法任务照常执行。提示模板按分支区分：create 的必填字段纯空白与 create `label` 含换行/NUL 错误附带 `CREATE_SHAPE_HINT`（完整 create 形状 `{ mode: create, label, agent_type, prompt, model, thinking }`，提示省略 `resume`）；resume 的 `resume` 纯空白（`resume is required`）与后续执行预检中的 `unknown_resume` 错误附带 `RESUME_OR_CREATE_HINT`，同样包含完整 create 形状模板，提示改用真实 `agent_id` resume 或改用 `mode=create` 完整新建且不得虚构 ID。仅 resume 的 `prompt` 纯空白（`prompt is required`）、label 非法或重复 `label` 的错误不附上述形状提示；schema 阶段错误也不附这些扩展提示。
+- 任务数上限是批次级预检：任务数超过配置 `max_tasks_per_call`（且不超过 schema 的 8 项上限）时，整批拒绝执行，返回结果数组中所有项均为 `invalid_request`（消息为 `Task count must be between 1 and N`），不会只执行合法项（超过 8 项则由 schema 阶段直接拒绝）。
+
+非空但未知或不可见的 `resume` ID 返回 `unknown_resume`，绝不自动新建；应改为使用真实 ID 续跑，或提交完整 create。严禁虚构 ID。
+
+resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建时的 agent 定义快照、工具、模型和 thinking。不可变快照的安全例外是：对早期缺少禁止委派提示或委派工具剔除的历史快照，resume 先核对快照一致性，再追加 `SUBAGENT_DELEGATION_NOTICE` 提示段、从快照工具剔除 5 个委派工具，并同步写回 `prompt.md` 与 `record.json`；模型、thinking、agent 类型、`AgentRecord.label` 和历史 run 均不改。`label` 使用用户语言，高度概括本轮任务，不得复用旧标题；`prompt` 仍是本轮完整指令。resume 只返回本轮新增结果，并把新标题保存到本轮 `AgentRun.label`；`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。
 
 同一批次中，不同 agent 的 resume 可以并行；同一 agent 的多轮 resume 必须串行，不能为了合并同时提交。
 
-resume 忽略模型池条目和空池回退，但重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照，但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
+resume 忽略模型池条目和空池回退，准入要求 records 中存在该 `agent_id`、当前不在排队/运行中（否则 `resume_busy`）、存在持久化子会话文件（否则 `resume_unavailable`），未知 ID 返回 `unknown_resume`，不要求上一轮 `status` 为 `completed`；同时重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照（上述早期快照安全归一化除外），但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
 
 ## 子进程扩展白名单
 
@@ -135,16 +142,25 @@ extensions = [
   "npm:pi-model-calibrate",
   "git:github.com/example/pi-tools@v1",
   "https://github.com/example/pi-tools",
+  "file:///absolute/path/to/extension.ts",
   "./extensions/local.ts",
   "~/extensions/custom.ts",
 ]
 ```
 
-白名单项支持 `npm:包源`、`git:仓库源`、`https://` 源和本地路径，不支持 `builtin:` 条目；`builtin:` 会被拒绝。字符串必须已 trim，解析时去重；空值、首尾空白、换行或 NUL 会使配置校验失败。相对路径以 `config.toml` 所在目录为 base，`~` 路径扩展到用户 home。
+白名单项支持 5 类来源：`npm:` 包源、`git:` 仓库源、`https://` 源（必须精确小写 `https://` 开头）、`file://` 本地文件 URL 和本地路径（相对路径以 `config.toml` 所在目录为 base，`~` 扩展到用户 home，支持绝对路径与 Windows `C:\`/`C:/` 盘符路径）。`file://` 来源必须以小写 `file://` 开头且能转换为绝对本地路径，用 `fileURLToPath` 转为本地绝对路径（支持 `file://localhost/` 和 `%20` 等编码解码），并与 `./`、`~/`、绝对路径按最终解析出的路径字符串一起规范化去重（保留首次出现顺序，不做 realpath，不要求文件在磁盘存在）。`builtin:` 条目仍最先专属拒绝；`http:`/`http://`/`ssh:`/`github:` 等其他协议、大小写或拼写变体（如 `HTTPS://`、`NPM:foo`、缺 `//` 的 `https:github.com/...`、单斜杠 `https:/...`、缺冒号的 `https//...`）、SCP `git@...`（如 `git@github.com:org/repo.git`、`git@host:path`）以及 `file:` 非 `file://` 形式或畸形 URL（如 `file:./relative.ts`、`file:/single.ts`、带端口 `file://localhost:99/x`、非法百分号编码 `file://%zz`、编码斜杠 `%2F` 等）都在配置加载阶段直接拒绝。含 scheme/SCP 歧义的裸相对路径（如 `foo:bar.ts` 或含 `@` 的路径）用 `./` 或 `dir/` 前缀规避（如 `./foo:bar.ts`、`dir/foo:bar.ts`、`./a@b:c.ts`）。字符串必须已 trim，解析时去重；空值、首尾空白、换行或 NUL 同样使配置校验失败。任何条目错误都在配置加载阶段使整份配置原子失败：`snapshot` 不生成，新建与 resume 在 `execute` 前直接返回 `configuration_error`，而非子进程启动后失败。
 
-未配置时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会加载；模型、provider 或工具依赖扩展时必须显式加入白名单。内置 MCP 仍保留，但 `mcp__*` 子代理工具排除规则不变。`pi-rewind` 即使加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
+未配置时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会加载；模型、provider 或工具依赖扩展时必须显式加入白名单。内置 MCP 仍保留，且 `--exclude-tools` 对所有子进程生效，只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录，并非不会加载或不进注册表）。`generalist`（省略 `tools`）或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。权限与只读边界主要靠 `tools` 配置而非全局排除全部 MCP；工具 allowlist 不是操作系统沙箱，不要依赖 skill frontmatter `allowed-tools` 做权限限制。`pi-rewind` 即使加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
 
 修改白名单后，先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单影响后续新建和 resume，不会冻结到旧 agent record；`/reload` 会取消排队和运行中的任务。该行为以 Pi 1.10.0 为基线，升级 Pi 后需核对内置扩展名称和 `--no-extensions`、`-e` 语义。
+
+### 子进程的 skill 与 context 文件
+
+子进程不做 skill 隔离，也不隔离 context 文件：扩展传了 `--no-extensions` 和 `-e ...`，但没有传 `--no-skills` 或 `--no-context-files`；Pi 的 `--no-extensions` 只过滤扩展路径，不影响 skills 与 context 文件。
+
+- skills：用户级 skills、包通过 `pi.skills` 声明的 skills（含 `-e` 包源附带的 skills），以及符合 Pi 项目信任规则的项目级 skills，仍按 Pi 规则加载。Pi 把 skill 名称、描述和路径放入系统提示，子代理有 `read` 工具时可按需读取 `SKILL.md`。`disable-model-invocation: false` 允许模型自动选择该 skill，`true` 只能由显式 `/skill:` 调用。
+- context 文件：`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 等按 Pi 规则从 agentDir 与 cwd 向上的祖先目录加载；context 加载不额外检查 `projectTrusted`（项目信任约束针对项目级 skills 等资源，不要把 context 加载写成仅限受信任项目）。
+- 权限边界：skill 是指令引导而非权限沙箱，不授予也不收回工具权限。硬边界由 agent `tools` 和 `--exclude-tools`（5 个委派工具）决定；不希望子代理使用某工具时，在该 agent 的 `tools` 中限制，不要依赖 skill frontmatter `allowed-tools`。
 
 ## 命令与配置入口
 

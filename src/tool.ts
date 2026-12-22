@@ -128,32 +128,6 @@ export function prepareAgentArguments(args: unknown): AgentToolInput {
 	return { ...input, subagent_arr } as unknown as AgentToolInput;
 }
 
-function validateRawTaskStructure(args: unknown): string | undefined {
-	if (!args || typeof args !== "object" || Array.isArray(args)) {
-		return "subagent_arr must be an array of task objects";
-	}
-	const subagentArr = (args as Record<string, unknown>).subagent_arr;
-	if (!Array.isArray(subagentArr)) return "subagent_arr must be an array of task objects";
-	for (const [index, task] of subagentArr.entries()) {
-		if (!task || typeof task !== "object" || Array.isArray(task)) {
-			return `Task at index ${index} must be an object with mode=create or mode=resume`;
-		}
-		const source = task as Record<string, unknown>;
-		if (source.mode !== "create" && source.mode !== "resume") {
-			return `Task mode at index ${index} is required and must be exactly "create" or "resume"`;
-		}
-		const fields = source.mode === "resume" ? RESUME_FIELDS : CREATE_FIELDS;
-		for (const field of fields) {
-			if (field === "mode") continue;
-			const value = source[field];
-			if (value !== undefined && typeof value !== "string") {
-				return `Task at index ${index} field "${field}" must be a string`;
-			}
-		}
-	}
-	return undefined;
-}
-
 function isResumeTask(task: TaskInput): task is ResumeTaskInput {
 	return task.mode === "resume";
 }
@@ -198,8 +172,8 @@ function resumeRunInput(agentId: string, prompt: string, label: string, existing
 	};
 }
 
-function validateResumeLabel(label: string | undefined): { label?: string; error?: string } {
-	if (typeof label !== "string" || !label.trim()) {
+function validateResumeLabel(label: string): { label?: string; error?: string } {
+	if (!label.trim()) {
 		return { error: "Resume label is required; provide a non-empty title for this run in the user's language" };
 	}
 	const normalized = label.trim();
@@ -215,7 +189,7 @@ function isEnabled(config: ConfigSnapshot, agentType: string): boolean {
 
 function validateTaskShapes(tasks: TaskInput[], config: ConfigSnapshot): Array<string | undefined> {
 	const errors: Array<string | undefined> = new Array(tasks.length);
-	if (tasks.length === 0 || tasks.length > Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)) {
+	if (tasks.length > Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)) {
 		const error = `Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`;
 		return tasks.map(() => error);
 	}
@@ -225,20 +199,19 @@ function validateTaskShapes(tasks: TaskInput[], config: ConfigSnapshot): Array<s
 			const validated = validateResumeLabel(task.label);
 			if (validated.error) errors[index] = validated.error;
 			else if (validated.label) labels.set(index, validated.label);
-			if (!task.resume?.trim()) errors[index] ||= `resume is required at task ${index + 1}. ${RESUME_OR_CREATE_HINT}`;
-			if (!task.prompt?.trim()) errors[index] ||= `prompt is required for ${validated.label ?? `task ${index + 1}`}`;
+			if (!task.resume.trim()) errors[index] ||= `resume is required at task ${index + 1}. ${RESUME_OR_CREATE_HINT}`;
+			if (!task.prompt.trim()) errors[index] ||= `prompt is required for ${validated.label ?? `task ${index + 1}`}`;
 			continue;
 		}
-		const label = task.label?.trim() ?? "";
+		const label = task.label.trim();
 		const missing: string[] = [];
 		if (!label) missing.push("label");
-		else if (label.length > 80 || /[\r\n\0]/.test(label)) {
+		else if (/[\r\n\0]/.test(label)) {
 			errors[index] = `Invalid task label at task ${index + 1}: use a single-line title of at most 80 characters. ${CREATE_SHAPE_HINT}`;
 		} else labels.set(index, label);
-		if (!task.agent_type?.trim()) missing.push("agent_type");
-		if (!task.prompt?.trim()) missing.push("prompt");
-		if (!task.model?.trim()) missing.push("model");
-		if (!THINKING_LEVELS.includes(task.thinking)) missing.push("thinking");
+		if (!task.agent_type.trim()) missing.push("agent_type");
+		if (!task.prompt.trim()) missing.push("prompt");
+		if (!task.model.trim()) missing.push("model");
 		if (missing.length > 0) {
 			const labelError = missing.includes("label")
 				? `Task label is required at task ${index + 1}; provide a non-empty task title in the user's language. `
@@ -293,6 +266,15 @@ function resolveTaskModel(
 		? resolveModel(ctx, model, thinking, modelPoolEntries)
 		: resolveRuntimeModel(ctx, model);
 	if (!resolved.entry) {
+		if (respectModelPool) {
+			const runtime = resolveRuntimeModel(ctx, model);
+			if (runtime.entry && !runtime.entry.thinkingLevels.includes(thinking)) {
+				return {
+					kind: "unsupported_thinking",
+					message: `${model} does not support thinking=${thinking}; Pi supports: ${runtime.entry.thinkingLevels.join(", ")}`,
+				};
+			}
+		}
 		return { kind: "model_unavailable", message: resolved.error ?? `Model is not available: ${model}` };
 	}
 	if (!resolved.entry.thinkingLevels.includes(thinking)) {
@@ -336,21 +318,6 @@ function makeResult(
 	};
 }
 
-function invalidRequestResult(message: string): AgentToolResult<AgentToolDetails> {
-	return makeResult("create", [createFailureRun(
-		{
-			kind: "create",
-			label: "invalid-request",
-			agentType: "unknown",
-			model: "unknown",
-			thinking: "off",
-			prompt: "",
-		},
-		"invalid_request",
-		message,
-	)], true);
-}
-
 export function createAgentTool(runtime: AgentToolRuntime) {
 	return defineTool<typeof AgentParams, AgentToolDetails, AgentRendererState>({
 		name: "Agent",
@@ -360,7 +327,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			"Every item requires mode=create or mode=resume. Create items require only mode, label, agent_type, prompt, model, and thinking; resume items require only mode, label, resume, and prompt and inherit the existing agent configuration. " +
 			"For create, omit resume and never invent an ID; for resume, use the real agent_id returned by an earlier visible run. " +
 			"\nMinimal create: {\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"prompt\":\"只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\"}]}\n" +
-			"Minimal resume: {\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<从上一次成功结果复制的真实 agent_id>\",\"prompt\":\"根据最新类型错误继续修复登录接口。\"}]}\n" +
+			"Minimal resume: {\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<从上一次已持久化的运行结果中复制的真实 agent_id>\",\"prompt\":\"根据最新类型错误继续修复登录接口。\"}]}\n" +
 			"Every new task and resume run requires a concise task-specific label in the user's language; labels are titles, not model-pool combination identifiers. " +
 			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
 			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
@@ -370,8 +337,6 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		prepareArguments: prepareAgentArguments,
 
 		async execute(_toolCallId, rawParams, signal, onUpdate, ctx) {
-			const structureError = validateRawTaskStructure(rawParams);
-			if (structureError) return invalidRequestResult(structureError);
 			const params = prepareAgentArguments(rawParams);
 			const tasks = params.subagent_arr;
 			const mode = taskMode(tasks);
@@ -434,9 +399,6 @@ async function executeBatch(
 	onUpdate: ((result: AgentToolResult<AgentToolDetails>) => void) | undefined,
 ): Promise<AgentToolResult<AgentToolDetails>> {
 	const mode = taskMode(tasks);
-	if (tasks.length === 0) {
-		return invalidRequestResult(`Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`);
-	}
 
 	const shapeErrors = validateTaskShapes(tasks, config);
 	const results: Array<AgentRun | undefined> = new Array(tasks.length);
@@ -456,7 +418,8 @@ async function executeBatch(
 		if (!isResumeTask(task)) {
 			const definition = registry.agents.get(task.agent_type);
 			if (!definition) {
-				fail(index, "unknown_agent", `Unknown agent_type: ${task.agent_type}. Available: ${[...registry.agents.keys()].join(", ") || "none"}`);
+				const available = [...registry.agents.keys()].filter((name) => isEnabled(config, name)).join(", ") || "none";
+				fail(index, "unknown_agent", `Unknown agent_type: ${task.agent_type}. Available: ${available}`);
 				continue;
 			}
 			if (!isEnabled(config, task.agent_type)) {

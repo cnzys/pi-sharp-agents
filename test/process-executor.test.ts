@@ -6,7 +6,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, test } from "node:test";
 import type { Usage } from "@earendil-works/pi-ai";
-import { BUILTIN_SUBAGENT_EXTENSIONS, CHILD_EXCLUDED_TOOLS, NESTED_DELEGATION_TOOLS, REWIND_DISABLED_ENV } from "../src/constants.ts";
+import { REWIND_DISABLED_ENV } from "../src/constants.ts";
 import {
 	PiProcessExecutor,
 	type PiProcessExecutorOptions,
@@ -191,6 +191,26 @@ function harness(options: PiProcessExecutorOptions = {}) {
 	return { executor, children, calls, terminations };
 }
 
+function flagValue(args: string[], flag: string): string {
+	const values = args.flatMap((arg, index) =>
+		arg === flag && args[index + 1] !== undefined ? [args[index + 1]!] : [],
+	);
+	assert.equal(values.length, 1, `Expected exactly one ${flag} value, got ${JSON.stringify(values)}`);
+	return values[0]!;
+}
+
+function extensionFlags(args: string[]): string[] {
+	return args.flatMap((arg, index) => (arg === "-e" && args[index + 1] !== undefined ? [args[index + 1]!] : []));
+}
+
+const EXPECTED_BUILTIN_EXTENSIONS = [
+	"builtin:llama.cpp",
+	"builtin:codemode",
+	"builtin:tool-search",
+	"builtin:mcp",
+];
+const EXPECTED_EXCLUDED_TOOLS = "Agent,subagent,SubagentWorkflow,steer_subagent,send_subagent_message";
+
 async function waitForSpawn(children: FakeChild[], count = 1): Promise<void> {
 	const deadline = Date.now() + 2000;
 	while (children.length < count && Date.now() < deadline) {
@@ -216,25 +236,23 @@ test("create uses the persistent snapshot and exact invocation, with prompt on s
 	const call = calls[0]!;
 	assert.equal(call.command, "current-pi");
 	assert.equal(call.args[0], "--no-extensions");
-	assert.deepEqual(call.args.slice(1, 4), ["--mode", "json", "-p"]);
-	assert.deepEqual(call.args.slice(4, 8), ["--session-dir", current.record.sessionDir, "--session-id", current.record.id]);
-	assert.deepEqual(call.args.slice(8, 12), ["--model", "provider/model", "--thinking", "low"]);
-	assert.deepEqual(call.args.slice(20, 22), ["--tools", "read,grep"]);
-	assert.deepEqual(
-		call.args.filter((_arg, index) => call.args[index - 1] === "-e"),
-		[...BUILTIN_SUBAGENT_EXTENSIONS],
-	);
+	assert.equal(flagValue(call.args, "--mode"), "json");
+	assert.equal(call.args.includes("-p"), true);
+	assert.equal(flagValue(call.args, "--session-dir"), current.record.sessionDir);
+	assert.equal(flagValue(call.args, "--session-id"), current.record.id);
+	assert.equal(flagValue(call.args, "--model"), "provider/model");
+	assert.equal(flagValue(call.args, "--thinking"), "low");
+	assert.equal(flagValue(call.args, "--tools"), "read,grep");
+	assert.deepEqual(extensionFlags(call.args), EXPECTED_BUILTIN_EXTENSIONS);
 	assert.equal(call.args.includes("--fork"), false);
 	assert.equal(call.args.includes("--approve"), false);
 	assert.equal(call.args.includes("--agent-dir"), false);
 	assert.equal(call.args.includes(current.request.prompt), false);
 	assert.equal(call.args.includes("--"), false);
-	assert.equal(call.args[call.args.indexOf("--append-system-prompt") + 1], current.record.snapshotPath);
-	assert.equal(call.args[call.args.indexOf("--exclude-tools") + 1], CHILD_EXCLUDED_TOOLS.join(","));
-	for (const tool of NESTED_DELEGATION_TOOLS) {
-		assert.match(call.args[call.args.indexOf("--exclude-tools") + 1]!, new RegExp(`(?:^|,)${tool}(?:,|$)`));
-	}
-	assert.match(call.args[call.args.indexOf("--exclude-tools") + 1]!, /(?:^|,)mcp__\*(?:,|$)/);
+	assert.equal(flagValue(call.args, "--append-system-prompt"), current.record.snapshotPath);
+	const excludedTools = flagValue(call.args, "--exclude-tools");
+	assert.equal(excludedTools, EXPECTED_EXCLUDED_TOOLS);
+	assert.doesNotMatch(excludedTools, /mcp__/);
 	assert.equal((call.options.env as NodeJS.ProcessEnv).PI_SHARP_AGENTS_SUBAGENT, "1");
 	assert.equal((call.options.env as NodeJS.ProcessEnv)[REWIND_DISABLED_ENV], "1");
 	assert.deepEqual(call.options.stdio, ["pipe", "pipe", "pipe"]);
@@ -260,12 +278,15 @@ test("explicit extension whitelist entries follow built-ins and duplicates are r
 	current.writeSession();
 	await pending;
 	const args = calls[0]!.args;
-	assert.deepEqual(
-		args.filter((_arg, index) => args[index - 1] === "-e"),
-		[...BUILTIN_SUBAGENT_EXTENSIONS, localExtension, "npm:@scope/pi-extension"],
-	);
+	assert.deepEqual(extensionFlags(args), [
+		...EXPECTED_BUILTIN_EXTENSIONS,
+		localExtension,
+		"npm:@scope/pi-extension",
+	]);
 	assert.equal(args[0], "--no-extensions");
-	assert.equal(args[args.indexOf("--exclude-tools") + 1], CHILD_EXCLUDED_TOOLS.join(","));
+	const excludedTools = flagValue(args, "--exclude-tools");
+	assert.equal(excludedTools, EXPECTED_EXCLUDED_TOOLS);
+	assert.doesNotMatch(excludedTools, /mcp__/);
 });
 
 test("a trusted project snapshot adds approve while keeping the extension allowlist", async () => {
@@ -292,8 +313,8 @@ test("resume forks into a new session ID without passing the prompt as an argume
 	const run = await pending;
 	const args = calls[0]!.args;
 
-	assert.deepEqual(args.slice(20, 22), ["--fork", current.request.forkFromSessionFile]);
-	assert.equal(args[args.indexOf("--session-id") + 1], "agent-new");
+	assert.equal(flagValue(args, "--fork"), current.request.forkFromSessionFile);
+	assert.equal(flagValue(args, "--session-id"), "agent-new");
 	assert.equal(args.some((arg) => arg.includes("continue exactly")), false);
 	assert.equal(children[0]!.input, "continue exactly");
 	assert.equal(run.kind, "resume");

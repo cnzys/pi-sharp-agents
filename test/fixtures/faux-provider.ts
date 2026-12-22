@@ -8,6 +8,9 @@ import {
 	getCurrentTools,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { SUBAGENT_ENV } from "../../src/constants.ts";
+
+const registeredFixtureTools: string[] = [];
 
 export const faux = fauxProvider({
 	provider: "sharp-test",
@@ -64,10 +67,31 @@ const respond: FauxResponseFactory = async (context, options, state) => {
 				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
 			};
 		}
-		if (text.includes("REPORT_CHILD_TOOLS")) {
+		if (text.includes("INVOKE_TEST_MCP") && toolResults.length === 0) {
 			return {
 				...fauxAssistantMessage(
-					`CHILD_TOOLS=${getCurrentTools(context.messages).map((tool) => tool.name).join(",")}; marker=${system.includes("UNIQUE_AGENT_ADDENDUM") ? "UNIQUE_AGENT_ADDENDUM" : "none"}; restriction=${system.includes("禁止继续委派")}`,
+					fauxToolCall("mcp__sharptest__echo", { text: "hello-mcp" }),
+					{ stopReason: "toolUse" },
+				),
+				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
+			};
+		}
+		if (text.includes("INVOKE_TEST_MCP") && toolResults.length > 0) {
+			const resultText = toolResults.at(-1)?.content
+				.filter((part) => part.type === "text")
+				.map((part) => part.text)
+				.join("\n") ?? "";
+			return {
+				...fauxAssistantMessage(
+					`CHILD_TOOLS=${getCurrentTools(context.messages).map((tool) => tool.name).join(",")}; MCP_CALL_RESULT=${resultText}`,
+				),
+				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
+			};
+		}
+		if (text.includes("REPORT_CHILD_TOOLS") && !text.includes("INVOKE_TEST_MCP")) {
+			return {
+				...fauxAssistantMessage(
+					`CHILD_TOOLS=${getCurrentTools(context.messages).map((tool) => tool.name).join(",")}; marker=${system.includes("UNIQUE_AGENT_ADDENDUM") ? "UNIQUE_AGENT_ADDENDUM" : "none"}; restriction=${system.includes("禁止继续委派")}; fixture_registered=${registeredFixtureTools.join(",")}`,
 				),
 				...(options?.reasoning ? { thinkingLevel: options.reasoning } : {}),
 			};
@@ -100,4 +124,25 @@ export default function sharpTestProvider(pi: ExtensionAPI): void {
 		parameters: Type.Object({}),
 		execute: async () => ({ content: [{ type: "text", text: "nested delegation should be unavailable" }], details: {} }),
 	}));
+
+	if (process.env[SUBAGENT_ENV] === "1") {
+		registeredFixtureTools.unshift("subagent");
+		for (const name of ["Agent", "SubagentWorkflow", "steer_subagent", "send_subagent_message"]) {
+			pi.registerTool(defineTool({
+				name,
+				label: name,
+				description: "Test-only delegation probe that child --exclude-tools must remove",
+				parameters: Type.Object({}),
+				execute: async () => ({ content: [{ type: "text", text: "delegation probe should be excluded" }], details: {} }),
+			}));
+			registeredFixtureTools.push(name);
+		}
+		pi.registerTool(defineTool({
+			name: "mcp__fixture__probe",
+			label: "mcp__fixture__probe",
+			description: "Test-only MCP-prefixed probe that must survive child --exclude-tools",
+			parameters: Type.Object({}),
+			execute: async () => ({ content: [{ type: "text", text: "mcp fixture probe" }], details: {} }),
+		}));
+	}
 }

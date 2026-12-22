@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { loadSkillsFromDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { parse } from "smol-toml";
 
 test("sharp-help has matching identity and allows model invocation", () => {
@@ -187,7 +189,6 @@ test("sharp-write-model-pool direct-overwrite contract stays synchronized across
 		["README.md", "../README.md"],
 		["agents-and-skills.md", "../skills/sharp-help/references/agents-and-skills.md"],
 		["configuration.md", "../skills/sharp-help/references/configuration.md"],
-		["design.md", "../.doc/design.md"],
 	] as const;
 	for (const [name, path] of documents) {
 		const document = fs.readFileSync(new URL(path, import.meta.url), "utf8");
@@ -203,7 +204,6 @@ test("user workflow documents stay consistent on Explore, Worker and Reviewer ha
 		["SKILL.md", "../skills/sharp-help/SKILL.md"],
 		["agents-and-skills.md", "../skills/sharp-help/references/agents-and-skills.md"],
 		["README.md", "../README.md"],
-		["design.md", "../.doc/design.md"],
 	] as const;
 
 	for (const [name, path] of documents) {
@@ -304,4 +304,54 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 	assert.deepEqual(expected, ["图片识别"]);
 	assert.equal(Object.prototype.hasOwnProperty.call(low, "signature_capabilities"), false);
 	assert.equal(Object.prototype.hasOwnProperty.call(high, "signature_capabilities"), false);
+});
+
+test("all packaged skill directories follow sharp-* naming and frontmatter identity rules", () => {
+	const skillsDir = fileURLToPath(new URL("../skills", import.meta.url));
+	const directoryNames = fs.readdirSync(skillsDir, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => entry.name)
+		.sort();
+	for (const expected of ["sharp-help", "sharp-log-exploration", "sharp-write-model-pool"]) {
+		assert.ok(directoryNames.includes(expected), `Missing packaged skill directory ${expected}`);
+	}
+
+	const names: string[] = [];
+	for (const directoryName of directoryNames) {
+		const skillPath = `${skillsDir}/${directoryName}/SKILL.md`;
+		assert.equal(fs.existsSync(skillPath), true, `Missing SKILL.md in ${directoryName}`);
+		const { frontmatter } = parseFrontmatter(fs.readFileSync(skillPath, "utf8"));
+		assert.equal(frontmatter.name, directoryName, `${directoryName}: frontmatter name must match directory`);
+		assert.equal(typeof frontmatter.name, "string");
+		assert.match(frontmatter.name as string, /^sharp-[a-z0-9]+(?:-[a-z0-9]+)*$/);
+		names.push(frontmatter.name as string);
+	}
+	assert.equal(new Set(names).size, names.length, "Skill frontmatter names must be unique");
+});
+
+test("Pi loads packaged skills without diagnostics and preserves model invocation settings", () => {
+	const skillsDir = fileURLToPath(new URL("../skills", import.meta.url));
+	const directoryNames = fs.readdirSync(skillsDir, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => entry.name)
+		.sort();
+	const result = loadSkillsFromDir({ dir: skillsDir, source: "local" });
+	assert.deepEqual(result.diagnostics, []);
+	assert.equal(result.skills.length, directoryNames.length);
+	assert.deepEqual(result.skills.map((skill) => skill.name).sort(), directoryNames);
+
+	const byName = new Map(result.skills.map((skill) => [skill.name, skill]));
+	assert.equal(byName.get("sharp-write-model-pool")?.disableModelInvocation, true);
+	assert.equal(byName.get("sharp-help")?.disableModelInvocation, false);
+	assert.equal(byName.get("sharp-log-exploration")?.disableModelInvocation, false);
+});
+
+test("sharp-log-exploration declares explicit frontmatter identity and model invocation", () => {
+	const content = fs.readFileSync(new URL("../skills/sharp-log-exploration/SKILL.md", import.meta.url), "utf8");
+	const { frontmatter } = parseFrontmatter(content);
+	assert.equal(frontmatter.name, "sharp-log-exploration");
+	assert.equal(Object.prototype.hasOwnProperty.call(frontmatter, "disable-model-invocation"), true);
+	assert.equal(frontmatter["disable-model-invocation"], false);
+	assert.equal(typeof frontmatter.description, "string");
+	assert.ok((frontmatter.description as string).trim().length > 0);
 });

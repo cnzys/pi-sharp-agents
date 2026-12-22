@@ -14,13 +14,16 @@ confirm_project_agents = true
 
 # User-level only. Subagents load no discovered/configured extensions by default.
 # Pi's built-in llama.cpp, codemode, tool-search, and MCP extensions load automatically;
-# do not add builtin: entries here. Only local paths and npm:/git:/https:// package sources are accepted.
+# do not add builtin: entries here. Accepted sources: local paths, file:// URLs (converted to local
+# paths), and npm:/git:/https:// package sources. Other schemes, github:, and SCP git@host:... sources
+# are rejected at load time; prefix relative paths containing ':' or '@' with ./.
 # Relative local paths resolve from this config.toml's directory; ~ expands home.
 [subagent]
 extensions = []
 # extensions = [
 #   "./extensions/my-extension.ts",
 #   "~/agent-extensions/my-extension.ts",
+#   "file:///absolute/path/to/extension.ts",
 #   "npm:@scope/pi-extension",
 #   "git:github.com/owner/pi-extension",
 #   "https://github.com/owner/pi-extension",
