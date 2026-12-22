@@ -182,7 +182,7 @@ test(
 			});
 			const resumed = await resumedTool.execute(
 				"resume-call",
-				{ resume: agentId, prompt: "Continue and report the current user-message count.", label: "Report resumed message count" },
+				{ subagent_arr: [{ resume: agentId, prompt: "Continue and report the current user-message count.", label: "Report resumed message count" }] },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -207,7 +207,7 @@ test(
 			fs.writeFileSync(calibrationFile, "  \n");
 			const third = await resumedTool.execute(
 				"third-resume-call",
-				{ resume: agentId, prompt: "Continue once more after the calibration change.", label: "Verify calibration reset" },
+				{ subagent_arr: [{ resume: agentId, prompt: "Continue once more after the calibration change.", label: "Verify calibration reset" }] },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -256,7 +256,7 @@ test(
 			});
 			const branched = await forkedTool.execute(
 				"fork-resume-call",
-				{ resume: agentId, prompt: "Continue independently on the forked parent branch.", label: "Continue forked branch" },
+				{ subagent_arr: [{ resume: agentId, prompt: "Continue independently on the forked parent branch.", label: "Continue forked branch" }] },
 				undefined,
 				undefined,
 				forkedCtx,
@@ -333,7 +333,7 @@ test(
 			assert.equal(disabledCreate.details.results[0]?.error?.kind, "agent_disabled");
 			const disabledResume = await disabledTool.execute(
 				"disabled-resume",
-				{ resume: agentId, prompt: "Do not bypass the disabled type", label: "Reject disabled resume" },
+				{ subagent_arr: [{ resume: agentId, prompt: "Do not bypass the disabled type", label: "Reject disabled resume" }] },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -356,7 +356,7 @@ test(
 			});
 			const outOfScope = await scopedTool.execute(
 				"out-of-scope-resume",
-				{ resume: agentId, prompt: "Do not bypass scoped models", label: "Reject out-of-scope resume" },
+				{ subagent_arr: [{ resume: agentId, prompt: "Do not bypass scoped models", label: "Reject out-of-scope resume" }] },
 				undefined,
 				undefined,
 				outOfScopeCtx,
@@ -384,7 +384,7 @@ test(
 			});
 			const resumedWithChangedModelPoolEntry = await modelPoolTool.execute(
 				"changed-model-pool-resume",
-				{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot.", label: "Verify immutable thinking" },
+				{ subagent_arr: [{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot.", label: "Verify immutable thinking" }] },
 				undefined,
 				undefined,
 				reopenedCtx,

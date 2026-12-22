@@ -313,13 +313,15 @@ test("run summaries omit the wrench icon", () => {
 	assert.doesNotMatch(formatRunSummary(run(), 140), /🔧/);
 });
 
-test("agent call titles use the accent theme color", () => {
+test("single-item agent call titles use the task count and accent theme color", () => {
 	const theme = {
 		fg: (color: string, text: string) => `[${color}]${text}`,
 		bold: (text: string) => text,
 	} as unknown as Theme;
-	const rendered = renderAgentCall({ resume: "agent-id", label: "继续修复认证问题" }, theme).render(80).join("\n");
-	assert.equal(rendered.trimEnd(), "[accent]Agent resume 继续修复认证问题");
+	const rendered = renderAgentCall({
+		subagent_arr: [{ resume: "agent-id", label: "继续修复认证问题", prompt: "continue" }],
+	}, theme).render(80).join("\n");
+	assert.equal(rendered.trimEnd(), "[accent]Agent 1 task");
 });
 
 test("model display removes only the provider prefix and keeps the model id", () => {

@@ -64,7 +64,9 @@ disable-model-invocation: false
 
 ## 新建与 resume
 
-`subagent_arr` 的每一项可以是新建任务，也可以是 resume 任务。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同一数组内的任务标题必须唯一。下面是新建与 resume 的混合调用示例：
+`subagent_arr` 是必填调用参数，每一项可以是新建任务，也可以是 resume 任务。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同一数组内的任务标题必须唯一。create 项禁止非空 `resume`；没有真实现存 `agent_id` 时必须 create。严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
+
+最小新建示例：
 
 ```json
 {
@@ -72,13 +74,22 @@ disable-model-invocation: false
     {
       "label": "梳理认证模块",
       "agent_type": "explore",
-      "prompt": "只读调查认证模块，返回相关文件、入口函数和调用关系。",
+      "prompt": "只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。",
       "model": "provider-a/small-model",
       "thinking": "low"
-    },
+    }
+  ]
+}
+```
+
+只有上一次新建成功结果确实返回了当前父会话可见的真实 `agent_id`，才能使用该 ID resume；没有真实 ID 时必须改为完整 create。最小恢复示例中的尖括号内容必须替换为真实 ID，不得原样提交：
+
+```json
+{
+  "subagent_arr": [
     {
       "label": "修复登录接口类型错误",
-      "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
+      "resume": "<从上一次成功结果复制的真实 agent_id>",
       "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
     }
   ]
@@ -87,19 +98,9 @@ disable-model-invocation: false
 
 新建项提供 `label`、`agent_type`、`prompt`、`model` 和 `thinking`；resume 项只提供 `label`、`resume` 和 `prompt`，沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。这里的 `label` 是任务标题，不是模型池的派生组合 label。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
 
-旧式顶层 `{resume,label,prompt}` 仍兼容，但每次只恢复一个已经结束的 agent；不能与顶层新建参数或 `subagent_arr` 混用。需要批量或混合恢复时，使用 `subagent_arr`：
+任务项的 `label`、`prompt`、`agent_type`、`model`、`thinking`、`resume` 中，精确空串 `""` 在校验和判型前视为未提供。完整 create 项即使携带 `resume: ""` 仍按 create。纯空白不归一化，沿用现有校验。非空但未知或不可见的 ID 返回 `unknown_resume`，绝不自动新建；应改为使用真实 ID 续跑，或提交完整 create。create 缺字段时，错误提示给出完整新建形状，按提示补齐字段。
 
-```json
-{
-  "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
-  "label": "修复登录接口类型错误",
-  "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
-}
-```
-
-resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建时的 agent 定义快照、工具、模型和 thinking。
-
-使用 `subagent_arr` 时，`label` 与该项的 `resume`、`prompt` 并列；使用旧式顶层 resume 时，这三个字段位于顶层。`label` 使用用户语言，高度概括本轮任务，不得复用旧标题；`prompt` 仍是本轮完整指令。resume 只返回本轮新增结果，并把新标题保存到本轮 `AgentRun.label`；`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。
+resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建时的 agent 定义快照、工具、模型和 thinking。`label` 使用用户语言，高度概括本轮任务，不得复用旧标题；`prompt` 仍是本轮完整指令。resume 只返回本轮新增结果，并把新标题保存到本轮 `AgentRun.label`；`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。
 
 同一批次中，不同 agent 的 resume 可以并行；同一 agent 的多轮 resume 必须串行，不能为了合并同时提交。
 

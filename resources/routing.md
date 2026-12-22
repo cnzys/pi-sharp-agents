@@ -27,11 +27,47 @@
 3. 从下方“当前启用的 Agent”选择精确的 `agent_type`；不要调用交互式 `/scoped-agents`。
 4. 读取下方“当前可用模型（委派候选）”目录。目录已经应用 Pi 运行时可用性、scope 和模型池配置规则；不要调用交互式 `/scoped-models`。目录中的 `label` 只标识模型组合，不是任务标题。下方的“Pi 运行时基础模型目录”仅供 `sharp-write-model-pool` 配置使用，不是委派候选。
 5. `model_pool.toml` 含配置条目时，先按任务步骤的标志性能力需求筛选，再按难度筛选，从最终候选中选择精确模型组合。为每个新建任务在 `subagent_arr` 中另行提供 `label`，用高度概括任务内容的短标题，并使用与用户输入相同的语言。不要复制模型池目录中的配置 `label`，也不要用模型名、思考强度或 `agent_type` 代替任务标题。多个任务可以选择同一模型组合，只要各自标题清晰且唯一；同一 `subagent_arr` 内的任务标题不得重复。具体任务描述放在 `prompt`。
-6. 将本轮已确定的独立任务按执行依赖分组：同组任务放入同一个 `subagent_arr`，只调用一次 `Agent`。组内新建项包含 `label`、`agent_type`、`prompt`、`model`、`thinking`，resume 项包含 `label`、`resume`、`prompt`；两种项可以混合，也允许纯新建或纯 resume 数组。只有顶层 `{resume,label,prompt}` 的旧式写法每次恢复一个 agent；需要批量或混合恢复时使用 `subagent_arr`。
+6. 将本轮已确定的独立任务按执行依赖分组：同组任务放入同一个必填的 `subagent_arr`，只调用一次 `Agent`。组内新建项按 `label`、`agent_type`、`prompt`、`model`、`thinking` 顺序提供字段，resume 项只按 `label`、`resume`、`prompt` 顺序提供字段；两种项可以混合，也允许纯新建或纯 resume 数组。
 
 每次新建都必须显式提供 `agent_type`、精确 `provider/modelId` 和单值 `thinking`。不要省略字段、猜测模型名称或静默回退。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。
 
-每个 resume 项都必须提供根据本轮任务重新生成的 `label`，并与该项的 `resume`、`prompt` 并列；使用旧式顶层 resume 时，这三个字段仍位于顶层。标题使用用户语言，高度概括本轮任务，不得沿用创建时或上一轮的标题；`prompt` 仍填写本轮完整指令。resume 不重新选择 agent、工具、模型或 thinking，而是沿用创建时的 agent 定义快照和执行配置。
+### 调用契约
+
+`Agent` 只接受必填的 `subagent_arr`，数组长度为 `1` 时也是单任务。create 项禁止非空 `resume`；没有真实现存 `agent_id` 时必须 create。严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
+
+最小新建示例：
+
+```json
+{
+  "subagent_arr": [
+    {
+      "label": "梳理认证模块",
+      "agent_type": "explore",
+      "prompt": "只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。",
+      "model": "provider-a/small-model",
+      "thinking": "low"
+    }
+  ]
+}
+```
+
+只有上一次新建成功结果确实返回了当前父会话可见的真实 `agent_id`，才能使用该 ID resume；没有真实 ID 时必须改为完整 create。最小恢复示例中的尖括号内容必须替换为真实 ID，不得原样提交：
+
+```json
+{
+  "subagent_arr": [
+    {
+      "label": "修复登录接口类型错误",
+      "resume": "<从上一次成功结果复制的真实 agent_id>",
+      "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
+    }
+  ]
+}
+```
+
+任务项的 `label`、`prompt`、`agent_type`、`model`、`thinking`、`resume` 中，精确空串 `""` 在校验和判型前视为未提供。完整 create 项即使携带 `resume: ""` 仍按 create。纯空白不归一化，沿用现有校验。非空但未知或不可见的 ID 返回 `unknown_resume`，绝不自动新建；应改为使用真实 ID 续跑，或提交完整 create。create 缺字段时，错误提示给出完整新建形状，按提示补齐字段。
+
+每个 resume 项都必须提供根据本轮任务重新生成的 `label`，并与该项的 `resume`、`prompt` 并列。标题使用用户语言，高度概括本轮任务，不得沿用创建时或上一轮的标题；`prompt` 仍填写本轮完整指令。resume 不重新选择 agent、工具、模型或 thinking，而是沿用创建时的 agent 定义快照和执行配置。
 
 ## 选择 agent
 
@@ -80,6 +116,6 @@
 
 扩展不会自动重试、改派模型或升级难度。收到失败后，先区分失败来自模型、上下文、工具、任务拆分、环境还是权限。模型不可用、认证失败和超时本身不是模型能力不足的证据。
 
-同一独立任务的后续零碎探索、同角色改动、评审反馈修复和复审，只要配置仍然足够且 resume 可用，就必须优先使用原 `agent_id` resume，并在对应 resume 项中提供根据本轮任务重新生成的 `label`、具体反馈、完整报错和验收要求；使用旧式顶层 resume 兼容写法时，`label` 仍与 `resume`、`prompt` 并列位于顶层。resume 只返回本轮新增结果，沿用创建时的 agent 定义快照、工具、模型和 thinking；本轮新标题保存在本轮 `AgentRun.label` 中，`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 也必须提供本轮新标题。修改或删除 `model_pool.toml` 不会单独使旧任务 resume 失效，但仍检查运行时可用性、scope、Pi 技术能力和 agent 启用状态，且不改写旧快照。resume 不可用、原 agent 被禁用、必须更换这些配置或有证据表明模型能力不足时，仍按本节失败处理规则新建 agent，携带旧任务的 handoff 和必要上下文；需要升级难度时沿 `L0 -> L1 -> L2 -> L3` 逐级升级，不因一次报错跨级，只有任务本身为 `L3` 时才能首次定为 `L3`。
+同一独立任务的后续零碎探索、同角色改动、评审反馈修复和复审，只要配置仍然足够且 resume 可用，就必须优先使用原 `agent_id` resume，并在对应 resume 项中提供根据本轮任务重新生成的 `label`、具体反馈、完整报错和验收要求。resume 只返回本轮新增结果，沿用创建时的 agent 定义快照、工具、模型和 thinking；本轮新标题保存在本轮 `AgentRun.label` 中，`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 也必须提供本轮新标题。修改或删除 `model_pool.toml` 不会单独使旧任务 resume 失效，但仍检查运行时可用性、scope、Pi 技术能力和 agent 启用状态，且不改写旧快照。resume 不可用、原 agent 被禁用、必须更换这些配置或有证据表明模型能力不足时，仍按本节失败处理规则新建 agent，携带旧任务的 handoff 和必要上下文；需要升级难度时沿 `L0 -> L1 -> L2 -> L3` 逐级升级，不因一次报错跨级，只有任务本身为 `L3` 时才能首次定为 `L3`。
 
 不要通过重复执行同一子任务来验收模型是否足够聪明；以实际结果是否满足用户需求为准。

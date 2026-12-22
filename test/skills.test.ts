@@ -38,6 +38,27 @@ test("sharp-help retains core delegation guidance and links real references", ()
 	}
 });
 
+test("sharp-help delegation examples and boundary guidance match the array-only tool contract", () => {
+	const skill = fs.readFileSync(new URL("../skills/sharp-help/SKILL.md", import.meta.url), "utf8");
+	assert.match(skill, /`subagent_arr` 是必填调用参数/);
+	assert.match(skill, /create 项禁止非空 `resume`/);
+	assert.match(skill, /精确空串/);
+	assert.match(skill, /绝不自动新建/);
+	assert.doesNotMatch(skill, /旧式顶层/);
+	const examples = [...skill.matchAll(/```json\n([\s\S]*?)```/g)].map((match) =>
+		JSON.parse(match[1]!) as { subagent_arr: Array<Record<string, unknown>> },
+	);
+	assert.equal(examples.length, 2);
+	for (const example of examples) {
+		assert.deepEqual(Object.keys(example), ["subagent_arr"]);
+		assert.equal(example.subagent_arr.length, 1);
+		const task = example.subagent_arr[0]!;
+		assert.deepEqual(Object.keys(task).sort(), ("resume" in task
+			? ["label", "resume", "prompt"]
+			: ["label", "agent_type", "prompt", "model", "thinking"]).sort());
+	}
+});
+
 test("sharp-help references cover configuration and every built-in agent and packaged skill", () => {
 	const configuration = fs.readFileSync(new URL("../skills/sharp-help/references/configuration.md", import.meta.url), "utf8");
 	assert.match(configuration, /<agent-dir>\/sharp-agents\/model_pool\.toml/);

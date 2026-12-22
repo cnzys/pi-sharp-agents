@@ -231,10 +231,7 @@ export interface ResumeTaskInput {
 export type TaskInput = NewTaskInput | ResumeTaskInput;
 
 export interface AgentToolInput {
-	subagent_arr?: TaskInput[];
-	resume?: string;
-	prompt?: string;
-	label?: string;
+	subagent_arr: TaskInput[];
 }
 
 export interface ParentEntryData {

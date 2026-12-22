@@ -205,7 +205,9 @@ tools: read, grep, find, ls
 
 ## 委派任务
 
-`subagent_arr` 接受新建任务和 resume 任务。数组长度为 1 时是单个委派，大于 1 时共享全局限流队列并行执行；可以只含新建项、只含 resume 项，或在同一数组中混合两种任务。下面是混合调用示例：
+`subagent_arr` 是必填调用参数，数组长度为 `1` 时是单个委派，大于 `1` 时共享全局限流队列并行执行；可以只含新建项、只含 resume 项，或在同一数组中混合两种任务。create 项禁止非空 `resume`；没有真实现存 `agent_id` 时必须 create。严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
+
+最小新建示例：
 
 ```json
 {
@@ -213,34 +215,33 @@ tools: read, grep, find, ls
     {
       "label": "梳理认证模块",
       "agent_type": "explore",
-      "prompt": "只读调查认证模块。说明相关文件、入口函数、调用关系和测试位置，不要修改文件。",
+      "prompt": "只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。",
       "model": "provider-a/small-model",
       "thinking": "low"
-    },
+    }
+  ]
+}
+```
+
+只有上一次新建成功结果确实返回了当前父会话可见的真实 `agent_id`，才能使用该 ID resume；没有真实 ID 时必须改为完整 create。最小恢复示例中的尖括号内容必须替换为真实 ID，不得原样提交：
+
+```json
+{
+  "subagent_arr": [
     {
       "label": "修复登录接口类型错误",
-      "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
+      "resume": "<从上一次成功结果复制的真实 agent_id>",
       "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
     }
   ]
 }
 ```
 
-新建项必须提供 `agent_type`、非空 `prompt`、精确 `model`、`thinking` 和任务标题 `label`；resume 项只提供 `label`、`resume` 和非空 `prompt`，沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。`label` 是本次任务的短标题，应高度概括任务内容，并使用与用户输入相同的语言；中文请求使用中文标题，英文请求使用英文标题。不要复制模型池目录中的配置 label，也不要用模型名、思考强度或 `agent_type` 代替任务标题。模型池配置的派生 label 只标识模型组合，不再作为任务标题传入。
+新建项必须提供 `label`、`agent_type`、非空 `prompt`、精确 `model`、`thinking`；resume 项只提供 `label`、`resume` 和非空 `prompt`，沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。`label` 是本次任务的短标题，应高度概括任务内容，并使用与用户输入相同的语言；中文请求使用中文标题，英文请求使用英文标题。不要复制模型池目录中的配置 label，也不要用模型名、思考强度或 `agent_type` 代替任务标题。模型池配置的派生 label 只标识模型组合，不再作为任务标题传入。
+
+任务项的 `label`、`prompt`、`agent_type`、`model`、`thinking`、`resume` 中，精确空串 `""` 在校验和判型前视为未提供。完整 create 项即使携带 `resume: ""` 仍按 create。纯空白不归一化，沿用现有校验。非空但未知或不可见的 ID 返回 `unknown_resume`，绝不自动新建；应改为使用真实 ID 续跑，或提交完整 create。create 缺字段时，错误提示给出完整新建形状，按提示补齐字段。
 
 多个任务可以选择同一 `model + thinking` 组合，只要各自提供清晰且唯一的任务标题。同一 `subagent_arr` 内仍要求任务标题唯一；重复标题会返回 `invalid_request`。创建时的标题保存在 `AgentRecord.label` 中，每次运行的本轮标题保存在对应的 `AgentRun.label` 中，并用于工具行和结果识别。
-
-批量或混合恢复使用 `subagent_arr`，每个 resume 项包含 `label`、`resume` 和 `prompt`。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
-
-旧式顶层 `{resume,label,prompt}` 仍兼容，但每次只恢复一个 agent；不能与顶层新建参数或 `subagent_arr` 混用。主 Agent 必须根据本轮任务，用用户语言重新生成高度概括任务的短标题 `label`，不得复用旧标题；`prompt` 仍是完整指令：
-
-```json
-{
-  "resume": "agent-01JYC8M4E8N2K3Q6N0W4E4P0Z7",
-  "label": "修复认证模块类型错误",
-  "prompt": "根据最新类型错误继续修复认证模块。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
-}
-```
 
 resume 沿用创建时的 agent 定义快照、工具、模型和 thinking，但会重新检查当前启用名单、当前扩展白名单、模型可用性、scoped models、Pi 对原 thinking 的支持、工作目录和项目信任。变化的是本轮任务标题：每次 resume 都把新 `label` 保存到本轮 `AgentRun`，`AgentRecord.label` 仍保留创建时的原始标题，已有历史 run 的 label 不改写。恢复只依赖 `agent_id` 查找会话，`label` 不参与会话查找；跨父会话 fork/clone 后的 resume 同样必须提供本轮新标题。扩展白名单不随旧 agent record 冻结；删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。
 

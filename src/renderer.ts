@@ -136,10 +136,8 @@ function formatActivity(run: AgentRun, spinner: string): string[] {
 }
 
 export function renderAgentCall(args: AgentToolInput, theme: Theme): Component {
-	const count = args.subagent_arr?.length ?? 0;
-	const title = args.resume
-		? `Agent resume ${args.label?.trim() || args.resume}`
-		: `Agent ${count} task${count === 1 ? "" : "s"}`;
+	const count = args.subagent_arr.length;
+	const title = `Agent ${count} task${count === 1 ? "" : "s"}`;
 	return new Text(theme.fg("accent", theme.bold(title)), 0, 0);
 }
 
