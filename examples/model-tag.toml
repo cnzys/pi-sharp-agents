@@ -1,0 +1,6 @@
+# This model tag configuration maps exact provider/modelId keys to tags.
+# Both the runtime and sharp-write-model-pool read it; the skill never writes it.
+# Put it at <agent-dir>/sharp-agents/model-tag.toml. It is user-level only.
+
+[models."kimi-coding/k3.1-pro"]
+tags = ["图片识别"]

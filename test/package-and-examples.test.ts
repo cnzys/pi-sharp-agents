@@ -111,19 +111,19 @@ test("new URL runtime resource literals resolve inside the package files set", (
 interface RawPoolEntry {
 	model: string;
 	thinking: string;
-	difficulty: string[];
+	max_supported_task_difficulty: string;
 	label: string;
 	modalities: string[];
 }
 
-test("example TOML files load completely and derive model capabilities", (t) => {
+test("example TOML files load completely and derive model tags", (t) => {
 	const root = makeTempDir(t, "sharp-agents-examples-");
 	const agentDir = path.join(root, "agent");
 	const cwd = path.join(root, "workspace");
 	const configDir = path.join(agentDir, "sharp-agents");
 	fs.mkdirSync(configDir, { recursive: true });
 	fs.mkdirSync(cwd, { recursive: true });
-	for (const name of ["config.toml", "model_pool.toml", "model-capabilities.toml"]) {
+	for (const name of ["config.toml", "model_pool.toml", "model-tag.toml"]) {
 		fs.copyFileSync(path.join(repoRoot, "examples", name), path.join(configDir, name));
 	}
 
@@ -133,6 +133,7 @@ test("example TOML files load completely and derive model capabilities", (t) => 
 
 	const rawConfig = parse(fs.readFileSync(path.join(configDir, "config.toml"), "utf8"), { unsafeKeyBehaviour: "throw" }) as unknown as {
 		execution: Record<string, unknown>;
+		model_pool: { excluded_models: string[]; excluded_prefixes: string[] };
 	};
 	assert.deepEqual(loaded.snapshot.execution, {
 		maxTasksPerCall: rawConfig.execution.max_tasks_per_call,
@@ -141,28 +142,33 @@ test("example TOML files load completely and derive model capabilities", (t) => 
 		agentScope: rawConfig.execution.agent_scope,
 		confirmProjectAgents: rawConfig.execution.confirm_project_agents,
 	});
+	assert.deepEqual(loaded.snapshot.modelPoolExclusions, {
+		excludedModels: rawConfig.model_pool.excluded_models,
+		excludedPrefixes: rawConfig.model_pool.excluded_prefixes,
+	});
 
 	const rawPool = parse(fs.readFileSync(path.join(configDir, "model_pool.toml"), "utf8"), { unsafeKeyBehaviour: "throw" }) as unknown as {
 		models: Record<string, RawPoolEntry>;
 	};
-	const rawCapabilities = parse(fs.readFileSync(path.join(configDir, "model-capabilities.toml"), "utf8"), { unsafeKeyBehaviour: "throw" }) as unknown as {
-		models?: Record<string, { signature_capabilities?: string[] }>;
+	const rawTags = parse(fs.readFileSync(path.join(configDir, "model-tag.toml"), "utf8"), { unsafeKeyBehaviour: "throw" }) as unknown as {
+		models?: Record<string, { tags?: string[] }>;
 	};
 	const expectedKeys = Object.keys(rawPool.models).sort();
 	assert.deepEqual(Object.keys(loaded.modelPoolEntries).sort(), expectedKeys);
 	assert.ok(expectedKeys.length > 0);
 	for (const [key, rawEntry] of Object.entries(rawPool.models)) {
-		const expectedCapabilities = rawCapabilities.models?.[rawEntry.model]?.signature_capabilities ?? [];
+		const expectedTags = rawTags.models?.[rawEntry.model]?.tags ?? [];
 		assert.deepEqual(loaded.modelPoolEntries[key], {
 			model: rawEntry.model,
 			thinking: rawEntry.thinking,
-			difficulty: rawEntry.difficulty,
+			maxSupportedTaskDifficulty: rawEntry.max_supported_task_difficulty,
 			label: rawEntry.label,
+			tags: expectedTags,
 			modalities: rawEntry.modalities,
-			signatureCapabilities: expectedCapabilities,
 		}, key);
 	}
-	assert.deepEqual(loaded.modelPoolEntries["small-model-low"]?.signatureCapabilities, []);
+	assert.deepEqual(loaded.modelPoolEntries["k3.1-pro-high"]?.tags, ["图片识别"]);
+	assert.deepEqual(loaded.modelPoolEntries["small-model-low"]?.tags, []);
 });
 
 test("example subagent relative and home extensions resolve from config directory and homedir", (t) => {
@@ -193,7 +199,7 @@ test("example subagent relative and home extensions resolve from config director
 	]);
 });
 
-test("model-excluded.toml is a skill helper input ignored by runtime configuration", (t) => {
+test("model_pool exclusions live in config.toml and retired model-excluded.toml files are ignored", (t) => {
 	const root = makeTempDir(t, "sharp-agents-excluded-");
 	const agentDir = path.join(root, "agent");
 	const cwd = path.join(root, "workspace");
@@ -201,35 +207,50 @@ test("model-excluded.toml is a skill helper input ignored by runtime configurati
 	fs.mkdirSync(configDir, { recursive: true });
 	fs.mkdirSync(cwd, { recursive: true });
 
-	const excludedPath = path.join(repoRoot, "examples", "model-excluded.toml");
-	const rawExcluded = parse(fs.readFileSync(excludedPath, "utf8"), { unsafeKeyBehaviour: "throw" }) as unknown as Record<string, unknown>;
-	assert.deepEqual(Object.keys(rawExcluded).sort(), ["excluded_models", "excluded_prefixes"]);
-	for (const key of ["excluded_models", "excluded_prefixes"]) {
-		const value = rawExcluded[key];
-		assert.ok(Array.isArray(value) && value.every((item) => typeof item === "string"), key);
-	}
+	assert.equal(fs.existsSync(path.join(repoRoot, "examples", "model-excluded.toml")), false);
+	const exampleConfigSource = fs.readFileSync(path.join(repoRoot, "examples", "config.toml"), "utf8");
+	const rawExampleConfig = parse(exampleConfigSource, { unsafeKeyBehaviour: "throw" }) as unknown as {
+		model_pool?: Record<string, unknown>;
+	};
+	assert.deepEqual({ ...rawExampleConfig.model_pool }, { excluded_models: [], excluded_prefixes: [] });
 
 	fs.copyFileSync(path.join(repoRoot, "examples", "model_pool.toml"), path.join(configDir, "model_pool.toml"));
+	fs.writeFileSync(path.join(configDir, "config.toml"), exampleConfigSource);
 	const baseline = loadConfiguration(cwd, { agentDir, projectTrusted: false });
 	assert.equal(baseline.error, undefined);
 	assert.ok(Object.keys(baseline.modelPoolEntries).length > 0);
 
 	fs.writeFileSync(
-		path.join(configDir, "model-excluded.toml"),
-		'excluded_models = ["kimi-coding/k3.1-pro", "provider-a/small-model"]\nexcluded_prefixes = ["kimi-coding/", "provider-a/"]\n',
+		path.join(configDir, "config.toml"),
+		'[model_pool]\nexcluded_models = ["kimi-coding/k3.1-pro", "provider-a/small-model"]\nexcluded_prefixes = ["kimi-coding/", "provider-a/"]\n',
 	);
 	const withExcluded = loadConfiguration(cwd, { agentDir, projectTrusted: false });
 	assert.equal(withExcluded.error, undefined);
 	assert.deepEqual(withExcluded.modelPoolEntries, baseline.modelPoolEntries);
+	assert.deepEqual(withExcluded.snapshot?.modelPoolExclusions, {
+		excludedModels: ["kimi-coding/k3.1-pro", "provider-a/small-model"],
+		excludedPrefixes: ["kimi-coding/", "provider-a/"],
+	});
+	assert.deepEqual(
+		{ ...withExcluded.snapshot, modelPoolExclusions: baseline.snapshot?.modelPoolExclusions },
+		baseline.snapshot,
+	);
 
+	fs.writeFileSync(path.join(configDir, "config.toml"), '[model_pool]\nexcluded_models = "not-an-array"\n');
+	const invalidExclusions = loadConfiguration(cwd, { agentDir, projectTrusted: false });
+	assert.equal(invalidExclusions.snapshot, undefined);
+	assert.ok(invalidExclusions.error);
+	assert.match(invalidExclusions.error, /model_pool\.excluded_models must be a string array/);
+
+	fs.writeFileSync(path.join(configDir, "config.toml"), exampleConfigSource);
 	for (const invalidSource of [
 		'excluded_models = ["unterminated',
-		'excluded_models = "not-an-array"\n',
+		'\u0000\ufffd not valid toml = [[[',
 	]) {
 		fs.writeFileSync(path.join(configDir, "model-excluded.toml"), invalidSource);
-		const withInvalidExcluded = loadConfiguration(cwd, { agentDir, projectTrusted: false });
-		assert.equal(withInvalidExcluded.error, undefined, invalidSource);
-		assert.deepEqual(withInvalidExcluded.modelPoolEntries, baseline.modelPoolEntries);
-		assert.deepEqual(withInvalidExcluded.snapshot, baseline.snapshot);
+		const withResidualFile = loadConfiguration(cwd, { agentDir, projectTrusted: false });
+		assert.equal(withResidualFile.error, undefined, invalidSource);
+		assert.deepEqual(withResidualFile.modelPoolEntries, baseline.modelPoolEntries);
+		assert.deepEqual(withResidualFile.snapshot, baseline.snapshot);
 	}
 });

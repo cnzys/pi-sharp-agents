@@ -11,8 +11,7 @@
 ```text
 <agent-dir>/sharp-agents/config.toml
 <agent-dir>/sharp-agents/model_pool.toml
-<agent-dir>/sharp-agents/model-excluded.toml
-<agent-dir>/sharp-agents/model-capabilities.toml
+<agent-dir>/sharp-agents/model-tag.toml
 ```
 
 受信任项目可以提供：
@@ -22,19 +21,21 @@
 <项目>/.pi/sharp-agents/model_pool.toml
 ```
 
-项目级文件只在项目受信任时读取。两个辅助文件 `model-excluded.toml` 和 `model-capabilities.toml` 只有用户级形式，不支持项目级覆盖。`[subagent]` 只能出现在用户级 `config.toml`；项目级文件只要出现该表，即使表为空，也会使配置加载失败。
+项目级文件只在项目受信任时读取。标签文件 `model-tag.toml` 只有用户级形式，不支持项目级覆盖。`[subagent]`、`[scoped_agents]` 和 `[model_pool]` 只能出现在用户级 `config.toml`；项目级文件只要出现其中任一表，即使表为空，也会使配置加载失败。
 
-手动修改运行配置、模型池、能力文件、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
+手动修改运行配置、模型池、标签文件、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
 
 ## 2. 运行配置与辅助文件的边界
 
-扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，用户级的 `model-capabilities.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]` 表仅允许用户级配置。运行时按完整 `provider/modelId` 从能力文件精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由。`model-excluded.toml` 只供 `sharp-write-model-pool` 配置助手读取，不影响运行时目录、模型解析或 resume。
+扩展运行时直接读取用户级和受信任项目级的 `config.toml`（含用户级 `[model_pool]`）、`model_pool.toml`，用户级的 `model-tag.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]`、`[scoped_agents]` 和 `[model_pool]` 表仅允许用户级配置。运行时按完整 `provider/modelId` 从 `model-tag.toml` 精确派生内部 `tags`，用于委派目录和标签筛选路由。
 
-辅助文件的变化不会自动改写模型池。修改 `model-excluded.toml` 后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有任务结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）。修改 `model-capabilities.toml` 后只需执行 `/reload`，不需要为此重建模型池；运行时和配置助手都会读取新能力。
+`[model_pool]` 的排除项虽然由运行时 `loadConfiguration` 读取和校验，但运行时不用排除项过滤候选：它们不影响 `buildModelCatalog`、`resolveModel`、resume 或 scope，仅供 `sharp-write-model-pool` 构建候选时过滤。`model-tag.toml` 同时供扩展运行时和 `sharp-write-model-pool` 读取。
+
+辅助配置的变化不会自动改写模型池。修改 `config.toml` 的 `[model_pool]` 排除项后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有任务结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）。仅修改 `model-tag.toml` 后只需执行 `/reload`，不需要为此重建模型池；运行时和配置助手都会读取新标签。
 
 ## 3. config.toml
 
-用户级配置先应用于默认值，受信任项目级配置再覆盖它显式给出的 `execution` 字段。未给出的字段保留用户级值或内置默认值。`scoped_agents` 和 `subagent` 只能出现在用户级文件；项目级文件只要含其中任一表，即使表为空，也会使整份配置加载失败。
+用户级配置先应用于默认值，受信任项目级配置再覆盖它显式给出的 `execution` 字段。未给出的字段保留用户级值或内置默认值。`scoped_agents`、`subagent` 和 `model_pool` 只能出现在用户级文件；项目级文件只要含其中任一表，即使表为空，也会使整份配置加载失败。
 
 | 字段 | 类型 | 默认值 | 取值与校验 |
 | --- | --- | --- | --- |
@@ -46,6 +47,8 @@
 | `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前是否请求确认；`false` 不绕过项目信任或 `agent_scope` |
 | `scoped_agents.enabled` | string[] | 未设置 | 仅用户级；元素必须是非空字符串，解析时 trim 并去重 |
 | `subagent.extensions` | string[] | `[]` | 仅用户级；支持 npm、git、HTTPS、`file://` 本地文件 URL 和本地路径；`builtin:`、其他协议及 SCP `git@host:` 写法在配置加载时使整份配置原子失败；每项必须是已 trim 的非空单行字符串，解析时去重，拒绝换行和 NUL |
+| `model_pool.excluded_models` | string[] | `[]` | 仅用户级；对完整 `provider/modelId` 做精确匹配；必须是字符串数组，每项非空、已 trim 且不含换行或 NUL；类型、取值或未知字段错误使 `loadConfiguration` 原子失败 |
+| `model_pool.excluded_prefixes` | string[] | `[]` | 仅用户级；对完整 `provider/modelId` 使用 `startsWith` 前缀匹配；必须是字符串数组，每项非空、已 trim 且不含换行或 NUL；类型、取值或未知字段错误使 `loadConfiguration` 原子失败 |
 
 `agent_scope` 的三个值含义如下：
 
@@ -79,7 +82,18 @@ confirm_project_agents = true
 [subagent]
 # 可省略，默认 []；只允许用户级配置。
 # extensions = ["npm:pi-model-calibrate", "./extensions/local.ts"]
+
+[model_pool]
+# 可省略，默认不排除任何模型；只允许用户级配置。
+# excluded_models = ["provider-a/model-one"]
+# excluded_prefixes = ["provider-b/"]
 ```
+
+### 模型排除配置 `[model_pool]`
+
+`[model_pool]` 表位于用户级 `<agent-dir>/sharp-agents/config.toml`，可整体省略，默认 `excluded_models = []`、`excluded_prefixes = []`。项目级 `config.toml` 出现 `[model_pool]` 表（即使为空）即报错，使整份配置加载失败。`[model_pool]` 内未知字段、字段类型错误或非法值（非字符串元素、空串、首尾空白、换行或 NUL）同样使运行时 `loadConfiguration` 原子失败；`sharp-write-model-pool` 遇到这些情况也会报错停止，不写入 `model_pool.toml`。
+
+运行时读取并校验这些字段，但不用它们过滤运行时候选（不影响 `buildModelCatalog`、`resolveModel`、resume）；排除项仅供 `sharp-write-model-pool` 在构建候选时过滤，skill 只读不改 `config.toml`。使用 `/scoped-agents` 保存 `config.toml` 时会保留这些字段值，但可能重排键顺序或丢失 TOML 注释。
 
 ### 子进程扩展白名单
 
@@ -160,11 +174,15 @@ extensions = [
 | --- | --- | --- | --- |
 | `model` | string | 是 | 完整、非空、已 trim 且无换行/NUL 的 `provider/modelId`；必须有非空 provider 和 modelId，modelId 内可以继续含 `/` |
 | `thinking` | string | 是 | 只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一；成为候选时还须 Pi 运行时支持 |
-| `difficulty` | string[] | 是 | 非空字符串数组；元素只接受精确大写 `L0`、`L1`、`L2`、`L3`；不允许空数组、重复项、空白或大小写变体；旧标量字符串不再有效 |
+| `max_supported_task_difficulty` | string | 是 | 单值字符串；只接受精确大写 `L0`/`L1`/`L2`/`L3` 之一，表示最大可承担任务难度 |
 | `label` | string | 是 | 非空、已 trim 且无换行/NUL；必须等于表键和下述派生 label |
 | `modalities` | string[] | 否 | 默认 `["text"]`；字符串项遵循非空、trim、无换行/NUL 校验；运行目录展示它与运行时输入模态的交集 |
 
-`difficulty` 数组声明组合可承接的精确任务难度，不表示连续范围；例如 `["L0", "L3"]` 只声明 `L0` 和 `L3`，不包含 `L1`、`L2`。目录按配置顺序展示为 `difficulty=L1,L2`，单元素展示为 `difficulty=L1`。数组顺序不表示优先级，也不影响路由。旧写法 `difficulty = "L1"` 不再接受，必须改为 `difficulty = ["L1"]`。
+`max_supported_task_difficulty` 是最大可承担任务难度上限，表示连续范围而非离散等级清单：上限 `L1` 承接 `L0`、`L1`；上限 `L2` 承接 `L0`、`L1`、`L2`（即承接所有 `<=` 上限的难度）。目录行展示为 `max_supported_task_difficulty=L2`，标签展示为 `tags=图片识别`。
+
+普通路由只选上限大于或等于任务难度的组合；多个组合满足时优先选上限最接近任务难度的组合（不小于任务难度的最小上限），再按模态、thinking 与任务适配度选择。上限低于任务难度的组合不能承接更高难度任务，也不能凭标签越级。任务有标签需求时先按 `tags` 筛选覆盖的组合，再要求上限不低于任务难度；上限更高的标签组合可直接承接低难度标签任务，无标签匹配时回退普通难度上限筛选。
+
+旧 `difficulty` 字段（含旧难度数组和旧标量写法）以及已废弃的内嵌能力字段均已无效，不再兼容忽略，出现会使配置加载失败，须手动迁移为 `max_supported_task_difficulty` 标量并移除废弃字段。
 
 表键、`label` 和派生 label 必须完全一致。派生时只移除完整 `model` 的第一个 `provider/` 前缀，再在剩余 modelId 后拼接 `-` 和 thinking。例如：
 
@@ -174,7 +192,7 @@ thinking = "low"
 表键与 label = "org/small-model-low"
 ```
 
-同一基础模型可以配置多个 thinking，但合并后的精确 `model + thinking` 必须唯一，label 也必须唯一。当前条目只允许上表五个字段；旧条目中的可选 `signature_capabilities` 仍须是合法字符串数组才能兼容解析，解析后值完全忽略，不会作为未知字段导致加载失败。全量重建生成的条目会删除该字段。其他未知顶层字段或条目字段仍会使整份配置原子失败；`billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 等旧字段同样无效。
+同一基础模型可以配置多个 thinking，但合并后的精确 `model + thinking` 必须唯一，label 也必须唯一。当前条目只允许上表五个字段（`model`、`thinking`、`max_supported_task_difficulty`、`label`、`modalities`），不得包含 `tags` 或其他额外字段。其他未知顶层字段或条目字段会使整份配置原子失败；`billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 等旧字段同样无效。
 
 示例：
 
@@ -182,14 +200,14 @@ thinking = "low"
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"
 thinking = "high"
-difficulty = ["L1", "L2"]
+max_supported_task_difficulty = "L2"
 label = "k3.1-pro-high"
 modalities = ["text", "image"]
 ```
 
-运行时读取模型池时，可选的 `modalities` 采用上表默认值。配置助手生成模型池时采用更严格的规则：`modalities` 复制该模型完整的 Pi 运行时输入模态，且不写入 `signature_capabilities`。
+运行时读取模型池时，可选的 `modalities` 采用上表默认值。配置助手生成模型池时采用更严格的规则：`modalities` 复制该模型完整的 Pi 运行时输入模态，且不写入 `tags`。
 
-运行时目录中的 `signature_capabilities` 来自用户级 `model-capabilities.toml`，不是模型池字段。扩展按完整 `provider/modelId` 精确派生内部 `signatureCapabilities`；用户级和受信任项目级模型池条目都使用这一来源，同一模型的所有 thinking 组合继承同一个数组。
+运行时目录中的 `tags` 来自用户级 `model-tag.toml`，不是模型池字段。扩展按完整 `provider/modelId` 精确派生内部 `tags`；用户级和受信任项目级模型池条目都使用这一来源，同一模型的所有 thinking 组合继承同一个数组。
 
 ### 用户级与项目级合并
 
@@ -205,57 +223,62 @@ modalities = ["text", "image"]
 
 非空池指合并后存在任何有效配置条目，不是指当前一定有可执行候选。此时新建候选是“Pi 运行时可用模型 ∩ scopedModels 允许的基础模型 ∩ 已配置精确 `model + thinking`”。条目超出 scope、模型不可用或 thinking 不受支持时，它只是孤立配置，不触发主 Agent 回退。
 
-空池只允许符合条件的主 Agent 精确组合回退：当前主模型和 thinking 都存在，模型运行时可用且在 scope 内，并且 Pi 支持该 thinking。回退没有配置的难度或标志性能力。
+空池只允许符合条件的主 Agent 精确组合回退：当前主模型和 thinking 都存在，模型运行时可用且在 scope 内，并且 Pi 支持该 thinking。回退没有配置的 `max_supported_task_difficulty`，也没有从 `model-tag.toml` 派生的 `tags`，不参与这两项筛选。
 
-## 5. model-excluded.toml：模型排除文件
+## 5. 模型排除配置（config.toml 的 `[model_pool]`）
 
-此文件只由 `sharp-write-model-pool` 配置助手读取，由用户手动维护，路径是 `<agent-dir>/sharp-agents/model-excluded.toml`，不支持项目级覆盖。配置助手不会创建或修改它。本扩展只读取 `model-excluded.toml`，不回退读取旧文件名。
-
-从使用 `model-candidates.toml` 的旧版本升级的环境，需手动将 `<agent-dir>/sharp-agents/model-candidates.toml` 重命名为 `<agent-dir>/sharp-agents/model-excluded.toml`（`excluded_models`、`excluded_prefixes` 字段保持不变）。本扩展不回退读取旧文件名，残留的旧文件不会被读取。修改排除规则后需重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有排队和运行中的任务全部结束后执行 `/reload`（`/reload` 会取消这些任务）。
+模型排除配置位于用户级 `<agent-dir>/sharp-agents/config.toml` 的 `[model_pool]` 表，由用户手动维护，不支持项目级覆盖。配置助手只读取它，不创建或修改 `config.toml`。运行时 `loadConfiguration` 读取并校验字段类型与取值，非法类型或非法值使整份配置原子失败；但运行时不用排除项过滤候选，因此排除项不影响 `buildModelCatalog`、`resolveModel`、resume 或 `scopedModels`，仅供 `sharp-write-model-pool` 过滤构建候选。
 
 | 字段 | 类型 | 默认值 | 匹配规则 |
 | --- | --- | --- | --- |
 | `excluded_models` | string[] | `[]` | 对完整 `provider/modelId` 做精确匹配 |
 | `excluded_prefixes` | string[] | `[]` | 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配 |
 
-文件不存在表示没有排除项，省略的字段按 `[]` 处理。一个模型命中任一规则就排除；同时命中多条规则时，在排除统计中只计一次。非法 TOML、字段类型错误或读取失败会阻止配置助手写入模型池。
+`config.toml` 不存在、`[model_pool]` 表不存在或字段省略时按空数组 `[]` 处理。一个模型命中任一规则就被配置助手排除；同时命中多条规则时，在排除统计中只计一次。非法 TOML、`[model_pool]` 未知字段、字段类型错误、非法值或读取失败会阻止配置助手写入模型池。
 
 ```toml
+[model_pool]
 excluded_models = ["provider-a/model-one"]
 excluded_prefixes = ["provider-b/", "provider-a/internal-"]
 ```
 
-排除文件不限制扩展运行时，也不改变 scope。配置助手展示所有运行时模型中未被排除的候选，因此可以展示和配置 scope 外模型；若用户不另行调整 scope，实际委派仍会拒绝这些模型。
+排除配置不限制扩展运行时候选，也不改变 scope。配置助手展示所有运行时模型中未被排除的候选，因此可以展示和配置 scope 外模型；若用户不另行调整 scope，实际委派仍会拒绝这些模型。修改排除项后需重新全量重建模型池，并在所有排队和运行中的任务全部结束后执行 `/reload`（`/reload` 会取消这些任务）。
 
-## 6. model-capabilities.toml：模型能力文件
+迁移说明：从使用独立排除文件的旧版本升级时，需把 `<agent-dir>/sharp-agents/model-excluded.toml` 中的 `excluded_models`、`excluded_prefixes` 手动迁入用户级 `config.toml` 的 `[model_pool]` 表，并删除该旧文件。扩展与 skill 均不再读取 `model-excluded.toml`（即使它残留乱码也不影响运行时），但用户应在迁移后删除它。若还存在更早的 `model-candidates.toml` 残留文件，同样把其中的排除字段手动合并到 `[model_pool]` 后删除旧文件。
 
-此文件同时由配置助手和扩展运行时读取，由用户手动维护，固定路径是 `<agent-dir>/sharp-agents/model-capabilities.toml`，不支持项目级覆盖。配置助手不会在全量重建时创建、改写或删除它。扩展运行时按完整 `provider/modelId` 精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由；它不会自动分类任务或更换模型。
+## 6. model-tag.toml：模型标签文件
+
+此文件同时由扩展运行时和 `sharp-write-model-pool` 配置助手读取，由用户手动维护，固定路径是 `<agent-dir>/sharp-agents/model-tag.toml`，不支持项目级覆盖。配置助手只读它，不会在全量重建时创建、改写或删除它。扩展运行时按完整 `provider/modelId` 精确派生内部 `tags`，用于委派目录和标签筛选路由；它不会自动分类任务或更换模型。
 
 格式示例：
 
 ```toml
 [models."kimi-coding/k3.1-pro"]
-signature_capabilities = ["图片识别"]
+tags = ["图片识别"]
 ```
 
 严格规则如下：
 
-- 顶层只能有 `models` 表，每个模型条目必须是表，必须包含 `signature_capabilities`，且不能含其他字段。
+- 顶层只能有 `models` 表，每个模型条目必须是表，必须包含 `tags`，且不能含其他字段。
 - 表键必须是完整、大小写敏感的 `provider/modelId`。不能按 label、裸 modelId、显示名称、模型简写或 `model + thinking` 匹配。
 - 同一模型的所有 thinking 条目继承同一个数组。
-- `signature_capabilities` 必须是字符串数组，空数组合法；每项必须非空、已经 trim，并且不含换行或 NUL。
-- 文件不存在、模型没有条目或条目为 `[]`，都表示该模型的运行时目录能力和配置助手展示能力为 `[]`。
+- `tags` 必须是字符串数组，空数组合法；每项必须非空、已经 trim，并且不含换行或 NUL。
+- 文件不存在、模型没有条目或条目为 `[]`，都表示该模型的运行时目录标签和配置助手展示标签为 `[]`。
 - 非法 TOML、未知字段、非完整模型表键、错误类型、非法字符串或读取失败有两项后果：使扩展运行时配置加载原子失败，并使配置助手停止、不得写入 `model_pool.toml`。
 
-配置助手展示应用模型排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不接受手动能力列表，也不从旧模型池继承能力。配置助手只展示能力，不写入模型池。第三列使用逗号分隔的一个或多个难度，例如 `step-5 high L1,L2`；逗号两侧不加空格，写盘时转换为 `difficulty = ["L1", "L2"]`。写后语义比对必须覆盖整个难度数组，不得只检查首个元素，并确认每个模型池条目不含 `signature_capabilities`，不把该字段与能力文件比对；保留数组顺序仅用于目录展示，不表示优先级，也不影响路由。
+`tags` 只记录确有区分度的标签（例如图片识别），普通任务类型不作标签，不是通用任务能力清单。配置助手展示应用模型排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `tags`，包括 `[]`，并标明该文件是标签来源。目标组合输入只接受模型简写、thinking、单个任务难度三列，不接受手动标签列表或逗号分隔多值，也不从旧模型池继承标签。配置助手只展示标签，不写入模型池。例如 `step-5 high L2` 写盘时转换为 `max_supported_task_difficulty = "L2"` 标量。写后语义比对确认每个模型池条目不含 `tags` 或其他额外字段，也不把 `tags` 写进模型池与标签文件比对。
 
-需要新增或修改能力时，先手动编辑此文件，再执行 `/reload`；不需要为此重建模型池。`/reload` 会取消所有排队和运行中的任务，执行前必须等待这些任务结束。若同时需要调整模型池，再调用 `/skill:sharp-write-model-pool` 全量重建 `model_pool.toml`；未列入新目标的旧组合会在全量重建时删除，旧条目的 `signature_capabilities` 会被移除。该 skill 保留差异展示、直接覆盖写入和写后语义校验，但不会改写能力文件。
+标签路由规则：任务有标签需求时先按 `tags` 筛选覆盖的组合，再要求 `max_supported_task_difficulty` 大于或等于任务难度；上限更高的标签组合可直接承接低难度标签任务，上限低于任务难度的组合不能凭标签越级；无标签匹配时回退普通难度上限筛选；始终不得绕过 scope、运行时模态、`thinking_supported`、配置存在性或 `agent_type` 等硬限制。
+
+迁移说明：从旧版本升级时，把旧的模型能力文件改名为 `<agent-dir>/sharp-agents/model-tag.toml`，并把每个模型条目里的旧能力字段改名为 `tags`（值仍为字符串数组），删除旧文件；运行时和 skill 不再读取旧能力文件与旧字段名。
+
+需要新增或修改标签时，先手动编辑此文件，再执行 `/reload`；不需要为此重建模型池。`/reload` 会取消所有排队和运行中的任务，执行前必须等待这些任务结束。若同时需要调整模型池，再调用 `/skill:sharp-write-model-pool` 全量重建 `model_pool.toml`；未列入新目标的旧组合会在全量重建时删除。该 skill 保留差异展示、直接覆盖写入和写后语义校验，但不会改写标签文件。
 
 ## 7. 模型池重建与生效
 
-模型池统一通过 `/skill:sharp-write-model-pool` 全量重建，不把该流程当成增量追加。配置助手读取完整 Pi 运行时基础模型目录、两个用户级辅助文件和现有模型池，严格校验并展示能力。完整组合列表通过全部校验后，配置助手生成不含 `signature_capabilities` 的完整 TOML 草稿，展示现有配置、完整目标、增删差异和完整草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，不再询问或等待二次确认。写后必须重新读取目标文件、使用 TOML 解析器解析并做完整语义比对；覆盖写入、重新读取、解析或比对失败时，不得报告成功或声称能够恢复，必须明确报告目标路径、失败阶段和需要用户手动处理的事项。任何校验失败都停止并让用户修正。用户只要求查看、讨论或生成草稿时不写入。现有模型池本身无效时，需要先手动修正，再重新执行配置流程；旧条目中合法可解析的 `signature_capabilities` 数组会被忽略，不阻止重建。
+模型池统一通过 `/skill:sharp-write-model-pool` 全量重建，不把该流程当成增量追加。配置助手读取完整 Pi 运行时基础模型目录、用户级 `config.toml` 的 `[model_pool]` 排除配置、`model-tag.toml` 和现有模型池，严格校验并展示标签。完整组合列表通过全部校验后，配置助手生成不含 `tags` 的完整 TOML 草稿（每条只含 `model`、`thinking`、`max_supported_task_difficulty`、`label`、`modalities`），展示现有配置、完整目标、增删差异和完整草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，不再询问或等待二次确认。写后必须重新读取目标文件、使用 TOML 解析器解析并做完整语义比对；覆盖写入、重新读取、解析或比对失败时，不得报告成功或声称能够恢复，必须明确报告目标路径、失败阶段和需要用户手动处理的事项。任何校验失败都停止并让用户修正。用户只要求查看、讨论或生成草稿时不写入。现有模型池含旧 `difficulty`、已废弃内嵌能力字段或其他结构错误时，不再兼容忽略，需要先手动迁移修正，再重新执行配置流程。
 
-写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。修改能力文件后同样需要 `/reload`。模型池只影响新建委派；resume 沿用原模型和 thinking，忽略模型池与空池回退，但仍重新检查运行时可用性、scope 和 thinking 支持。
+写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。仅修改 `model-tag.toml` 后同样只需 `/reload`；修改 `[model_pool]` 排除项后需重新全量重建模型池再 `/reload`。模型池只影响新建委派；resume 沿用原模型和 thinking，忽略模型池与空池回退，但仍重新检查运行时可用性、scope 和 thinking 支持。
 
 ## 8. scopedModels 与 scopedAgents
 
@@ -272,6 +295,7 @@ signature_capabilities = ["图片识别"]
 - 原本有 `enabled`、净变化后全选已知类型时：若合并后不含未发现名称，删除 `enabled` 转为省略（通配全开）；若仍含未发现名称，保留非空数组，不因全选已知项转为全开，也不丢失未发现名称。原本为不含未发现名称的非全量显式名单时，净改选为全选已知类型会删除 `enabled` 转为通配全开；原本已是显式全量名单时，未改动保存仍保留该显式数组，如需转为省略 `enabled` 的通配全开，可手动编辑 `config.toml` 删除该字段，或先在 `/scoped-agents` 取消一项保存、再重新全选保存。
 - 非交互模式不会打开选择器，需要手动编辑用户级文件。
 - 保存只修改磁盘，不修改当前已加载快照，也不会取消任务。执行 `/reload` 后新名单才影响当前会话的新建和 resume，但重载会取消所有排队和运行中的任务；执行前必须等待这些任务结束。
+- `/scoped-agents` 保存时会保留 `[model_pool]` 的 `excluded_models`、`excluded_prefixes` 等字段值，但重写 `config.toml` 时可能重排键顺序或丢失 TOML 注释。
 
 ## 9. 自定义 agent Markdown
 

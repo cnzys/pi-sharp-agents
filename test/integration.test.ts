@@ -84,8 +84,8 @@ test(
 			const registry = discoverAgents(config, { projectTrusted: false });
 			const configuredModelPoolEntries: Record<string, ModelPoolEntry> = {
 				"model-a-low": {
-					model: "sharp-test/model-a", thinking: "low", difficulty: ["L0"], label: "model-a-low",
-					signatureCapabilities: [], modalities: ["text"],
+					model: "sharp-test/model-a", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "model-a-low",
+					tags: [], modalities: ["text"],
 				},
 			};
 			let activeRegistry = registry;
@@ -371,9 +371,9 @@ test(
 				model: "sharp-test/model-a",
 				thinking: "high",
 				modalities: ["text"],
-				difficulty: ["L2"],
+				maxSupportedTaskDifficulty: "L2",
 				label: "model-a-high",
-				signatureCapabilities: [],
+				tags: [],
 				// This changed configuration must not rewrite an existing resume snapshot.
 			};
 			const modelPoolTool = createAgentTool({
@@ -617,8 +617,8 @@ rl.on("close", () => process.exit(0));
 
 			const configuredModelPoolEntries: Record<string, ModelPoolEntry> = {
 				"model-a-low": {
-					model: "sharp-test/model-a", thinking: "low", difficulty: ["L0"], label: "model-a-low",
-					signatureCapabilities: [], modalities: ["text"],
+					model: "sharp-test/model-a", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "model-a-low",
+					tags: [], modalities: ["text"],
 				},
 			};
 			const sessions = new SessionStore(paths.storageRoot);

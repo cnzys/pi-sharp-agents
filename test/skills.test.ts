@@ -55,10 +55,10 @@ test("sharp-help delegation examples and boundary guidance match the array-only 
 test("sharp-help references cover configuration and every built-in agent and packaged skill", () => {
 	const configuration = fs.readFileSync(new URL("../skills/sharp-help/references/configuration.md", import.meta.url), "utf8");
 	assert.match(configuration, /<agent-dir>\/sharp-agents\/model_pool\.toml/);
-	assert.match(configuration, /<agent-dir>\/sharp-agents\/model-capabilities\.toml/);
+	assert.match(configuration, /<agent-dir>\/sharp-agents\/model-tag\.toml/);
 	assert.match(configuration, /项目条目使用不同 label 时，作为新条目加入/);
 	assert.match(configuration, /空 `scopedModels` 表示不限制基础模型/);
-	assert.match(configuration, /目标组合输入只接受模型简写、thinking、difficulty 三列/);
+	assert.match(configuration, /目标组合输入只接受模型简写、thinking、单个任务难度三列/);
 
 	const agentsAndSkills = fs.readFileSync(new URL("../skills/sharp-help/references/agents-and-skills.md", import.meta.url), "utf8");
 	assert.match(agentsAndSkills, /## 恰好五个内置 agent_type/);
@@ -83,32 +83,45 @@ test("sharp-help exposes reload cancellation and draining requirements through a
 	));
 });
 
-test("sharp-write-model-pool reads exact base-model capabilities and accepts only three input columns", () => {
+test("sharp-write-model-pool accepts only three input columns with scalar task difficulty and tag source", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /^name: sharp-write-model-pool$/m);
 	assert.match(skill, /^disable-model-invocation: true$/m);
-	assert.match(skill, /三列依次是模型简写、单值思考强度和逗号分隔的一个或多个任务难度，不接受第四列或手动能力列表/);
-	assert.match(skill, /difficulty = \["L1", "L2"\]/);
-	assert.match(skill, /TOML 旧标量写法 `difficulty = "L1"` 不再有效/);
+	assert.match(skill, /三列依次是模型简写、单值思考强度和单个任务难度，不接受第四列或手动标签列表/);
+	const hasScalarDifficultyContract = skill.split(/\n\s*\n/).some((paragraph) =>
+		paragraph.includes("第三列使用 `L1` 这样的单个等级")
+		&& paragraph.includes('max_supported_task_difficulty = "L2"')
+		&& paragraph.includes("旧字段 `difficulty` 不再有效。"),
+	);
+	assert.ok(hasScalarDifficultyContract, "Missing same-paragraph scalar difficulty rules and TOML example");
 	assert.match(skill, /输入必须恰好有三列/);
-	assert.match(skill, /随后使用 TOML 解析器读取 `model-capabilities\.toml`/);
+	assert.match(skill, /目标组合输入只接受模型简写、thinking、单个任务难度三列/);
+	assert.match(skill, /第三列必须解析为单个任务难度，只接受 `L0`、`L1`、`L2`、`L3` 之一，拒绝逗号/);
+
+	assert.match(skill, /模型排除配置位于 `<agent-dir>\/sharp-agents\/config\.toml` 的 `\[model_pool\]` 表/);
+	assert.match(skill, /本 skill 只读取 `config\.toml`，不创建或修改它/);
+	assert.match(skill, /`excluded_models` 对完整 `provider\/modelId` 做精确匹配，`excluded_prefixes` 对完整 `provider\/modelId` 使用 `startsWith` 前缀匹配/);
+	assert.match(skill, /随后使用 TOML 解析器读取 `model-tag\.toml`/);
 	assert.match(skill, /表键必须是完整 `provider\/modelId`，只做大小写敏感的精确匹配/);
-	assert.match(skill, /同一模型的所有 thinking 组合继承同一个数组/);
+
+	assert.doesNotMatch(skill, /逗号分隔的一个或多个任务难度/);
+	assert.doesNotMatch(skill, /difficulty = \[/);
+	assert.doesNotMatch(skill, new RegExp(["model", "capabilities"].join("-")));
+	assert.doesNotMatch(skill, /signature_capabilit/);
+	assert.doesNotMatch(skill, new RegExp(["model", "excluded"].join("-")));
 });
 
-test("sharp-write-model-pool displays capabilities without writing them into the model pool or changing their source file", () => {
+test("sharp-write-model-pool displays tags without writing them into the model pool or changing source files", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
-	assert.match(skill, /逐项展示模型简写、完整 `provider\/modelId`、Pi 支持的思考强度、输入模态和从 `model-capabilities\.toml` 得到的 `signature_capabilities`/);
+	assert.match(skill, /逐项展示模型简写、完整 `provider\/modelId`、Pi 支持的思考强度、输入模态和从 `model-tag\.toml` 得到的 `tags`/);
 	assert.match(skill, /没有条目、文件不存在或数组为空时也必须显示 `\[\]`/);
-	assert.match(skill, /能力来源为 `<agent-dir>\/sharp-agents\/model-capabilities\.toml`/);
+	assert.match(skill, /标签来源为 `<agent-dir>\/sharp-agents\/model-tag\.toml`/);
+	assert.match(skill, /标签只记录确有区分度的标签/);
 	assert.match(skill, /不写入 `model_pool\.toml`/);
-	assert.match(skill, /不得输出 `signature_capabilities`/);
-	assert.doesNotMatch(skill, /`signature_capabilities` 必须逐字段等于/);
-	assert.match(skill, /同一模型[^\n]*thinking[^\n]*同一数组/);
-	assert.match(skill, /不得从用户输入或旧模型池补充能力/);
-	assert.match(skill, /只写这个文件，不创建或修改 `model-excluded\.toml`、`model-capabilities\.toml`/);
+	assert.match(skill, /不得输出 `tags`/);
+	assert.match(skill, /只写这个文件，不创建或修改 `config\.toml`、`model-tag\.toml`/);
 	assert.match(skill, /全量重建时不得创建、改写或删除它/);
-	assert.match(skill, /`signature_capabilities`[^\n]*(?:不存在|不包含)|(?:不存在|不包含)[^\n]*`signature_capabilities`/);
+	assert.match(skill, /现有模型池含旧 `difficulty` 或已废弃内嵌能力字段时不符合当前结构，必须停止并提示用户先手动迁移/);
 });
 
 const legacyModelPoolWriteFlow = /确认之?后(?:才|再)?(?:执行)?写入|确认前[^。\n]*(?:不写入|不得写入|不备份)|备份并原子写入|恢复备份|从备份(?:原子)?恢复/;
@@ -156,11 +169,13 @@ test("sharp-write-model-pool verifies every written field and reports direct-ove
 	const comparison = skill.match(/逐字段语义比对：([^\n]+)/);
 	assert.ok(comparison, "Missing the post-write semantic comparison instruction");
 	const comparedFields = comparison[1]!;
-	for (const field of ["表键", "`model`", "`thinking`", "`difficulty`", "`label`", "`modalities`", "组合唯一性", "label 唯一性"]) {
+	for (const field of ["`model`", "`thinking`", "`max_supported_task_difficulty`", "`label`", "`modalities`", "表键", "组合唯一性", "label 唯一性"]) {
 		assert.ok(comparedFields.includes(field), `Post-write comparison must cover ${field}`);
 	}
-	assert.match(comparedFields, /`difficulty` 必须比对整个数组的全部元素、个数和顺序/);
-	assert.match(comparedFields, /每个模型池条目不含 `signature_capabilities`/);
+	assert.ok(!comparedFields.includes("`difficulty`"), "Post-write comparison must not use the retired difficulty field");
+	assert.match(comparedFields, /`max_supported_task_difficulty` 是单值字符串，必须精确相等/);
+	assert.match(comparedFields, /每个模型池条目不含 `tags` 或其他额外字段/);
+	assert.doesNotMatch(skill, /必须比对整个数组/);
 	assert.match(comparedFields, /任何不一致都[^\n]*报告失败/);
 
 	const failureSection = skill.split("### 6. 失败处理")[1];
@@ -239,51 +254,53 @@ test("user workflow documents stay consistent on Explore, Worker and Reviewer ha
 	}
 });
 
-test("model-capabilities example parses with the project TOML parser and has exact capabilities", () => {
+test("model-tag example parses with the project TOML parser and has exact tags", () => {
 	const example = parse(
-		fs.readFileSync(new URL("../examples/model-capabilities.toml", import.meta.url), "utf8"),
+		fs.readFileSync(new URL("../examples/model-tag.toml", import.meta.url), "utf8"),
 		{ unsafeKeyBehaviour: "throw" },
-	) as { models?: Record<string, { signature_capabilities?: unknown }> };
+	) as { models?: Record<string, { tags?: unknown }> };
 	assert.deepEqual(Object.keys(example), ["models"]);
 	assert.ok(example.models);
 	assert.deepEqual(Object.keys(example.models), ["kimi-coding/k3.1-pro"]);
 	const entry = example.models["kimi-coding/k3.1-pro"];
 	assert.ok(entry);
-	assert.deepEqual(Object.keys(entry), ["signature_capabilities"]);
-	assert.deepEqual(entry.signature_capabilities, ["图片识别"]);
+	assert.deepEqual(Object.keys(entry), ["tags"]);
+	assert.deepEqual(entry.tags, ["图片识别"]);
 });
 
-test("model_pool example has valid exact combinations and inherits base-model capabilities", () => {
-	type ModelPoolEntry = {
+test("model_pool example has valid exact combinations and scalar maximum difficulties without tags", () => {
+	type ModelPoolExampleEntry = {
 		model: string;
 		thinking: string;
-		difficulty: string[];
+		max_supported_task_difficulty: string;
 		label: string;
 		modalities: string[];
 	};
 	const example = parse(
 		fs.readFileSync(new URL("../examples/model_pool.toml", import.meta.url), "utf8"),
 		{ unsafeKeyBehaviour: "throw" },
-	) as { models?: Record<string, ModelPoolEntry> };
+	) as { models?: Record<string, ModelPoolExampleEntry> };
 	assert.deepEqual(Object.keys(example), ["models"]);
 	assert.ok(example.models);
 	assert.deepEqual(Object.keys(example.models).sort(), ["k3.1-pro-high", "k3.1-pro-low", "small-model-low"]);
 
-	const sortedFields = ["difficulty", "label", "modalities", "model", "thinking"];
+	const sortedFields = ["label", "max_supported_task_difficulty", "modalities", "model", "thinking"];
 	for (const [key, entry] of Object.entries(example.models)) {
 		assert.deepEqual(Object.keys(entry).sort(), sortedFields, key);
 		assert.equal(typeof entry.model, "string", key);
 		assert.match(entry.model, /^[^/]+\/.+/, key);
 		assert.ok(["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(entry.thinking), key);
-		assert.ok(Array.isArray(entry.difficulty) && entry.difficulty.length > 0, key);
-		assert.equal(new Set(entry.difficulty).size, entry.difficulty.length, key);
-		assert.ok(entry.difficulty.every((value) => ["L0", "L1", "L2", "L3"].includes(value)), key);
+		assert.ok(["L0", "L1", "L2", "L3"].includes(entry.max_supported_task_difficulty), key);
 		assert.equal(entry.label, key);
 		assert.equal(key, `${entry.model.slice(entry.model.indexOf("/") + 1)}-${entry.thinking}`);
 		assert.ok(Array.isArray(entry.modalities), key);
 		assert.ok(entry.modalities.every((value) => typeof value === "string" && value.length > 0), key);
-		assert.equal(Object.prototype.hasOwnProperty.call(entry, "signature_capabilities"), false, key);
+		assert.equal(Object.prototype.hasOwnProperty.call(entry, "tags"), false, key);
 	}
+	assert.deepEqual(
+		Object.fromEntries(Object.entries(example.models).map(([key, entry]) => [key, entry.max_supported_task_difficulty])),
+		{ "k3.1-pro-high": "L2", "k3.1-pro-low": "L2", "small-model-low": "L0" },
+	);
 	const combinations = Object.values(example.models).map((entry) => `${entry.model}\0${entry.thinking}`);
 	assert.equal(new Set(combinations).size, combinations.length);
 
@@ -296,14 +313,13 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 	assert.equal(high.model, low.model);
 	assert.equal(high.thinking, "high");
 
-	const capabilities = parse(
-		fs.readFileSync(new URL("../examples/model-capabilities.toml", import.meta.url), "utf8"),
+	const tags = parse(
+		fs.readFileSync(new URL("../examples/model-tag.toml", import.meta.url), "utf8"),
 		{ unsafeKeyBehaviour: "throw" },
-	) as { models?: Record<string, { signature_capabilities?: unknown }> };
-	const expected = capabilities.models?.["kimi-coding/k3.1-pro"]?.signature_capabilities;
-	assert.deepEqual(expected, ["图片识别"]);
-	assert.equal(Object.prototype.hasOwnProperty.call(low, "signature_capabilities"), false);
-	assert.equal(Object.prototype.hasOwnProperty.call(high, "signature_capabilities"), false);
+	) as { models?: Record<string, { tags?: unknown }> };
+	assert.deepEqual(tags.models?.["kimi-coding/k3.1-pro"]?.tags, ["图片识别"]);
+	assert.equal(Object.prototype.hasOwnProperty.call(low, "tags"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(high, "tags"), false);
 });
 
 test("all packaged skill directories follow sharp-* naming and frontmatter identity rules", () => {

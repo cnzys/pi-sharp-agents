@@ -4,26 +4,26 @@
 # With any configured entries, new delegation accepts only these exact
 # combinations. An empty file permits only the eligible current main Agent's
 # exact model + thinking fallback; this file does not enable runtime models.
-# difficulty is an ordered, non-empty array of unique task difficulty labels;
-# its order is display-only and does not affect routing.
+# max_supported_task_difficulty is the single maximum task difficulty this
+# combination can undertake ("L0", "L1", "L2", or "L3").
 # modalities copy the model's complete Pi runtime input modalities.
 [models."small-model-low"]
 model = "provider-a/small-model"
 thinking = "low"
-difficulty = ["L0"]
+max_supported_task_difficulty = "L0"
 label = "small-model-low"
 modalities = ["text"]
 
 [models."k3.1-pro-low"]
 model = "kimi-coding/k3.1-pro"
 thinking = "low"
-difficulty = ["L1", "L2"]
+max_supported_task_difficulty = "L2"
 label = "k3.1-pro-low"
 modalities = ["text", "image"]
 
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"
 thinking = "high"
-difficulty = ["L2"]
+max_supported_task_difficulty = "L2"
 label = "k3.1-pro-high"
 modalities = ["text", "image"]

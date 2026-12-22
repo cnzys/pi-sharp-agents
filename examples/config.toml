@@ -28,3 +28,9 @@ extensions = []
 #   "git:github.com/owner/pi-extension",
 #   "https://github.com/owner/pi-extension",
 # ]
+
+# User-level only. Candidate exclusions used by sharp-write-model-pool.
+# Runtime delegation does not filter by these lists.
+[model_pool]
+excluded_models = []
+excluded_prefixes = []

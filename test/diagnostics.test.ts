@@ -11,8 +11,8 @@ function model(provider: string, id: string, input = ["text"]): Model<Api> {
 
 function modelPoolEntry(modelId: string, thinking: ModelPoolEntry["thinking"]): ModelPoolEntry {
 	return {
-		model: modelId, thinking, difficulty: ["L1"], label: `${modelId.slice(modelId.indexOf("/") + 1)}-${thinking}`,
-		modalities: ["text"], signatureCapabilities: [],
+		model: modelId, thinking, maxSupportedTaskDifficulty: "L1", label: `${modelId.slice(modelId.indexOf("/") + 1)}-${thinking}`,
+		modalities: ["text"], tags: [],
 	};
 }
 
@@ -21,9 +21,10 @@ function validConfig(): ConfigSnapshot {
 		version: 1,
 		execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
 		subagentExtensions: [],
+		modelPoolExclusions: { excludedModels: [], excludedPrefixes: [] },
 		paths: {
 			userConfig: "user-config", projectConfig: "project-config",
-			userModelPool: "user-model-pool", userModelCapabilities: "user-model-capabilities", projectModelPool: "project-model-pool",
+			userModelPool: "user-model-pool", userModelTags: "user-model-tags", projectModelPool: "project-model-pool",
 			userAgentsDir: "user-agents", projectAgentsDir: "project-agents", storageRoot: "storage",
 		},
 	};
@@ -58,7 +59,7 @@ test("diagnostics identify base runtime models, missing configuration and orphan
 	const text = formatAgentDiagnostics(ctx, state);
 	assert.match(text, /subagent extensions: npm:user-approved, \/extensions\/local\.ts/);
 	assert.match(text, /Available model \+ thinking combinations/);
-	assert.match(text, /model=p\/configured \| thinking=low \| source=configured \| difficulty=L1 \| label=configured-low/);
+	assert.match(text, /model=p\/configured \| thinking=low \| source=configured \| max_supported_task_difficulty=L1 \| label=configured-low/);
 	assert.match(text, /missing model pool configuration[\s\S]*- p\/org\/missing/);
 	assert.doesNotMatch(text, /missing model pool configuration[\s\S]*- p\/configured/);
 	assert.match(text, /not-installed-low \| model=p\/not-installed \| thinking=low \| reason=model unregistered/);
@@ -87,7 +88,7 @@ test("diagnostics identify the main Agent fallback without reporting it as missi
 	assert.match(text, /subagent extensions: \(none; Pi built-ins are always loaded\)/);
 	assert.match(text, /model=p\/main \| thinking=high \| source=main-agent-fallback \| label=main-high/);
 	assert.match(text, /modalities=text,image/);
-	assert.doesNotMatch(text, /source=main-agent-fallback[^\n]*difficulty=/);
+	assert.doesNotMatch(text, /source=main-agent-fallback[^\n]*max_supported_task_difficulty=/);
 	const missing = text.split("## Available models missing model pool configuration (new delegation blocked)")[1]?.split("##")[0];
 	assert.ok(missing);
 	assert.doesNotMatch(missing, /p\/main/);

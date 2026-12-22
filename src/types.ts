@@ -37,17 +37,23 @@ export interface ConfigPaths {
 	userConfig: string;
 	projectConfig: string;
 	userModelPool: string;
-	/** User-level runtime source for all entries' signatureCapabilities. */
-	userModelCapabilities: string;
+	/** User-level runtime source for all entries' tags. */
+	userModelTags: string;
 	projectModelPool: string;
 	userAgentsDir: string;
 	projectAgentsDir: string;
 	storageRoot: string;
 }
 
+export interface ModelPoolExclusions {
+	excludedModels: string[];
+	excludedPrefixes: string[];
+}
+
 export interface ConfigSnapshot {
 	version: number;
 	execution: ExecutionConfig;
+	modelPoolExclusions: ModelPoolExclusions;
 	/** Undefined means every discovered agent is enabled. An empty array disables all. */
 	scopedAgents?: string[];
 	/** User-approved extension sources for subagent processes; built-ins are added by the executor. */
@@ -61,10 +67,10 @@ export type TaskDifficulty = "L0" | "L1" | "L2" | "L3";
 export interface ModelPoolEntry {
 	model: string;
 	thinking: ThinkingLevel;
-	difficulty: TaskDifficulty[];
+	maxSupportedTaskDifficulty: TaskDifficulty;
 	label: string;
-	/** Derived internally from model-capabilities.toml, never model_pool.toml. */
-	signatureCapabilities: string[];
+	/** Derived internally from model-tag.toml, never model_pool.toml. */
+	tags: string[];
 	modalities: string[];
 }
 

@@ -20,6 +20,7 @@ import type {
 	ExecutionConfig,
 	LoadedConfiguration,
 	ModelPoolEntry,
+	ModelPoolExclusions,
 	TaskDifficulty,
 	ThinkingLevel,
 } from "./types.ts";
@@ -31,9 +32,10 @@ export interface LoadConfigurationOptions {
 
 const AGENT_SCOPES = ["user", "project", "both"] as const;
 const MODEL_POOL_FIELDS = new Set([
-	"model", "thinking", "difficulty", "label", "signature_capabilities", "modalities",
+	"model", "thinking", "max_supported_task_difficulty", "label", "modalities",
 ]);
-const MODEL_CAPABILITY_FIELDS = new Set(["signature_capabilities"]);
+const MODEL_TAG_FIELDS = new Set(["tags"]);
+const MODEL_POOL_CONFIG_FIELDS = new Set(["excluded_models", "excluded_prefixes"]);
 
 function isTable(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
@@ -173,6 +175,14 @@ function parseSubagentExtensions(value: unknown, filePath: string): string[] {
 	return extensions;
 }
 
+function configStringArray(table: Record<string, unknown>, key: string, filePath: string): string[] {
+	const value = table[key];
+	if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.trim().length === 0 || item !== item.trim() || /[\r\n\0]/.test(item))) {
+		throw new Error(`${filePath}: model_pool.${key} must be a string array of non-empty, trimmed strings`);
+	}
+	return [...value] as string[];
+}
+
 function applyConfig(
 	execution: ExecutionConfig,
 	table: Record<string, unknown>,
@@ -181,6 +191,7 @@ function applyConfig(
 	scopedAgents?: string[];
 	hasScopedAgents: boolean;
 	subagentExtensions?: string[];
+	modelPoolExclusions?: ModelPoolExclusions;
 } {
 	validateConfigVersion(table, filePath);
 
@@ -204,6 +215,26 @@ function applyConfig(
 		if (hasOwn(table.subagent, "extensions")) {
 			subagentExtensions = parseSubagentExtensions(table.subagent.extensions, filePath);
 		}
+	}
+
+	let modelPoolExclusions: ModelPoolExclusions | undefined;
+	if (hasOwn(table, "model_pool")) {
+		if (!isTable(table.model_pool)) {
+			throw new Error(`${filePath}: model_pool must be a table`);
+		}
+		for (const field of Object.keys(table.model_pool)) {
+			if (!MODEL_POOL_CONFIG_FIELDS.has(field)) {
+				throw new Error(`${filePath}: model_pool.${field} is an unknown [model_pool] config field`);
+			}
+		}
+		modelPoolExclusions = {
+			excludedModels: hasOwn(table.model_pool, "excluded_models")
+				? configStringArray(table.model_pool, "excluded_models", filePath)
+				: [],
+			excludedPrefixes: hasOwn(table.model_pool, "excluded_prefixes")
+				? configStringArray(table.model_pool, "excluded_prefixes", filePath)
+				: [],
+		};
 	}
 
 	if (hasOwn(table, "execution")) {
@@ -247,6 +278,7 @@ function applyConfig(
 		...(hasScopedAgents && scopedAgents !== undefined ? { scopedAgents } : {}),
 		hasScopedAgents,
 		...(subagentExtensions !== undefined ? { subagentExtensions } : {}),
+		...(modelPoolExclusions !== undefined ? { modelPoolExclusions } : {}),
 	};
 }
 
@@ -273,28 +305,11 @@ function stringArray(table: Record<string, unknown>, key: string, fallback: stri
 	return [...value] as string[];
 }
 
-function parseTaskDifficulties(value: unknown, modelKey: string, filePath: string): TaskDifficulty[] {
-	const fieldPath = `${filePath}: models."${modelKey}".difficulty`;
-	if (!Array.isArray(value) || value.length === 0) {
-		throw new Error(`${fieldPath} is required and must be a non-empty array of task difficulties`);
+function parseMaxSupportedTaskDifficulty(value: unknown, modelKey: string, filePath: string): TaskDifficulty {
+	if (typeof value !== "string" || !TASK_DIFFICULTIES.includes(value as TaskDifficulty)) {
+		throw new Error(`${filePath}: models."${modelKey}".max_supported_task_difficulty is required and must be one of ${TASK_DIFFICULTIES.join(", ")} (single string, not an array)`);
 	}
-	const difficulties: TaskDifficulty[] = [];
-	const seen = new Set<TaskDifficulty>();
-	for (const item of value) {
-		if (typeof item !== "string") {
-			throw new Error(`${fieldPath} must contain only strings`);
-		}
-		if (!TASK_DIFFICULTIES.includes(item as TaskDifficulty)) {
-			throw new Error(`${fieldPath} must contain only exact task difficulties ${TASK_DIFFICULTIES.join(", ")}`);
-		}
-		const difficulty = item as TaskDifficulty;
-		if (seen.has(difficulty)) {
-			throw new Error(`${fieldPath} must not contain duplicate task difficulties`);
-		}
-		seen.add(difficulty);
-		difficulties.push(difficulty);
-	}
-	return difficulties;
+	return value as TaskDifficulty;
 }
 
 function isExactModelKey(modelKey: string): boolean {
@@ -305,17 +320,17 @@ function isExactModelKey(modelKey: string): boolean {
 		&& !/[\r\n\0]/.test(modelKey);
 }
 
-/** Runtime capabilities come only from the user-level model-capabilities.toml. */
-function parseModelCapabilitiesFile(filePath: string): Map<string, string[]> {
+/** Runtime tags come only from the user-level model-tag.toml. */
+export function parseModelTagsFile(filePath: string): Map<string, string[]> {
 	const table = readToml(filePath);
-	const capabilities = new Map<string, string[]>();
-	if (!table) return capabilities;
+	const tagsByModel = new Map<string, string[]>();
+	if (!table) return tagsByModel;
 	for (const field of Object.keys(table)) {
 		if (field !== "models") {
-			throw new Error(`${filePath}: ${field} is an unknown top-level model_capabilities field`);
+			throw new Error(`${filePath}: ${field} is an unknown model_tag field`);
 		}
 	}
-	if (!hasOwn(table, "models")) return capabilities;
+	if (!hasOwn(table, "models")) return tagsByModel;
 	if (!isTable(table.models)) throw new Error(`${filePath}: models must be a table`);
 
 	for (const [modelKey, rawEntry] of Object.entries(table.models)) {
@@ -325,21 +340,21 @@ function parseModelCapabilitiesFile(filePath: string): Map<string, string[]> {
 		}
 		if (!isTable(rawEntry)) throw new Error(`${entryPath} must be a table`);
 		for (const field of Object.keys(rawEntry)) {
-			if (!MODEL_CAPABILITY_FIELDS.has(field)) {
-				throw new Error(`${entryPath}.${field} is an unknown model_capabilities field`);
+			if (!MODEL_TAG_FIELDS.has(field)) {
+				throw new Error(`${entryPath}.${field} is an unknown model_tag field`);
 			}
 		}
-		if (!hasOwn(rawEntry, "signature_capabilities")) {
-			throw new Error(`${entryPath}.signature_capabilities is required and must be a string array of non-empty, trimmed strings`);
+		if (!hasOwn(rawEntry, "tags")) {
+			throw new Error(`${entryPath}.tags is required and must be a string array of non-empty, trimmed strings`);
 		}
-		capabilities.set(modelKey, stringArray(rawEntry, "signature_capabilities", [], modelKey, filePath));
+		tagsByModel.set(modelKey, stringArray(rawEntry, "tags", [], modelKey, filePath));
 	}
-	return capabilities;
+	return tagsByModel;
 }
 
 function parseModelPoolFile(
 	filePath: string,
-	capabilities: ReadonlyMap<string, string[]>,
+	tagsByModel: ReadonlyMap<string, string[]>,
 ): Record<string, ModelPoolEntry> {
 	const table = readToml(filePath);
 	if (!table) return {};
@@ -367,23 +382,18 @@ function parseModelPoolFile(
 		if (!THINKING_LEVELS.includes(thinking as ThinkingLevel)) {
 			throw new Error(`${filePath}: models."${label}".thinking must be one of ${THINKING_LEVELS.join(", ")}`);
 		}
-		const difficulty = parseTaskDifficulties(rawEntry.difficulty, label, filePath);
+		const maxSupportedTaskDifficulty = parseMaxSupportedTaskDifficulty(rawEntry.max_supported_task_difficulty, label, filePath);
 		const entryLabel = requireNonEmptyString(rawEntry, "label", label, filePath);
 		const expectedLabel = modelPoolLabel(model, thinking as ThinkingLevel);
 		if (label !== entryLabel || label !== expectedLabel) {
 			throw new Error(`${filePath}: table key, label and derived model-pool label must match: expected "${expectedLabel}"`);
 		}
-		// Validate the retired field during migration, but never use it as a data source.
-		if (hasOwn(rawEntry, "signature_capabilities")) {
-			stringArray(rawEntry, "signature_capabilities", [], label, filePath);
-		}
 		models[label] = {
 			model,
 			thinking: thinking as ThinkingLevel,
-			difficulty,
+			maxSupportedTaskDifficulty,
 			label,
-			// Every user/project entry inherits the exact user-level capability entry.
-			signatureCapabilities: [...(capabilities.get(model) ?? [])],
+			tags: [...(tagsByModel.get(model) ?? [])],
 			modalities: stringArray(rawEntry, "modalities", ["text"], label, filePath),
 		};
 	}
@@ -410,7 +420,7 @@ export function getConfigPaths(cwd: string, agentDir: string = getAgentDir()): C
 		userConfig: path.join(userRoot, "config.toml"),
 		projectConfig: path.join(projectRoot, "config.toml"),
 		userModelPool: path.join(userRoot, "model_pool.toml"),
-		userModelCapabilities: path.join(userRoot, "model-capabilities.toml"),
+		userModelTags: path.join(userRoot, "model-tag.toml"),
 		projectModelPool: path.join(projectRoot, "model_pool.toml"),
 		userAgentsDir: path.join(path.resolve(agentDir), "agents"),
 		projectAgentsDir: path.join(path.resolve(cwd), CONFIG_DIR_NAME, "agents"),
@@ -430,12 +440,14 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 		};
 		let scopedAgents: string[] | undefined;
 		let subagentExtensions: string[] | undefined;
+		let modelPoolExclusions: ModelPoolExclusions | undefined;
 
 		const userConfig = readToml(paths.userConfig);
 		if (userConfig) {
 			const applied = applyConfig(execution, userConfig, paths.userConfig);
 			if (applied.hasScopedAgents) scopedAgents = applied.scopedAgents;
 			if (applied.subagentExtensions !== undefined) subagentExtensions = applied.subagentExtensions;
+			if (applied.modelPoolExclusions !== undefined) modelPoolExclusions = applied.modelPoolExclusions;
 		}
 
 		let projectConfig: Record<string, unknown> | undefined;
@@ -448,14 +460,17 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 				if (hasOwn(projectConfig, "subagent")) {
 					throw new Error(`${paths.projectConfig}: project-level subagent is not allowed`);
 				}
+				if (hasOwn(projectConfig, "model_pool")) {
+					throw new Error(`${paths.projectConfig}: project-level model_pool table in config.toml is not allowed`);
+				}
 				applyConfig(execution, projectConfig, paths.projectConfig);
 			}
 		}
 
-		const capabilities = parseModelCapabilitiesFile(paths.userModelCapabilities);
-		const modelPoolEntries = parseModelPoolFile(paths.userModelPool, capabilities);
+		const tagsByModel = parseModelTagsFile(paths.userModelTags);
+		const modelPoolEntries = parseModelPoolFile(paths.userModelPool, tagsByModel);
 		if (options.projectTrusted) {
-			const projectModelPoolEntries = parseModelPoolFile(paths.projectModelPool, capabilities);
+			const projectModelPoolEntries = parseModelPoolFile(paths.projectModelPool, tagsByModel);
 			for (const [label, info] of Object.entries(projectModelPoolEntries)) {
 				const previous = modelPoolEntries[label];
 				if (previous && (previous.model !== info.model || previous.thinking !== info.thinking)) {
@@ -469,6 +484,10 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 		const snapshot: ConfigSnapshot = {
 			version: CONFIG_VERSION,
 			execution,
+			modelPoolExclusions: {
+				excludedModels: [...(modelPoolExclusions?.excludedModels ?? [])],
+				excludedPrefixes: [...(modelPoolExclusions?.excludedPrefixes ?? [])],
+			},
 			subagentExtensions: subagentExtensions ?? [],
 			paths,
 			...(scopedAgents !== undefined ? { scopedAgents } : {}),

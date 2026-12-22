@@ -44,8 +44,8 @@ function makeContext(
 
 function modelPoolEntry(model = "p/text-only", thinking: ModelPoolEntry["thinking"] = "low", overrides: Partial<ModelPoolEntry> = {}): ModelPoolEntry {
 	return {
-		model, thinking, difficulty: ["L1"], label: `${model.slice(model.indexOf("/") + 1)}-${thinking}`,
-		modalities: ["text"], signatureCapabilities: [], ...overrides,
+		model, thinking, maxSupportedTaskDifficulty: "L1", label: `${model.slice(model.indexOf("/") + 1)}-${thinking}`,
+		modalities: ["text"], tags: [], ...overrides,
 	};
 }
 
@@ -58,6 +58,7 @@ function configAt(cwd: string, scopedAgents?: string[]): ConfigSnapshot {
 		version: 1,
 		execution: { maxTasksPerCall: 8, maxConcurrency: 4, taskTimeoutSec: 900, agentScope: "user", confirmProjectAgents: true },
 		subagentExtensions: [],
+		modelPoolExclusions: { excludedModels: [], excludedPrefixes: [] },
 		...(scopedAgents !== undefined ? { scopedAgents } : {}),
 		paths: getConfigPaths(cwd, path.join(cwd, "agent")),
 	};
@@ -73,7 +74,7 @@ function writeProjectModelPoolEntry(config: ConfigSnapshot, ctx: ModelCatalogCon
 	fs.writeFileSync(config.paths.projectModelPool, `[models."${label}"]
 model = "${selected.provider}/${selected.id}"
 thinking = "low"
-difficulty = ["L0"]
+max_supported_task_difficulty = "L0"
 label = "${label}"
 modalities = ["text","image"]
 `);
@@ -83,7 +84,7 @@ test("catalog is one entry per exact configured model + thinking combination", (
 	const model = makeModel("p", "org/text-only");
 	const modelPoolEntries = {
 		"text-only-low": modelPoolEntry("p/org/text-only", "low"),
-		"text-only-high": modelPoolEntry("p/org/text-only", "high", { difficulty: ["L2"] }),
+		"text-only-high": modelPoolEntry("p/org/text-only", "high", { maxSupportedTaskDifficulty: "L2" }),
 		"orphan-model-low": modelPoolEntry("p/orphan-model"),
 	};
 	const catalog = buildModelCatalog(makeContext([model]), modelPoolEntries);
@@ -92,7 +93,7 @@ test("catalog is one entry per exact configured model + thinking combination", (
 	assert.deepEqual(catalog.map((entry) => entry.info.thinking), ["low", "high"]);
 	const resolved = resolveModel(makeContext([model]), "p/org/text-only", "high", modelPoolEntries);
 	assert.ok(resolved.entry?.source === "configured");
-	assert.deepEqual(resolved.entry.info.difficulty, ["L2"]);
+	assert.deepEqual(resolved.entry.info.maxSupportedTaskDifficulty, "L2");
 	assert.match(resolveModel(makeContext([model]), "p/org/text-only", "medium", modelPoolEntries).error ?? "", /Exact model \+ thinking/);
 });
 
@@ -118,7 +119,7 @@ test("supported thinking levels follow Pi reasoning and thinkingLevelMap semanti
 	})), ["off", "minimal", "low", "medium", "high", "max"]);
 });
 
-test("runtime-loaded capabilities appear in exact catalog entries", (t) => {
+test("runtime-loaded tags appear in exact catalog entries", (t) => {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-capabilities-catalog-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 	const agentDir = path.join(cwd, "agent");
@@ -127,54 +128,52 @@ test("runtime-loaded capabilities appear in exact catalog entries", (t) => {
 	fs.writeFileSync(paths.userModelPool, `[models."text-only-low"]
 model = "p/text-only"
 thinking = "low"
-difficulty = ["L1"]
+max_supported_task_difficulty = "L1"
 label = "text-only-low"
 `);
-	fs.writeFileSync(paths.userModelCapabilities, '[models."p/text-only"]\nsignature_capabilities = ["图片识别"]\n');
+	fs.writeFileSync(paths.userModelTags, '[models."p/text-only"]\ntags = ["图片识别"]\n');
 	const loaded = loadConfiguration(cwd, { agentDir });
 	assert.equal(loaded.error, undefined);
 	const entry = buildModelCatalog(makeContext([makeModel("p", "text-only")]), loaded.modelPoolEntries)[0];
 	assert.ok(entry);
-	assert.match(formatCatalogLine(entry), /signature_capabilities=图片识别/);
+	assert.match(formatCatalogLine(entry), /tags=图片识别/);
 });
 
-test("catalog lines show exact combination fields and modality intersection only", () => {
+test("catalog lines show exact configured field order and modality intersection only", () => {
 	const model = makeModel("p", "text-only", { input: ["text"], thinkingLevelMap: { xhigh: null } });
 	const entry = buildModelCatalog(makeContext([model]), {
 		"text-only-low": modelPoolEntry("p/text-only", "low", {
-			modalities: ["text", "image", "audio"], signatureCapabilities: ["图片识别", "代码审查"],
+			maxSupportedTaskDifficulty: "L2", modalities: ["text", "image", "audio"], tags: ["图片识别", "代码审查"],
 		}),
 		"text-only-xhigh": modelPoolEntry("p/text-only", "xhigh"),
 	})[0];
 	assert.ok(entry);
 	const line = formatCatalogLine(entry);
-	assert.match(line, /^model=p\/text-only \| thinking=low \| source=configured \| difficulty=L1 \| label=text-only-low \|/);
-	assert.match(line, /thinking_supported=off,minimal,low,medium,high/);
-	assert.match(line, /modalities=text \|/);
-	assert.match(line, /signature_capabilities=图片识别,代码审查/);
-	assert.doesNotMatch(line, /modalities=[^|]*(?:image|audio)/);
+	assert.equal(
+		line,
+		"model=p/text-only | thinking=low | source=configured | max_supported_task_difficulty=L2 | label=text-only-low | context=128000 | thinking_supported=off,minimal,low,medium,high | modalities=text | tags=图片识别,代码审查",
+	);
+	assert.deepEqual(line.split(" | ").map((field) => field.slice(0, field.indexOf("="))), [
+		"model", "thinking", "source", "max_supported_task_difficulty", "label", "context", "thinking_supported", "modalities", "tags",
+	]);
 	assert.doesNotMatch(line, /billing|size=|strengths=|excluded=|note=|thinking_levels/);
+
+	const emptyTags = formatCatalogLine(buildModelCatalog(makeContext([makeModel("p", "text-only")]), {
+		"text-only-low": modelPoolEntry("p/text-only", "low"),
+	})[0]!);
+	assert.ok(emptyTags.endsWith(" | tags="));
 	assert.equal(buildModelCatalog(makeContext([model]), {
 		"text-only-xhigh": modelPoolEntry("p/text-only", "xhigh"),
 	}).length, 0);
 });
 
-test("catalog lines preserve difficulty array order and join multiple values without spaces", () => {
-	const model = makeModel("p", "multi-difficulty");
-	const single = buildModelCatalog(makeContext([model]), {
-		"multi-difficulty-low": modelPoolEntry("p/multi-difficulty", "low", { difficulty: ["L1"] }),
+test("catalog lines render scalar max_supported_task_difficulty", () => {
+	const model = makeModel("p", "max-difficulty");
+	const entry = buildModelCatalog(makeContext([model]), {
+		"max-difficulty-high": modelPoolEntry("p/max-difficulty", "high", { maxSupportedTaskDifficulty: "L3" }),
 	})[0];
-	const multiple = buildModelCatalog(makeContext([model]), {
-		"multi-difficulty-high": modelPoolEntry("p/multi-difficulty", "high", { difficulty: ["L3", "L0", "L2"] }),
-	})[0];
-	assert.ok(single);
-	assert.ok(multiple);
-	assert.match(formatCatalogLine(single), /difficulty=L1 \| label=multi-difficulty-low/);
-	assert.match(formatCatalogLine(multiple), /difficulty=L3,L0,L2 \| label=multi-difficulty-high/);
-	assert.equal(
-		formatCatalogLine(multiple).split(" | ").find((field) => field.startsWith("difficulty=")),
-		"difficulty=L3,L0,L2",
-	);
+	assert.ok(entry);
+	assert.match(formatCatalogLine(entry), /max_supported_task_difficulty=L3 \| label=max-difficulty-high/);
 });
 
 test("missing user file gives current-structure skill guidance without guessed semantics", (t) => {
@@ -192,14 +191,16 @@ test("missing user file gives current-structure skill guidance without guessed s
 	assert.match(section, /p\/org\/selected/);
 	assert.match(section, /p\/ignored/);
 	assert.match(section, /完整的 Pi 运行时基础模型目录/);
-	assert.match(section, /模型简写、thinking、difficulty 三列提供目标组合/);
-	assert.match(section, /运行时直接加载同目录的 `model-capabilities\.toml`.*完整 `provider\/modelId`.*注入委派目录/);
-	assert.match(section, /不得把 `signature_capabilities` 写入 `model_pool\.toml`/);
+	assert.match(section, /按模型简写、thinking、单个任务难度三列提供目标组合（模型池字段为 `max_supported_task_difficulty`）/);
+	assert.match(section, /运行时直接加载同目录的 `model-tag\.toml`，按完整 `provider\/modelId` 精确匹配并将标签注入委派目录/);
+	assert.match(section, /不得把 `tags` 写入 `model_pool\.toml`/);
+	assert.match(section, /不得自行猜测难度或 tags，不得创建看似生效的配置/);
 	assert.doesNotMatch(section, /自动填入/);
 	assert.doesNotMatch(section, /逐组提供完整模型、思考强度、任务难度和标志性能力/);
 	assert.doesNotMatch(section, /version\s*=|\bv1\b|\bv2\b|migrat/i);
 	assert.doesNotMatch(section, /billing_type|size =|strengths|excluded_tasks|thinking_levels|notes/);
 	assert.doesNotMatch(section, /difficulty =/);
+	assert.equal(section.includes("difficulty ="), false);
 	assert.doesNotMatch(section, /经确认后/);
 	assert.match(section, /直接全量重建模型池，不再询问或等待二次确认/);
 	writeProjectModelPoolEntry(config, ctx);
@@ -222,7 +223,7 @@ test("routing section includes model routing and mandatory delegation workflow r
 	const entry: CatalogEntry = {
 		provider: "kimi-coding", id: "k3.1-pro", key: "kimi-coding/k3.1-pro", contextWindow: 32000,
 		input: ["text", "image"], reasoning: true, thinkingLevels: ["low", "high"],
-		info: modelPoolEntry("kimi-coding/k3.1-pro", "high", { difficulty: ["L2"], modalities: ["text", "image"], signatureCapabilities: ["图片识别"] }),
+		info: modelPoolEntry("kimi-coding/k3.1-pro", "high", { maxSupportedTaskDifficulty: "L2", modalities: ["text", "image"], tags: ["图片识别"] }),
 		source: "configured",
 	};
 	const section = buildRoutingSection(config, registry, [entry]);
@@ -238,8 +239,13 @@ test("routing section includes model routing and mandatory delegation workflow r
 	assert.match(section, /不要调用交互式 `\/scoped-models`/);
 	assert.match(section, /- coder \(built-in\)/);
 	assert.doesNotMatch(section, /- explore \(built-in\)/);
-	assert.match(section, /model=kimi-coding\/k3.1-pro \| thinking=high \| source=configured \| difficulty=L2 \| label=k3.1-pro-high/);
-	assert.match(section, /signature_capabilities=图片识别/);
+	assert.ok(section.includes("max_supported_task_difficulty=L2"));
+	assert.ok(section.includes("tags=图片识别"));
+	assert.ok(section.includes("最大可承担任务难度"));
+	assert.ok(section.includes("- model=kimi-coding/k3.1-pro | thinking=high | source=configured | max_supported_task_difficulty=L2 | label=k3.1-pro-high | context=32000 | thinking_supported=low,high | modalities=text,image | tags=图片识别"));
+	assert.equal(section.includes("signature_capabilit"), false);
+	assert.equal(section.includes(["model", "capabilities"].join("-")), false);
+	assert.equal(section.includes("difficulty=L1,L2"), false);
 	assert.doesNotMatch(section, /billing=|size=|strengths=|excluded=|note=/);
 	assert.match(section, /凡是不确定内容需要核实，都必须委派/);
 	assert.match(section, /代码库、日志和本地资料探索委派 `explore`/);
@@ -323,7 +329,7 @@ test("routing section also accepts the live Pi context used by the extension ent
 	);
 	assert.match(section, /model=p\/live \| thinking=low \| source=configured/);
 	assert.match(section, /thinking_supported=off,minimal,low,medium,high/);
-	assert.match(section, /difficulty=L1/);
+	assert.match(section, /max_supported_task_difficulty=L1/);
 	assert.match(section, /当前可用模型（委派候选）/);
 	const runtimeDirectory = section.split("## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）")[1];
 	assert.ok(runtimeDirectory);
@@ -348,7 +354,7 @@ test("empty model_pool exposes only the main Agent's exact supported combination
 	assert.equal(entry.info.label, "org/main-high");
 	assert.deepEqual(entry.info.modalities, ["text", "image"]);
 	assert.equal("difficulty" in entry.info, false);
-	assert.equal("signatureCapabilities" in entry.info, false);
+	assert.equal("tags" in entry.info, false);
 	assert.equal(resolveModel(ctx, "p/org/main", "high", {}).entry?.source, "main-agent-fallback");
 	assert.match(resolveModel(ctx, "p/org/main", "medium", {}).error ?? "", /eligible main Agent fallback/);
 	assert.match(resolveModel(ctx, "p/other", "high", {}).error ?? "", /p\/other \+ high/);
@@ -357,7 +363,7 @@ test("empty model_pool exposes only the main Agent's exact supported combination
 	assert.match(line, /source=main-agent-fallback/);
 	assert.match(line, /label=org\/main-high/);
 	assert.match(line, /modalities=text,image/);
-	assert.doesNotMatch(line, /difficulty=|signature_capabilities=/);
+	assert.doesNotMatch(line, /max_supported_task_difficulty=|tags=/);
 });
 
 test("main Agent fallback requires complete, available, scoped and thinking-compatible runtime state", () => {
@@ -405,11 +411,11 @@ test("live routing marks the empty-configuration fallback without inventing rout
 	assert.match(section, /source=main-agent-fallback/);
 	assert.match(section, /label=main-low/);
 	assert.match(section, /模型池配置为空时，唯一可能的新建候选/);
-	assert.match(section, /不参与已配置组合的难度与标志性能力筛选/);
+	assert.match(section, /不参与已配置组合/);
 	assert.match(section, /不能扩大模型能力/);
 	const candidateDirectory = section.split("## 当前可用模型（委派候选）")[1]?.split("## Pi 运行时基础模型目录")[0];
 	assert.ok(candidateDirectory);
-	assert.doesNotMatch(candidateDirectory, /difficulty=|signature_capabilities=/);
+	assert.doesNotMatch(candidateDirectory, /max_supported_task_difficulty=|tags=/);
 });
 
 test("configuration error section preserves the full runtime directory without delegation candidates", () => {

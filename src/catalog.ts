@@ -137,7 +137,7 @@ export function formatCatalogLine(entry: CatalogEntry): string {
 		`source=${entry.source}`,
 	];
 	if (entry.source === "configured") {
-		fields.push(`difficulty=${entry.info.difficulty.map(inline).join(",")}`);
+		fields.push(`max_supported_task_difficulty=${inline(entry.info.maxSupportedTaskDifficulty)}`);
 	}
 	fields.push(
 		`label=${inline(info.label)}`,
@@ -146,7 +146,7 @@ export function formatCatalogLine(entry: CatalogEntry): string {
 		`modalities=${effectiveModalities(entry).map(inline).join(",")}`,
 	);
 	if (entry.source === "configured") {
-		fields.push(`signature_capabilities=${entry.info.signatureCapabilities.map(inline).join(",")}`);
+		fields.push(`tags=${entry.info.tags.map(inline).join(",")}`);
 	}
 	return fields.join(" | ");
 }

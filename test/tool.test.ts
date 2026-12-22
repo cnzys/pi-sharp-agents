@@ -320,8 +320,8 @@ test("Agent tool uses the current extension whitelist for create and resume with
 			}]]), diagnostics: [] }),
 			getModelPoolEntries: () => ({
 				"runtime-model-low": {
-					model: "p/runtime-model", thinking: "low", difficulty: ["L0"], label: "runtime-model-low",
-					signatureCapabilities: [], modalities: ["text"],
+					model: "p/runtime-model", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "runtime-model-low",
+					tags: [], modalities: ["text"],
 				} satisfies ModelPoolEntry,
 			}),
 		} as unknown as AgentToolRuntime;
@@ -462,8 +462,8 @@ test("Agent tool rejects an unconfigured main combination when model_pool is non
 				name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
 			}]]), diagnostics: [] }),
 			getModelPoolEntries: () => ({ "other-model-low": {
-				model: "p/other-model", thinking: "low", difficulty: ["L0"], label: "other-model-low",
-				signatureCapabilities: [], modalities: ["text"],
+				model: "p/other-model", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "other-model-low",
+				tags: [], modalities: ["text"],
 			} satisfies ModelPoolEntry }),
 			manager: { runBatch: () => { throw new Error("must not execute"); } },
 		} as unknown as AgentToolRuntime;
@@ -583,8 +583,8 @@ test("Agent tool accepts distinct task titles that share one model and thinking 
 			}]]), diagnostics: [] }),
 			getModelPoolEntries: () => ({
 				"runtime-model-low": {
-					model: "p/runtime-model", thinking: "low", difficulty: ["L0"], label: "runtime-model-low",
-					signatureCapabilities: [], modalities: ["text"],
+					model: "p/runtime-model", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "runtime-model-low",
+					tags: [], modalities: ["text"],
 				} satisfies ModelPoolEntry,
 			}),
 		} as unknown as AgentToolRuntime;
@@ -1507,8 +1507,8 @@ test("create returns unsupported_thinking only when the model is available and i
 	const beta = { provider: "p", id: "beta", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
 	const alphaLowPool = {
 		"alpha-low": {
-			model: "p/alpha", thinking: "low", difficulty: ["L1"], label: "alpha-low",
-			signatureCapabilities: [], modalities: ["text"],
+			model: "p/alpha", thinking: "low", maxSupportedTaskDifficulty: "L1", label: "alpha-low",
+			tags: [], modalities: ["text"],
 		} satisfies ModelPoolEntry,
 	};
 	let poolEntries: Record<string, ModelPoolEntry> = alphaLowPool;

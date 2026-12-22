@@ -111,7 +111,7 @@ test(
 			fs.writeFileSync(path.join(agentDir, "sharp-agents", "model_pool.toml"), `[models."model-a-low"]
 model = "sharp-test/model-a"
 thinking = "low"
-difficulty = ["L0"]
+max_supported_task_difficulty = "L0"
 label = "model-a-low"
 `);
 			const fixturePath = fileURLToPath(new URL("./fixtures/faux-provider.ts", import.meta.url));
