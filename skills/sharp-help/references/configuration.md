@@ -24,13 +24,13 @@
 
 项目级文件只在项目受信任时读取。两个辅助文件 `model-candidates.toml` 和 `model-capabilities.toml` 只有用户级形式，不支持项目级覆盖。`[subagent]` 只能出现在用户级 `config.toml`；项目级文件只要出现该表，即使表为空，也会使配置加载失败。
 
-手动修改运行配置、模型池、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
+手动修改运行配置、模型池、能力文件、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
 
 ## 2. 运行配置与辅助文件的边界
 
-扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]` 表仅允许用户级配置。`model-candidates.toml` 与 `model-capabilities.toml` 只供 `sharp-write-model-pool` 配置助手读取，扩展运行时代码不会直接读取它们，也不会用它们自动路由或改变 resume。
+扩展运行时直接读取用户级和受信任项目级的 `config.toml`、`model_pool.toml`，用户级的 `model-capabilities.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]` 表仅允许用户级配置。运行时按完整 `provider/modelId` 从能力文件精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由。`model-candidates.toml` 只供 `sharp-write-model-pool` 配置助手读取，不影响运行时目录、模型解析或 resume。
 
-辅助文件的变化不会自动改写模型池。用户调整辅助文件后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，再执行 `/reload`。
+辅助文件的变化不会自动改写模型池。修改 `model-candidates.toml` 后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，再执行 `/reload`。修改 `model-capabilities.toml` 后只需执行 `/reload`，不需要为此重建模型池；运行时和配置助手都会读取新能力。
 
 ## 3. config.toml
 
@@ -133,8 +133,7 @@ extensions = [
 | `thinking` | string | 是 | 只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一；成为候选时还须 Pi 运行时支持 |
 | `difficulty` | string[] | 是 | 非空字符串数组；元素只接受精确大写 `L0`、`L1`、`L2`、`L3`；不允许空数组、重复项、空白或大小写变体；旧标量字符串不再有效 |
 | `label` | string | 是 | 非空、已 trim 且无换行/NUL；必须等于表键和下述派生 label |
-| `signature_capabilities` | string[] | 否 | 默认 `[]`；每项必须是非空、已 trim 且无换行/NUL 的字符串；空数组合法 |
-| `modalities` | string[] | 否 | 默认 `["text"]`；字符串项遵循同样的非空、trim、无换行/NUL 校验；运行目录展示它与运行时输入模态的交集 |
+| `modalities` | string[] | 否 | 默认 `["text"]`；字符串项遵循非空、trim、无换行/NUL 校验；运行目录展示它与运行时输入模态的交集 |
 
 `difficulty` 数组声明组合可承接的精确任务难度，不表示连续范围；例如 `["L0", "L3"]` 只声明 `L0` 和 `L3`，不包含 `L1`、`L2`。目录按配置顺序展示为 `difficulty=L1,L2`，单元素展示为 `difficulty=L1`。数组顺序不表示优先级，也不影响路由。旧写法 `difficulty = "L1"` 不再接受，必须改为 `difficulty = ["L1"]`。
 
@@ -146,7 +145,7 @@ thinking = "low"
 表键与 label = "org/small-model-low"
 ```
 
-同一基础模型可以配置多个 thinking，但合并后的精确 `model + thinking` 必须唯一，label 也必须唯一。条目只允许上表六个字段；未知顶层字段或条目字段都会使整份配置原子失败。`billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 等旧字段同样无效。
+同一基础模型可以配置多个 thinking，但合并后的精确 `model + thinking` 必须唯一，label 也必须唯一。当前条目只允许上表五个字段；旧条目中的可选 `signature_capabilities` 仍须是合法字符串数组才能兼容解析，解析后值完全忽略，不会作为未知字段导致加载失败。全量重建生成的条目会删除该字段。其他未知顶层字段或条目字段仍会使整份配置原子失败；`billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 等旧字段同样无效。
 
 示例：
 
@@ -157,10 +156,11 @@ thinking = "high"
 difficulty = ["L1", "L2"]
 label = "k3.1-pro-high"
 modalities = ["text", "image"]
-signature_capabilities = ["图片识别"]
 ```
 
-运行时读取模型池时，可选数组采用上表默认值。配置助手生成模型池时采用更严格的预填规则：`modalities` 复制该模型完整的 Pi 运行时输入模态，`signature_capabilities` 只从 `model-capabilities.toml` 读取。
+运行时读取模型池时，可选的 `modalities` 采用上表默认值。配置助手生成模型池时采用更严格的规则：`modalities` 复制该模型完整的 Pi 运行时输入模态，且不写入 `signature_capabilities`。
+
+运行时目录中的 `signature_capabilities` 来自用户级 `model-capabilities.toml`，不是模型池字段。扩展按完整 `provider/modelId` 精确派生内部 `signatureCapabilities`；用户级和受信任项目级模型池条目都使用这一来源，同一模型的所有 thinking 组合继承同一个数组。
 
 ### 用户级与项目级合并
 
@@ -196,9 +196,9 @@ excluded_prefixes = ["provider-b/", "provider-a/internal-"]
 
 排除文件不限制扩展运行时，也不改变 scope。配置助手展示所有运行时模型中未被排除的候选，因此可以展示和配置 scope 外模型；若用户不另行调整 scope，实际委派仍会拒绝这些模型。
 
-## 6. model-capabilities.toml：模型特色辅助文件
+## 6. model-capabilities.toml：模型能力文件
 
-此文件只由配置助手读取，用户手动维护，固定路径是 `<agent-dir>/sharp-agents/model-capabilities.toml`。配置助手不会在全量重建时创建、改写或删除它。扩展运行时代码不直接读取它，更不会根据它自动分类任务或切换模型。
+此文件同时由配置助手和扩展运行时读取，由用户手动维护，固定路径是 `<agent-dir>/sharp-agents/model-capabilities.toml`，不支持项目级覆盖。配置助手不会在全量重建时创建、改写或删除它。扩展运行时按完整 `provider/modelId` 精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由；它不会自动分类任务或更换模型。
 
 格式示例：
 
@@ -213,18 +213,18 @@ signature_capabilities = ["图片识别"]
 - 表键必须是完整、大小写敏感的 `provider/modelId`。不能按 label、裸 modelId、显示名称、模型简写或 `model + thinking` 匹配。
 - 同一模型的所有 thinking 条目继承同一个数组。
 - `signature_capabilities` 必须是字符串数组，空数组合法；每项必须非空、已经 trim，并且不含换行或 NUL。
-- 文件不存在、模型没有条目或条目为 `[]`，都表示生成模型池时该模型的能力为 `[]`。
-- 非法 TOML、未知字段、非完整模型表键、错误类型、非法字符串或读取失败都会使配置助手停止，不得写入 `model_pool.toml`。
+- 文件不存在、模型没有条目或条目为 `[]`，都表示该模型的运行时目录能力和配置助手展示能力为 `[]`。
+- 非法 TOML、未知字段、非完整模型表键、错误类型、非法字符串或读取失败有两项后果：使扩展运行时配置加载原子失败，并使配置助手停止、不得写入 `model_pool.toml`。
 
-配置助手展示应用候选排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不再接受手动能力列表，也不从旧模型池继承能力。第三列使用逗号分隔的一个或多个难度，例如 `step-5 high L1,L2`；逗号两侧不加空格，写盘时转换为 `difficulty = ["L1", "L2"]`。写后语义比对必须覆盖整个难度数组，不得只检查首个元素；保留数组顺序仅用于目录展示，不表示优先级，也不影响路由。
+配置助手展示应用候选排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不接受手动能力列表，也不从旧模型池继承能力。配置助手只展示能力，不写入模型池。第三列使用逗号分隔的一个或多个难度，例如 `step-5 high L1,L2`；逗号两侧不加空格，写盘时转换为 `difficulty = ["L1", "L2"]`。写后语义比对必须覆盖整个难度数组，不得只检查首个元素，并确认每个模型池条目不含 `signature_capabilities`，不把该字段与能力文件比对；保留数组顺序仅用于目录展示，不表示优先级，也不影响路由。
 
-需要新增或修改能力时，先手动编辑此文件，再重新调用 `/skill:sharp-write-model-pool`。该 skill 全量重建 `model_pool.toml`，未列入新目标的旧组合会在确认后删除；它保留备份、差异确认、原子写入和写后语义校验。
+需要新增或修改能力时，先手动编辑此文件，再执行 `/reload`；不需要为此重建模型池。`/reload` 会取消所有排队和运行中的任务，执行前必须等待这些任务结束。若同时需要调整模型池，再调用 `/skill:sharp-write-model-pool` 全量重建 `model_pool.toml`；未列入新目标的旧组合会在全量重建时删除，旧条目的 `signature_capabilities` 会被移除。该 skill 保留差异展示、直接覆盖写入和写后语义校验，但不会改写能力文件。
 
 ## 7. 模型池重建与生效
 
-模型池统一通过 `/skill:sharp-write-model-pool` 全量重建，不把该流程当成增量追加。配置助手读取完整 Pi 运行时基础模型目录、两个用户级辅助文件和现有模型池，展示候选、完整草稿与差异，经用户确认后备份并原子写入。现有模型池本身无效时，需要先手动修正，再重新执行配置流程。
+模型池统一通过 `/skill:sharp-write-model-pool` 全量重建，不把该流程当成增量追加。配置助手读取完整 Pi 运行时基础模型目录、两个用户级辅助文件和现有模型池，严格校验并展示能力。完整组合列表通过全部校验后，配置助手生成不含 `signature_capabilities` 的完整 TOML 草稿，展示现有配置、完整目标、增删差异和完整草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，不再询问或等待二次确认。写后必须重新读取目标文件、使用 TOML 解析器解析并做完整语义比对；覆盖写入、重新读取、解析或比对失败时，不得报告成功或声称能够恢复，必须明确报告目标路径、失败阶段和需要用户手动处理的事项。任何校验失败都停止并让用户修正。用户只要求查看、讨论或生成草稿时不写入。现有模型池本身无效时，需要先手动修正，再重新执行配置流程；旧条目中合法可解析的 `signature_capabilities` 数组会被忽略，不阻止重建。
 
-写盘后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。模型池只影响新建委派；resume 沿用原模型和 thinking，忽略模型池与空池回退，但仍重新检查运行时可用性、scope 和 thinking 支持。
+写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。修改能力文件后同样需要 `/reload`。模型池只影响新建委派；resume 沿用原模型和 thinking，忽略模型池与空池回退，但仍重新检查运行时可用性、scope 和 thinking 支持。
 
 ## 8. scopedModels 与 scopedAgents
 

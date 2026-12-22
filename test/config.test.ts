@@ -54,6 +54,7 @@ test("loadConfiguration applies defaults and preserves an omitted enabled list",
 	assert.deepEqual(loaded.modelPoolEntries, {});
 	assert.equal(loaded.snapshot.paths.userModelPool, getConfigPaths(cwd, agentDir).userModelPool);
 	assert.equal(path.basename(loaded.snapshot.paths.userModelPool), "model_pool.toml");
+	assert.equal(path.basename(loaded.snapshot.paths.userModelCapabilities), "model-capabilities.toml");
 	assert.equal(path.basename(loaded.snapshot.paths.projectModelPool), "model_pool.toml");
 });
 
@@ -206,6 +207,70 @@ test("retired configuration filenames are ignored at both scopes", (t) => {
 	assert.equal(fs.existsSync(loaded.snapshot.paths.projectModelPool), false);
 });
 
+test("model-capabilities is optional and missing entries produce empty capabilities", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	write(paths.userModelPool, validModelPoolEntry());
+	const missing = loadConfiguration(cwd, { agentDir });
+	assert.equal(missing.error, undefined);
+	assert.deepEqual(missing.modelPoolEntries["model-low"]?.signatureCapabilities, []);
+
+	write(paths.userModelCapabilities, '[models."other-provider/model"]\nsignature_capabilities = ["图片识别"]\n');
+	const unmatched = loadConfiguration(cwd, { agentDir });
+	assert.equal(unmatched.error, undefined);
+	assert.deepEqual(unmatched.modelPoolEntries["model-low"]?.signatureCapabilities, []);
+});
+
+test("model-capabilities derives by exact full model ID and is shared by thinking levels and project entries", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	write(paths.userModelCapabilities, `[models."provider/model"]
+signature_capabilities = ["图片识别", "代码审查"]
+[models."provider/model-extra"]
+signature_capabilities = ["错误前缀匹配"]
+[models."Provider/model"]
+signature_capabilities = ["错误大小写匹配"]
+[models."provider/org/model"]
+signature_capabilities = []
+`);
+	write(paths.userModelPool, `[models."model-low"]
+model = "provider/model"
+thinking = "low"
+difficulty = ["L1"]
+label = "model-low"
+[models."model-high"]
+model = "provider/model"
+thinking = "high"
+difficulty = ["L2"]
+label = "model-high"
+[models."org/model-low"]
+model = "provider/org/model"
+thinking = "low"
+difficulty = ["L0"]
+label = "org/model-low"
+`);
+	write(paths.projectModelPool, `[models."model-medium"]
+model = "provider/model"
+thinking = "medium"
+difficulty = ["L3"]
+label = "model-medium"
+[models."project-only-low"]
+model = "provider/project-only"
+thinking = "low"
+difficulty = ["L1"]
+label = "project-only-low"
+`);
+	const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
+	assert.equal(loaded.error, undefined);
+	assert.deepEqual(loaded.modelPoolEntries["model-low"]?.signatureCapabilities, ["图片识别", "代码审查"]);
+	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.signatureCapabilities, ["图片识别", "代码审查"]);
+	assert.deepEqual(loaded.modelPoolEntries["model-medium"]?.signatureCapabilities, ["图片识别", "代码审查"]);
+	assert.deepEqual(loaded.modelPoolEntries["org/model-low"]?.signatureCapabilities, []);
+	assert.deepEqual(loaded.modelPoolEntries["project-only-low"]?.signatureCapabilities, []);
+});
+
 test("model_pool accepts multiple thinking levels for one model and defaults optional arrays", (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
@@ -231,16 +296,70 @@ thinking = "high"
 difficulty = ["L2"]
 label = "model-high"
 modalities = ["text", "image"]
-signature_capabilities = ["图片识别"]
 `);
+	write(paths.userModelCapabilities, '[models."provider/model"]\nsignature_capabilities = ["图片识别"]\n');
 	const loaded = loadConfiguration(cwd, { agentDir });
 	assert.ok(loaded.snapshot);
 	assert.deepEqual(loaded.snapshot.scopedAgents, ["coder", "explore"]);
 	assert.deepEqual(loaded.modelPoolEntries["model-low"], {
-		model: "provider/model", thinking: "low", difficulty: ["L0"], label: "model-low", signatureCapabilities: [], modalities: ["text"],
+		model: "provider/model", thinking: "low", difficulty: ["L0"], label: "model-low", signatureCapabilities: ["图片识别"], modalities: ["text"],
 	});
 	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.signatureCapabilities, ["图片识别"]);
 	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.modalities, ["text", "image"]);
+});
+
+test("legacy model_pool signature_capabilities is validated but ignored", (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	write(paths.userModelPool, validModelPoolEntry('signature_capabilities = ["旧字段不得覆盖"]'));
+	const withoutCapabilityFile = loadConfiguration(cwd, { agentDir });
+	assert.equal(withoutCapabilityFile.error, undefined);
+	assert.deepEqual(withoutCapabilityFile.modelPoolEntries["model-low"]?.signatureCapabilities, []);
+
+	write(paths.userModelCapabilities, '[models."provider/model"]\nsignature_capabilities = ["能力文件"]\n');
+	const withCapabilityFile = loadConfiguration(cwd, { agentDir });
+	assert.equal(withCapabilityFile.error, undefined);
+	assert.deepEqual(withCapabilityFile.modelPoolEntries["model-low"]?.signatureCapabilities, ["能力文件"]);
+});
+
+test("model-capabilities rejects invalid TOML, fields, keys and strings atomically", async (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	write(paths.userConfig, "[execution]\nmax_concurrency = 2\n");
+	write(paths.userModelPool, validModelPoolEntry());
+	const filePath = paths.userModelCapabilities;
+	const entry = '[models."provider/model"]\nsignature_capabilities = ["图片识别"]\n';
+	const cases: Array<[string, string, RegExp]> = [
+		["invalid TOML", '[models."provider/model"\nsignature_capabilities = []\n', new RegExp(`Cannot parse ${filePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)],
+		["unknown top-level field", `title = "invalid"\n${entry}`, /title is an unknown top-level model_capabilities field/],
+		["models is not a table", 'models = "invalid"', /models must be a table/],
+		["entry is not a table", '[models]\n"provider/model" = "invalid"\n', /models\."provider\/model" must be a table/],
+		["incomplete key", '[models."model"]\nsignature_capabilities = []\n', /models\."model" key must be an exact provider\/modelId/],
+		["empty provider key", '[models."/model"]\nsignature_capabilities = []\n', /key must be an exact provider\/modelId/],
+		["empty modelId key", '[models."provider/"]\nsignature_capabilities = []\n', /key must be an exact provider\/modelId/],
+		["unknown entry field", `${entry}notes = "invalid"\n`, /models\."provider\/model"\.notes is an unknown model_capabilities field/],
+		["missing signature_capabilities", '[models."provider/model"]\n', /models\."provider\/model"\.signature_capabilities is required/],
+		["scalar capabilities", '[models."provider/model"]\nsignature_capabilities = "图片识别"\n', /signature_capabilities must be a string array/],
+		["non-string capability", '[models."provider/model"]\nsignature_capabilities = [1]\n', /signature_capabilities must be a string array/],
+		["empty capability", '[models."provider/model"]\nsignature_capabilities = [""]\n', /signature_capabilities must be a string array/],
+		["whitespace capability", '[models."provider/model"]\nsignature_capabilities = [" "]\n', /signature_capabilities must be a string array/],
+		["leading whitespace", '[models."provider/model"]\nsignature_capabilities = [" 图片识别"]\n', /signature_capabilities must be a string array/],
+		["trailing whitespace", '[models."provider/model"]\nsignature_capabilities = ["图片识别 "]\n', /signature_capabilities must be a string array/],
+		["newline capability", '[models."provider/model"]\nsignature_capabilities = ["图片\\n识别"]\n', /signature_capabilities must be a string array/],
+		["NUL capability", '[models."provider/model"]\nsignature_capabilities = ["图片\\u0000识别"]\n', /signature_capabilities must be a string array/],
+	];
+	for (const [name, document, error] of cases) {
+		await t.test(name, () => {
+			write(filePath, document);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.snapshot, undefined);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+			assert.ok(loaded.error?.includes(filePath), loaded.error);
+			assert.match(loaded.error ?? "", error);
+		});
+	}
 });
 
 test("model_pool difficulty requires a non-empty array of unique exact task difficulties", async (t) => {

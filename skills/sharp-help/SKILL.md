@@ -41,7 +41,7 @@ disable-model-invocation: false
 
 空 scope 表示不限制基础模型。非空 scope 也只限制基础模型，scope 条目附带的 `thinkingLevel` 不是委派的 thinking 白名单。只要模型池含配置条目，即使其中暂时没有可执行候选，也不会启用主 Agent 回退。
 
-合并后的模型池确实为空时，才可能使用主 Agent 回退。唯一候选是当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel`，并且该模型仍须运行时可用、位于 scope 内、支持该强度。目录以 `source=main-agent-fallback` 标记它；它没有用户配置的 `difficulty` 或 `signature_capabilities`，不能改用主 Agent 的其他强度。
+合并后的模型池确实为空时，才可能使用主 Agent 回退。唯一候选是当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel`，并且该模型仍须运行时可用、位于 scope 内、支持该强度。目录以 `source=main-agent-fallback` 标记它；它没有配置的 `difficulty`，也没有从能力文件派生的 `signatureCapabilities`，不能改用主 Agent 的其他强度。
 
 扩展另注入“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”。该目录不受 scope 和模型池限制，只用于配置候选展示，不是可执行委派目录。
 
@@ -60,9 +60,13 @@ disable-model-invocation: false
 
 普通路由先选择难度数组包含任务难度的组合；没有完全匹配时，可从声明了更高难度的组合兜底，并优先最接近任务难度的更高等级。只声明更低难度的组合不能承接更高难度任务。
 
+目录中的 `signature_capabilities` 来自用户级 `<agent-dir>/sharp-agents/model-capabilities.toml`。扩展按完整 `provider/modelId` 精确派生内部 `signatureCapabilities`，同一模型的所有 thinking 组合继承同一个数组；旧 `model_pool.toml` 中的 `signature_capabilities` 字符串数组暂时兼容解析但完全忽略，配置助手全量重建时会删除它。能力文件非法会使运行时配置加载原子失败。
+
 `signature_capabilities` 只记录图片识别等确有区分度的标记，不是普通任务类型清单。任务需要某项标志性能力时，先筛选能覆盖该需求的组合。声明更高难度的组合可以下沉承接低难度任务，例如 `difficulty=L2,L3` 且有“图片识别”的组合可以承接 `L0` 图片任务；只含较低难度的组合不能凭标记承接高难度任务。
 
 目录中的 `modalities` 是模型池配置与 Pi 运行时输入模态的交集，`thinking_supported` 是运行时支持范围。能力和难度选路不能绕过 scope、模态、thinking 支持、精确配置或 agent 启用状态等硬限制。
+
+修改 `model-capabilities.toml` 或 `model_pool.toml` 后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。能力文件由用户手动维护，配置助手只读取、严格校验和展示，不创建、改写或删除它。
 
 ## 新建与 resume
 
@@ -138,10 +142,10 @@ extensions = [
 | `/agents` | 在对话中添加一次性诊断，显示配置路径、agent 来源与启停状态、模型候选、scope、子进程扩展白名单、运行数量、持久 agent ID 和子会话位置；不是常驻面板 |
 | `/scoped-agents` | 在交互式 TUI 中编辑用户级 `scoped_agents.enabled`；单独保存只写磁盘，不取消任务，执行 `/reload` 后新名单才影响当前会话的新建与 resume |
 | `/scoped-models` | Pi 内置命令，交互调整当前模型 scope；扩展在生成候选和执行校验时使用该 scope |
-| `/reload` | 重新加载扩展、运行配置、模型池和子进程扩展白名单；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |
+| `/reload` | 重新加载扩展、运行配置、模型池、能力文件和子进程扩展白名单；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |
 | `/skill:sharp-write-model-pool` | 全量重建用户级模型池；不能在自动选路中代替用户触发 |
 | `/skill:sharp-help` | 显式加载本帮助 |
 
-需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从完整运行时候选中全量重建；它不是增量追加命令。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。
+需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从完整运行时候选中全量重建；它不是增量追加命令。助手读取、严格校验并展示 `model-capabilities.toml`，但生成模型池时不写入 `signature_capabilities`。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。单独修改能力文件后也需要 `/reload`，无需重建模型池。
 
 所有路径、运行配置字段、子进程扩展白名单、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及四个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。

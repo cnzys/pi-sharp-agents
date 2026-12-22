@@ -60,7 +60,7 @@ export function buildModelPoolBootstrapSection(
 
 当前没有可委派候选。合并后的模型池配置为空时，只有当前主 Agent 的精确模型与思考强度同时满足运行时可用、scope 和 Pi 强度支持要求，才会形成唯一回退候选；只要存在配置条目，就不会启用该回退。
 
-如需增加或固定委派组合，请让用户手动调用 \`/skill:sharp-write-model-pool\`，按模型简写、thinking、difficulty 三列提供目标组合；标志性能力由配置助手从同目录的 \`model-capabilities.toml\` 按完整 \`provider/modelId\` 精确读取并自动填入，经确认后按当前结构全量重建配置。不得自行猜测 difficulty 或 signature_capabilities，不得创建看似生效的配置。用户完成写入后执行 \`/reload\`。
+如需增加或固定委派组合，请让用户手动调用 \`/skill:sharp-write-model-pool\`，按模型简写、thinking、difficulty 三列提供目标组合，经确认后按当前结构全量重建模型池。运行时直接加载同目录的 \`model-capabilities.toml\`，按完整 \`provider/modelId\` 精确匹配并将标志性能力注入委派目录；该文件由用户维护，配置助手只读取和展示，不得把 \`signature_capabilities\` 写入 \`model_pool.toml\`。不得自行猜测 difficulty 或 signature_capabilities，不得创建看似生效的配置。用户完成写入后执行 \`/reload\`。
 
 以下是完整的 Pi 运行时基础模型目录，仅供配置助手核对。它不受 scope 或模型池配置限制，也不是委派候选：
 

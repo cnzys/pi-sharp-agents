@@ -103,34 +103,108 @@ test("sharp-write-model-pool reads exact base-model capabilities and accepts onl
 	assert.match(skill, /同一模型的所有 thinking 组合继承同一个数组/);
 });
 
-test("sharp-write-model-pool displays capabilities and writes them without changing their source file", () => {
+test("sharp-write-model-pool displays capabilities without writing them into the model pool or changing their source file", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /逐项展示模型简写、完整 `provider\/modelId`、Pi 支持的思考强度、输入模态和从 `model-capabilities\.toml` 得到的 `signature_capabilities`/);
 	assert.match(skill, /没有条目、文件不存在或数组为空时也必须显示 `\[\]`/);
 	assert.match(skill, /能力来源为 `<agent-dir>\/sharp-agents\/model-capabilities\.toml`/);
-	assert.match(skill, /`signature_capabilities` 必须逐字段等于 `model-capabilities\.toml` 中该完整 `provider\/modelId` 的数组/);
-	assert.match(skill, /同一模型的全部 thinking 组合使用同一数组/);
+	assert.match(skill, /不写入 `model_pool\.toml`/);
+	assert.match(skill, /不得输出 `signature_capabilities`/);
+	assert.doesNotMatch(skill, /`signature_capabilities` 必须逐字段等于/);
+	assert.match(skill, /同一模型[^\n]*thinking[^\n]*同一数组/);
 	assert.match(skill, /不得从用户输入或旧模型池补充能力/);
 	assert.match(skill, /只写这个文件，不创建或修改 `model-candidates\.toml`、`model-capabilities\.toml`/);
 	assert.match(skill, /全量重建时不得创建、改写或删除它/);
+	assert.match(skill, /`signature_capabilities`[^\n]*(?:不存在|不包含)|(?:不存在|不包含)[^\n]*`signature_capabilities`/);
 });
 
-test("sharp-write-model-pool preserves full-rebuild and pre-confirmation safety contracts", () => {
+const legacyModelPoolWriteFlow = /确认之?后(?:才|再)?(?:执行)?写入|确认前[^。\n]*(?:不写入|不得写入|不备份)|备份并原子写入|恢复备份|从备份(?:原子)?恢复/;
+
+test("sharp-write-model-pool preserves full-rebuild and validated direct-overwrite flow", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
-	assert.match(skill, /这是全量重建，不是增量更新：未列出的旧组合会在确认后删除/);
-	assert.match(skill, /确认前不备份、不写入/);
-	assert.match(skill, /展示完整草稿和与现有文件的差异，再次确认后才执行写入/);
+	assert.match(skill, /这是全量重建，不是增量更新：未列出的旧组合会[^\n]*删除/);
+	assert.match(skill, /用户只要求查看、讨论或草稿时不写入/);
+	assert.match(skill, /等待用户在下一条普通消息中提供完整目标组合/);
+	assert.match(skill, /不调用 `ask_user_question`/);
+
+	const orderedSteps = [
+		/全部校验通过后/,
+		/展示已读取的现有配置/,
+		/展示完整目标组合/,
+		/新增、保留和删除差异/,
+		/生成并展示完整草稿和与现有文件的差异/,
+		/将完整 TOML 草稿直接覆盖写入目标 `model_pool\.toml`/,
+	];
+	let offset = 0;
+	for (const step of orderedSteps) {
+		const match = step.exec(skill.slice(offset));
+		assert.ok(match, `Missing or out-of-order direct-overwrite step: ${step}`);
+		offset += match.index + match[0]!.length;
+	}
+
+	assert.match(skill, /不再(?:向用户)?询问或等待二次确认/);
+	assert.match(skill, /展示[^\n]*不构成(?:等待确认的|确认)分支/);
+	assert.doesNotMatch(skill, legacyModelPoolWriteFlow);
 });
 
-test("sharp-write-model-pool stops on invalid capabilities and protects writes with backup and atomic recovery", () => {
+test("sharp-write-model-pool stops on invalid capabilities and forbids backups, any temporary files, and atomic renames", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /非法 TOML、未知顶层字段、未知条目字段、非完整模型表键、字段类型错误、非法字符串或任何读取失败都必须明确报错并停止，不得写入 `model_pool\.toml`/);
-	assert.match(skill, /保存现有文件的原始字节/);
-	assert.match(skill, /将完整草稿写入同目录临时文件，刷新后关闭，再用原子重命名替换目标文件/);
-	assert.match(skill, /重新读取目标文件并解析 TOML；失败时从备份原子恢复/);
-	assert.match(skill, /任何不一致都恢复备份并报告错误/);
-	assert.match(skill, /备份失败、临时文件写入失败、重命名失败、TOML 解析失败或语义比对失败时，不报告成功/);
-	assert.match(skill, /尽力恢复备份并再次读取确认/);
+	assert.match(skill, /不得创建备份/);
+	assert.match(skill, /不得创建(?:任何)?临时文件/);
+	assert.match(skill, /不得执行原子重命名/);
+});
+
+test("sharp-write-model-pool verifies every written field and reports direct-overwrite failures honestly", () => {
+	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
+	assert.match(skill, /重新读取目标文件/);
+	assert.match(skill, /使用 TOML 解析器解析完整内容/);
+
+	const comparison = skill.match(/逐字段语义比对：([^\n]+)/);
+	assert.ok(comparison, "Missing the post-write semantic comparison instruction");
+	const comparedFields = comparison[1]!;
+	for (const field of ["表键", "`model`", "`thinking`", "`difficulty`", "`label`", "`modalities`", "组合唯一性", "label 唯一性"]) {
+		assert.ok(comparedFields.includes(field), `Post-write comparison must cover ${field}`);
+	}
+	assert.match(comparedFields, /`difficulty` 必须比对整个数组的全部元素、个数和顺序/);
+	assert.match(comparedFields, /每个模型池条目不含 `signature_capabilities`/);
+	assert.match(comparedFields, /任何不一致都[^\n]*报告失败/);
+
+	const failureSection = skill.split("### 6. 失败处理")[1];
+	assert.ok(failureSection, "Missing direct-overwrite failure handling");
+	for (const stage of ["直接覆盖写入", "写后重新读取", "TOML 解析", "语义比对"]) {
+		assert.match(failureSection, new RegExp(`${stage}[^\\n]*失败时，不报告成功`), `${stage} failures must not report success`);
+	}
+	for (const detail of ["目标文件的完整实际路径", "失败阶段", "需要用户手动处理的事项"]) {
+		assert.ok(failureSection.includes(detail), `Failure reporting must include ${detail}`);
+	}
+	assert.match(failureSection, /不得声称[^。\n]*原子性/);
+	assert.match(failureSection, /不得声称[^。\n]*能够恢复/);
+
+	const outcomeGuidance = failureSection.match(/失败后的目标文件可能([^。]+)。/);
+	assert.ok(outcomeGuidance, "Missing failure-state reporting based on the actual read result");
+	const outcomes = outcomeGuidance[1]!;
+	for (const outcome of ["保持原状", "缺失", "只含部分内容", "状态未知"]) {
+		assert.ok(outcomes.includes(outcome), `Failure handling must account for ${outcome}`);
+	}
+	assert.match(outcomes, /根据实际重新读取结果报告/);
+	assert.match(outcomes, /无法读取时明确说明状态未知/);
+});
+
+test("sharp-write-model-pool direct-overwrite contract stays synchronized across documentation", () => {
+	const documents = [
+		["README.md", "../README.md"],
+		["agents-and-skills.md", "../skills/sharp-help/references/agents-and-skills.md"],
+		["configuration.md", "../skills/sharp-help/references/configuration.md"],
+		["design.md", "../.doc/design.md"],
+	] as const;
+	for (const [name, path] of documents) {
+		const document = fs.readFileSync(new URL(path, import.meta.url), "utf8");
+		assert.match(document, /直接覆盖写入 `model_pool\.toml`/, name);
+		assert.match(document, /写后[^。\n]*重新读取[^。\n]*解析[^。\n]*语义比对/, name);
+		assert.match(document, /不再询问或等待二次确认/, name);
+		assert.doesNotMatch(document, legacyModelPoolWriteFlow, name);
+	}
 });
 
 test("model-capabilities example parses with the project TOML parser and has exact capabilities", () => {
@@ -154,7 +228,6 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 		difficulty: string[];
 		label: string;
 		modalities: string[];
-		signature_capabilities: string[];
 	};
 	const example = parse(
 		fs.readFileSync(new URL("../examples/model_pool.toml", import.meta.url), "utf8"),
@@ -164,7 +237,7 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 	assert.ok(example.models);
 	assert.deepEqual(Object.keys(example.models).sort(), ["k3.1-pro-high", "k3.1-pro-low", "small-model-low"]);
 
-	const sortedFields = ["difficulty", "label", "modalities", "model", "signature_capabilities", "thinking"];
+	const sortedFields = ["difficulty", "label", "modalities", "model", "thinking"];
 	for (const [key, entry] of Object.entries(example.models)) {
 		assert.deepEqual(Object.keys(entry).sort(), sortedFields, key);
 		assert.equal(typeof entry.model, "string", key);
@@ -177,8 +250,7 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 		assert.equal(key, `${entry.model.slice(entry.model.indexOf("/") + 1)}-${entry.thinking}`);
 		assert.ok(Array.isArray(entry.modalities), key);
 		assert.ok(entry.modalities.every((value) => typeof value === "string" && value.length > 0), key);
-		assert.ok(Array.isArray(entry.signature_capabilities), key);
-		assert.ok(entry.signature_capabilities.every((value) => typeof value === "string" && value.length > 0), key);
+		assert.equal(Object.prototype.hasOwnProperty.call(entry, "signature_capabilities"), false, key);
 	}
 	const combinations = Object.values(example.models).map((entry) => `${entry.model}\0${entry.thinking}`);
 	assert.equal(new Set(combinations).size, combinations.length);
@@ -198,6 +270,6 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 	) as { models?: Record<string, { signature_capabilities?: unknown }> };
 	const expected = capabilities.models?.["kimi-coding/k3.1-pro"]?.signature_capabilities;
 	assert.deepEqual(expected, ["图片识别"]);
-	assert.deepEqual(low.signature_capabilities, expected);
-	assert.deepEqual(high.signature_capabilities, expected);
+	assert.equal(Object.prototype.hasOwnProperty.call(low, "signature_capabilities"), false);
+	assert.equal(Object.prototype.hasOwnProperty.call(high, "signature_capabilities"), false);
 });

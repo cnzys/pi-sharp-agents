@@ -90,7 +90,7 @@
 
 `model_pool.toml` 含任何配置条目时，新建委派候选必须是：Pi 运行时可用模型 ∩ `scopedModels` 允许的基础模型 ∩ 模型池配置中已配置的精确 `model + thinking` 组合。即使当前主 Agent 的组合没有配置，也不得启用主 Agent 回退。`thinking_supported` 是技术能力上限，目录中的 `modalities` 已与运行时输入模态取交集；不得把配置描述当成 Pi 未报告的能力。空 scope 表示不限制模型；非空 scope 只限制基础模型，条目的 `thinkingLevel` 不是显式委派强度白名单。
 
-合并后的模型池配置为空时，唯一可能的新建候选是当前主 Agent 的精确模型与思考强度，且该基础模型必须仍在 Pi 运行时可用列表和 scope 内，Pi 也必须支持该强度。目录用 `source=main-agent-fallback` 标记此回退。主 Agent 回退没有用户确认的 `difficulty` 或 `signature_capabilities`，不参与已配置组合的难度与标志性能力筛选，不得为它编造这些字段。此时只能选择目录给出的精确组合，不能改用其他模型或主模型的其他强度；主 Agent 仍须根据运行时 `modalities` 和 `thinking_supported` 判断任务边界，不能扩大模型能力。如果主模型运行时信息不足、不可用、超出 scope 或强度不受支持，就没有可委派候选。
+合并后的模型池配置为空时，唯一可能的新建候选是当前主 Agent 的精确模型与思考强度，且该基础模型必须仍在 Pi 运行时可用列表和 scope 内，Pi 也必须支持该强度。目录用 `source=main-agent-fallback` 标记此回退。主 Agent 回退没有配置的 `difficulty`，也没有从能力文件派生的 `signatureCapabilities`，不参与已配置组合的难度与标志性能力筛选，不得为它编造这些字段。此时只能选择目录给出的精确组合，不能改用其他模型或主模型的其他强度；主 Agent 仍须根据运行时 `modalities` 和 `thinking_supported` 判断任务边界，不能扩大模型能力。如果主模型运行时信息不足、不可用、超出 scope 或强度不受支持，就没有可委派候选。
 
 以下普通路由规则只适用于 `source=configured` 的已配置组合。每个组合的 `difficulty` 是非空字符串数组，声明它可承接的精确任务难度，不是连续范围。例如 `["L0", "L3"]` 只声明 `L0` 和 `L3`，不包含 `L1`、`L2`。目录按配置顺序展示为 `difficulty=L1,L2`，单元素展示为 `difficulty=L1`；数组顺序不表示优先级，也不影响路由。
 
@@ -99,6 +99,8 @@
 1. 先选择难度数组包含任务难度的组合。
 2. 没有完全匹配时，可从声明了更高难度的组合兜底，并优先最接近任务难度的更高等级。判断接近程度时，使用该组合数组中高于任务难度的最近声明等级。
 3. 只声明更低难度的组合不能承接更高难度任务。
+
+目录中的 `signature_capabilities` 来自用户级 `model-capabilities.toml`。扩展按完整 `provider/modelId` 精确派生内部 `signatureCapabilities`，同一模型的所有 thinking 组合继承同一个数组；旧 `model_pool.toml` 中的 `signature_capabilities` 字符串数组暂时兼容解析但完全忽略，配置助手全量重建时会删除该字段。
 
 `signature_capabilities` 只表示确有区分度的能力（例如图片识别），不是信息检索、日志统计、翻译、代码审查等普通任务类型的通用清单；没有标志性能力的组合保留 `[]`。
 

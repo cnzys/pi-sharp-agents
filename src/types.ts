@@ -37,6 +37,8 @@ export interface ConfigPaths {
 	userConfig: string;
 	projectConfig: string;
 	userModelPool: string;
+	/** User-level runtime source for all entries' signatureCapabilities. */
+	userModelCapabilities: string;
 	projectModelPool: string;
 	userAgentsDir: string;
 	projectAgentsDir: string;
@@ -61,6 +63,7 @@ export interface ModelPoolEntry {
 	thinking: ThinkingLevel;
 	difficulty: TaskDifficulty[];
 	label: string;
+	/** Derived internally from model-capabilities.toml, never model_pool.toml. */
 	signatureCapabilities: string[];
 	modalities: string[];
 }

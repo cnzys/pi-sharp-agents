@@ -32,6 +32,7 @@ const AGENT_SCOPES = ["user", "project", "both"] as const;
 const MODEL_POOL_FIELDS = new Set([
 	"model", "thinking", "difficulty", "label", "signature_capabilities", "modalities",
 ]);
+const MODEL_CAPABILITY_FIELDS = new Set(["signature_capabilities"]);
 
 function isTable(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
@@ -260,7 +261,50 @@ function parseTaskDifficulties(value: unknown, modelKey: string, filePath: strin
 	return difficulties;
 }
 
-function parseModelPoolFile(filePath: string): Record<string, ModelPoolEntry> {
+function isExactModelKey(modelKey: string): boolean {
+	const firstSlash = modelKey.indexOf("/");
+	return modelKey === modelKey.trim()
+		&& firstSlash > 0
+		&& firstSlash < modelKey.length - 1
+		&& !/[\r\n\0]/.test(modelKey);
+}
+
+/** Runtime capabilities come only from the user-level model-capabilities.toml. */
+function parseModelCapabilitiesFile(filePath: string): Map<string, string[]> {
+	const table = readToml(filePath);
+	const capabilities = new Map<string, string[]>();
+	if (!table) return capabilities;
+	for (const field of Object.keys(table)) {
+		if (field !== "models") {
+			throw new Error(`${filePath}: ${field} is an unknown top-level model_capabilities field`);
+		}
+	}
+	if (!hasOwn(table, "models")) return capabilities;
+	if (!isTable(table.models)) throw new Error(`${filePath}: models must be a table`);
+
+	for (const [modelKey, rawEntry] of Object.entries(table.models)) {
+		const entryPath = `${filePath}: models."${modelKey}"`;
+		if (!isExactModelKey(modelKey)) {
+			throw new Error(`${entryPath} key must be an exact provider/modelId`);
+		}
+		if (!isTable(rawEntry)) throw new Error(`${entryPath} must be a table`);
+		for (const field of Object.keys(rawEntry)) {
+			if (!MODEL_CAPABILITY_FIELDS.has(field)) {
+				throw new Error(`${entryPath}.${field} is an unknown model_capabilities field`);
+			}
+		}
+		if (!hasOwn(rawEntry, "signature_capabilities")) {
+			throw new Error(`${entryPath}.signature_capabilities is required and must be a string array of non-empty, trimmed strings`);
+		}
+		capabilities.set(modelKey, stringArray(rawEntry, "signature_capabilities", [], modelKey, filePath));
+	}
+	return capabilities;
+}
+
+function parseModelPoolFile(
+	filePath: string,
+	capabilities: ReadonlyMap<string, string[]>,
+): Record<string, ModelPoolEntry> {
 	const table = readToml(filePath);
 	if (!table) return {};
 	for (const field of Object.keys(table)) {
@@ -280,8 +324,7 @@ function parseModelPoolFile(filePath: string): Record<string, ModelPoolEntry> {
 			}
 		}
 		const model = requireNonEmptyString(rawEntry, "model", label, filePath);
-		const firstSlash = model.indexOf("/");
-		if (firstSlash <= 0 || firstSlash === model.length - 1) {
+		if (!isExactModelKey(model)) {
 			throw new Error(`${filePath}: models."${label}".model must be an exact provider/modelId`);
 		}
 		const thinking = requireNonEmptyString(rawEntry, "thinking", label, filePath);
@@ -294,12 +337,17 @@ function parseModelPoolFile(filePath: string): Record<string, ModelPoolEntry> {
 		if (label !== entryLabel || label !== expectedLabel) {
 			throw new Error(`${filePath}: table key, label and derived model-pool label must match: expected "${expectedLabel}"`);
 		}
+		// Validate the retired field during migration, but never use it as a data source.
+		if (hasOwn(rawEntry, "signature_capabilities")) {
+			stringArray(rawEntry, "signature_capabilities", [], label, filePath);
+		}
 		models[label] = {
 			model,
 			thinking: thinking as ThinkingLevel,
 			difficulty,
 			label,
-			signatureCapabilities: stringArray(rawEntry, "signature_capabilities", [], label, filePath),
+			// Every user/project entry inherits the exact user-level capability entry.
+			signatureCapabilities: [...(capabilities.get(model) ?? [])],
 			modalities: stringArray(rawEntry, "modalities", ["text"], label, filePath),
 		};
 	}
@@ -326,6 +374,7 @@ export function getConfigPaths(cwd: string, agentDir: string = getAgentDir()): C
 		userConfig: path.join(userRoot, "config.toml"),
 		projectConfig: path.join(projectRoot, "config.toml"),
 		userModelPool: path.join(userRoot, "model_pool.toml"),
+		userModelCapabilities: path.join(userRoot, "model-capabilities.toml"),
 		projectModelPool: path.join(projectRoot, "model_pool.toml"),
 		userAgentsDir: path.join(path.resolve(agentDir), "agents"),
 		projectAgentsDir: path.join(path.resolve(cwd), CONFIG_DIR_NAME, "agents"),
@@ -367,9 +416,10 @@ export function loadConfiguration(cwd: string, options: LoadConfigurationOptions
 			}
 		}
 
-		const modelPoolEntries = parseModelPoolFile(paths.userModelPool);
+		const capabilities = parseModelCapabilitiesFile(paths.userModelCapabilities);
+		const modelPoolEntries = parseModelPoolFile(paths.userModelPool, capabilities);
 		if (options.projectTrusted) {
-			const projectModelPoolEntries = parseModelPoolFile(paths.projectModelPool);
+			const projectModelPoolEntries = parseModelPoolFile(paths.projectModelPool, capabilities);
 			for (const [label, info] of Object.entries(projectModelPoolEntries)) {
 				const previous = modelPoolEntries[label];
 				if (previous && (previous.model !== info.model || previous.thinking !== info.thinking)) {

@@ -118,6 +118,26 @@ test("supported thinking levels follow Pi reasoning and thinkingLevelMap semanti
 	})), ["off", "minimal", "low", "medium", "high", "max"]);
 });
 
+test("runtime-loaded capabilities appear in exact catalog entries", (t) => {
+	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-capabilities-catalog-"));
+	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+	const agentDir = path.join(cwd, "agent");
+	const paths = getConfigPaths(cwd, agentDir);
+	fs.mkdirSync(path.dirname(paths.userModelPool), { recursive: true });
+	fs.writeFileSync(paths.userModelPool, `[models."text-only-low"]
+model = "p/text-only"
+thinking = "low"
+difficulty = ["L1"]
+label = "text-only-low"
+`);
+	fs.writeFileSync(paths.userModelCapabilities, '[models."p/text-only"]\nsignature_capabilities = ["图片识别"]\n');
+	const loaded = loadConfiguration(cwd, { agentDir });
+	assert.equal(loaded.error, undefined);
+	const entry = buildModelCatalog(makeContext([makeModel("p", "text-only")]), loaded.modelPoolEntries)[0];
+	assert.ok(entry);
+	assert.match(formatCatalogLine(entry), /signature_capabilities=图片识别/);
+});
+
 test("catalog lines show exact combination fields and modality intersection only", () => {
 	const model = makeModel("p", "text-only", { input: ["text"], thinkingLevelMap: { xhigh: null } });
 	const entry = buildModelCatalog(makeContext([model]), {
@@ -173,7 +193,9 @@ test("missing user file gives current-structure skill guidance without guessed s
 	assert.match(section, /p\/ignored/);
 	assert.match(section, /完整的 Pi 运行时基础模型目录/);
 	assert.match(section, /模型简写、thinking、difficulty 三列提供目标组合/);
-	assert.match(section, /`model-capabilities\.toml`.*完整 `provider\/modelId`.*自动填入/);
+	assert.match(section, /运行时直接加载同目录的 `model-capabilities\.toml`.*完整 `provider\/modelId`.*注入委派目录/);
+	assert.match(section, /不得把 `signature_capabilities` 写入 `model_pool\.toml`/);
+	assert.doesNotMatch(section, /自动填入/);
 	assert.doesNotMatch(section, /逐组提供完整模型、思考强度、任务难度和标志性能力/);
 	assert.doesNotMatch(section, /version\s*=|\bv1\b|\bv2\b|migrat/i);
 	assert.doesNotMatch(section, /billing_type|size =|strengths|excluded_tasks|thinking_levels|notes/);

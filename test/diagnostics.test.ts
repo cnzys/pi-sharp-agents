@@ -23,7 +23,7 @@ function validConfig(): ConfigSnapshot {
 		subagentExtensions: [],
 		paths: {
 			userConfig: "user-config", projectConfig: "project-config",
-			userModelPool: "user-model-pool", projectModelPool: "project-model-pool",
+			userModelPool: "user-model-pool", userModelCapabilities: "user-model-capabilities", projectModelPool: "project-model-pool",
 			userAgentsDir: "user-agents", projectAgentsDir: "project-agents", storageRoot: "storage",
 		},
 	};

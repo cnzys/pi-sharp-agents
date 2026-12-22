@@ -7,15 +7,12 @@
 # difficulty is an ordered, non-empty array of unique task difficulty labels;
 # its order is display-only and does not affect routing.
 # modalities copy the model's complete Pi runtime input modalities.
-# signature_capabilities are distinctive markers, not ordinary task categories;
-# leave [] unless a capability genuinely distinguishes this combination.
 [models."small-model-low"]
 model = "provider-a/small-model"
 thinking = "low"
 difficulty = ["L0"]
 label = "small-model-low"
 modalities = ["text"]
-signature_capabilities = []
 
 [models."k3.1-pro-low"]
 model = "kimi-coding/k3.1-pro"
@@ -23,7 +20,6 @@ thinking = "low"
 difficulty = ["L1", "L2"]
 label = "k3.1-pro-low"
 modalities = ["text", "image"]
-signature_capabilities = ["图片识别"]
 
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"
@@ -31,4 +27,3 @@ thinking = "high"
 difficulty = ["L2"]
 label = "k3.1-pro-high"
 modalities = ["text", "image"]
-signature_capabilities = ["图片识别"]

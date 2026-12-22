@@ -8,7 +8,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 禁止 subagent 继续委派：子进程代码会排除委派工具，系统提示明确禁止，`Agent` 工具执行层也会拒绝嵌套调用。该限制不是操作系统沙箱，无法阻止拥有 shell 的 agent 主动启动独立 Pi 进程。
 - 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果，并沿用创建时的 agent、模型和 thinking 配置。
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
-- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。模型池配置含任何条目时，把已配置的精确 `model + thinking` 组合作为新建委派候选；模型池配置为空时，只允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示难度数组和标志性能力；难度数组按配置顺序显示为 `difficulty=L1,L2`，单元素显示为 `difficulty=L1`。
+- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。模型池配置含任何条目时，把已配置的精确 `model + thinking` 组合作为新建委派候选；模型池配置为空时，只允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示难度数组和从用户级能力文件派生的标志性能力；难度数组按配置顺序显示为 `difficulty=L1,L2`，单元素显示为 `difficulty=L1`。
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
@@ -98,7 +98,7 @@ model-candidates.toml
 model-capabilities.toml
 ```
 
-受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents` 或 `subagent` 表。项目级模型池配置按完整表键（等于派生 label）覆盖用户级条目；合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-candidates.toml` 和 `model-capabilities.toml` 只位于用户级目录，不支持项目级覆盖；它们仅供配置 skill 使用，不是扩展运行时直接读取的配置。
+受信任项目可以在 `.pi/sharp-agents/` 中提供 `config.toml` 和 `model_pool.toml`。项目级 `config.toml` 可以覆盖执行参数，但不能包含 `scoped_agents` 或 `subagent` 表。项目级模型池配置按完整表键（等于派生 label）覆盖用户级条目；合并后再次校验 label 和规范化 `model + thinking` 唯一性。`model-candidates.toml` 和 `model-capabilities.toml` 只位于用户级目录，不支持项目级覆盖。候选排除文件只供配置 skill 使用；能力文件同时供配置 skill 和扩展运行时读取。
 
 从示例开始：
 
@@ -167,15 +167,15 @@ extensions = [
 
 排除文件只能由用户手动调整，skill 不创建或修改它，也不修改 scopedModels。scopedModels 只影响实际委派；助手可以展示和配置 scope 外模型，但运行时若仍被 scope 排除，委派会失败，需要用户通过 `/scoped-models` 动态调整。
 
-`model-capabilities.toml` 同样只由 `sharp-write-model-pool` 读取，扩展运行时不会直接读取它或据此自动路由。它使用 `[models."kimi-coding/k3.1-pro"]` 这样的完整 `provider/modelId` 表键，每个条目必须包含 `signature_capabilities` 字符串数组，且不能含其他字段。匹配不经过 label、简写或 thinking，同一模型的所有 thinking 条目继承同一数组；文件不存在、模型无条目或数组为空都表示生成模型池时能力为 `[]`。数组项必须非空、已经 trim 且不含换行或 NUL，空数组合法；非法 TOML、未知字段、非完整模型表键、类型或字符串校验失败都会阻止 skill 写入模型池。配置助手展示的完整运行时候选列表会逐项列出从该文件得到的能力（包括 `[]`）并标明来源，生成模型池时自动预填，不再接受每次手动输入能力。该文件只能由用户手动维护，全量重建不会改写它，示例见 `examples/model-capabilities.toml`。
+`model-capabilities.toml` 同时由扩展运行时和 `sharp-write-model-pool` 读取。它使用 `[models."kimi-coding/k3.1-pro"]` 这样的完整 `provider/modelId` 表键，每个条目必须包含 `signature_capabilities` 字符串数组，且不能含其他字段。运行时按完整模型精确派生内部 `signatureCapabilities`，用于委派目录和能力优先路由；用户级和受信任项目级模型池条目都使用这一来源。匹配不经过 label、简写或 thinking，同一模型的所有 thinking 条目继承同一数组。文件不存在、模型无条目或数组为空都表示运行时目录能力和配置助手展示能力为 `[]`。数组项必须非空、已经 trim 且不含换行或 NUL，空数组合法；非法 TOML、未知字段、非完整模型表键、类型或字符串校验失败会使运行时配置加载原子失败，并阻止 skill 写入模型池。配置助手展示的完整运行时候选列表会逐项列出从该文件得到的能力（包括 `[]`）并标明来源，但不会把能力写入模型池，也不接受每次手动输入能力。该文件只能由用户手动维护，全量重建不会改写它，示例见 `examples/model-capabilities.toml`。单独修改能力文件后执行 `/reload` 即可生效，不需要重建模型池；重载会取消所有排队和运行中的任务，执行前必须等待这些任务结束。
 
-`model_pool.toml` 不设置顶层 `version` 字段。每个表是一组独立配置，例如 `[models."k3.1-pro-high"]`。必填字段为 `model`、`thinking`、`difficulty`、`label`；`signature_capabilities` 默认 `[]`，`modalities` 默认 `["text"]`。`difficulty` 必须是非空字符串数组，例如 `difficulty = ["L1", "L2"]`；每个元素只接受精确大写 `L0`、`L1`、`L2`、`L3`，不允许空数组、重复项、空白或大小写变体。旧标量写法 `difficulty = "L1"` 不再有效。表键与 label 都等于“完整 model 去掉首个 provider/ 前缀后的 modelId + `-` + thinking”。同一模型可以有多个强度，但同一 `model + thinking` 和 label 必须唯一。通过 `sharp-write-model-pool` 生成时，modalities 取自 Pi 运行时完整输入模态，signature_capabilities 只从 `model-capabilities.toml` 按完整模型预填。完整示例见 `examples/model_pool.toml`。
+`model_pool.toml` 不设置顶层 `version` 字段，也不保存 `signature_capabilities`。每个表是一组独立配置，例如 `[models."k3.1-pro-high"]`。必填字段为 `model`、`thinking`、`difficulty`、`label`；可选的 `modalities` 默认 `["text"]`。`difficulty` 必须是非空字符串数组，例如 `difficulty = ["L1", "L2"]`；每个元素只接受精确大写 `L0`、`L1`、`L2`、`L3`，不允许空数组、重复项、空白或大小写变体。旧标量写法 `difficulty = "L1"` 不再有效。表键与 label 都等于“完整 model 去掉首个 provider/ 前缀后的 modelId + `-` + thinking”。同一模型可以有多个强度，但同一 `model + thinking` 和 label 必须唯一。旧条目中的可选 `signature_capabilities` 仍须是合法字符串数组才能兼容解析，解析后值完全忽略，不会因为该未知字段导致加载失败；`sharp-write-model-pool` 全量重建时会删除它。其他未知字段仍会使配置加载失败。通过配置助手生成时，`modalities` 取自 Pi 运行时完整输入模态，条目不得包含 `signature_capabilities`。完整示例见 `examples/model_pool.toml`。
 
-`difficulty` 数组声明组合可承接的精确任务难度，不表示连续范围；例如 `["L0", "L3"]` 只声明 `L0` 和 `L3`，不包含 `L1`、`L2`。数组顺序只保留在目录展示中，不表示优先级，也不影响路由。`L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务；`L1` 是低风险、规则明确的工程任务；`L2` 需要较强推理、综合分析或架构判断；`L3` 是极高难度或风险。普通路由先选择难度数组包含任务难度的组合；没有完全匹配时，可从声明了更高难度的组合兜底，并优先最接近任务难度的更高等级。只声明更低难度的组合不能承接更高难度任务。`signature_capabilities` 只填图片识别等确有区分度的标记，不把普通任务类型当作通用能力清单，无标记时用 `[]`。任务有标志性能力需求时优先匹配能力，允许声明更高难度的组合下沉承接低难度任务（例如 `difficulty=L2,L3` 且含“图片识别”的 `k3.1-pro-high` 可承接 `L0`/`L1` 图片任务），但只含较低难度的组合不能凭标记越级承接高难度任务，也不能绕过 scope、模态或运行时强度等硬限制。
+`difficulty` 数组声明组合可承接的精确任务难度，不表示连续范围；例如 `["L0", "L3"]` 只声明 `L0` 和 `L3`，不包含 `L1`、`L2`。数组顺序只保留在目录展示中，不表示优先级，也不影响路由。`L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务；`L1` 是低风险、规则明确的工程任务；`L2` 需要较强推理、综合分析或架构判断；`L3` 是极高难度或风险。普通路由先选择难度数组包含任务难度的组合；没有完全匹配时，可从声明了更高难度的组合兜底，并优先最接近任务难度的更高等级。只声明更低难度的组合不能承接更高难度任务。能力文件中的 `signature_capabilities` 只记录图片识别等确有区分度的标记，不把普通任务类型当作通用能力清单，无标记时用 `[]`。任务有标志性能力需求时优先匹配能力，允许声明更高难度的组合下沉承接低难度任务（例如 `difficulty=L2,L3` 且含“图片识别”的 `k3.1-pro-high` 可承接 `L0`/`L1` 图片任务），但只含较低难度的组合不能凭标记越级承接高难度任务，也不能绕过 scope、模态或运行时强度等硬限制。
 
 `billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 不是当前结构的有效字段，出现时会明确报错。无法读取、非法 TOML 或结构校验失败都会使整份配置原子失败，需要用户或开发者手动修正。配置错误时，扩展仍注入完整运行时目录供配置助手查看和用户修正，但不提供任何可执行委派候选。
 
-用户级文件缺失且合并后的受信任项目配置也没有有效候选时，扩展才显示初始化提示。提示会说明主 Agent 回退的适用条件，并提供完整的 Pi 运行时基础模型目录，指导用户手动调用 `/skill:sharp-write-model-pool`，不会猜测难度或能力；项目-only 配置已有合法候选或主 Agent 回退有效时不显示。该 skill 只按当前结构全量重建配置，未列出的旧组合会在确认后删除；现有文件无效时需要先手动修正。写入后先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。
+用户级文件缺失且合并后的受信任项目配置也没有有效候选时，扩展才显示初始化提示。提示会说明主 Agent 回退的适用条件，并提供完整的 Pi 运行时基础模型目录，指导用户手动调用 `/skill:sharp-write-model-pool`，不会猜测难度或能力；项目-only 配置已有合法候选或主 Agent 回退有效时不显示。该 skill 只按当前结构全量重建配置，未列出的旧组合会在全量重建时删除；完整组合列表通过全部校验后，展示现有配置、完整目标、增删差异和完整 TOML 草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认；用户只要求查看、讨论或生成草稿时不写入；旧条目中合法可解析的 `signature_capabilities` 数组会被忽略并移除，不阻止重建，其他无效内容仍需先手动修正。写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。修改能力文件后同样需要 `/reload`。
 
 ## Agent 定义
 
