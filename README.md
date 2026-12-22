@@ -71,7 +71,7 @@ pi -e ./src/index.ts
 
 - **npm:pi-rewind（本机验证版本 0.5.1）**
   - `src/constants.ts` 定义 `PI_REWIND_DISABLED`；`src/process-executor.ts` 为子进程注入 `PI_REWIND_DISABLED=1`，并在 `--no-extensions` 之后用 `-e` 显式加载内置扩展及白名单扩展。
-  - `patches/pi-rewind@0.5.1.patch` 在扩展入口检测 `PI_REWIND_DISABLED=1` 并直接返回，避免子进程注册命令、Hook 或创建检查点；`test/process-executor.test.ts` 覆盖环境变量注入和白名单转 `-e` 参数。检查点协调和补丁应用详见下一节。
+  - `test/process-executor.test.ts` 覆盖环境变量注入和白名单转 `-e` 参数。检查点协调详见下一节。
 - **npm:pi-tidy（本机验证版本 0.14.2）**
   - 仓库没有专用集成代码或依赖，适配主要依赖标准 Pi 工具渲染协议：`src/tool.ts` 通过 `renderCall`/`renderResult` 接入 `src/renderer.ts`。
   - `src/renderer.ts` 输出单行摘要和树形任务列表，保留模型 ID 内部斜杠，并使用每 80ms 推进一次、结束后清理的 braille spinner；`test/renderer.test.ts` 覆盖摘要格式、窄屏截断、spinner 推进与清理。
@@ -83,17 +83,9 @@ pi -e ./src/index.ts
 
 当前 `pi-rewind` 只将 `write`、`edit` 和 `bash` 识别为修改文件的工具，不将 `Agent` 识别为修改工具。因此，如果主 Agent 某一轮只调用了子代理，轮末不会生成新的检查点；回退会使用更早的主会话检查点，粒度更粗，也可能同时回退该检查点之后的其他改动。如果同一轮主 Agent 还执行了 `write`、`edit` 或 `bash`，轮末检查点会包含子代理完成后的最终文件状态。
 
-子 Agent 不创建自己的检查点。`pi-rewind` 属于第三方扩展，默认不会在子进程加载；如需加载，必须显式加入 `[subagent].extensions`。即使加入白名单，子进程启动时仍会设置 `PI_REWIND_DISABLED=1`，避免子代理会话共享仓库中的检查点不断累积，也避免每次主会话启动加载大量无关检查点。对话历史和子会话恢复记录仍由本扩展独立保存，不受该设置影响。
+当子进程中的 `pi-rewind` 识别 `PI_REWIND_DISABLED=1` 时，子 Agent 不会创建自己的检查点。`pi-rewind` 属于第三方扩展，默认不会在子进程加载；如需加载，必须显式加入 `[subagent].extensions`。即使加入白名单，子进程启动时仍会设置 `PI_REWIND_DISABLED=1`，用于提示兼容的 `pi-rewind` 实现不要在子代理会话中创建检查点，避免共享仓库中的检查点不断累积，也避免每次主会话启动加载大量无关检查点。对话历史和子会话恢复记录仍由本扩展独立保存，不受该设置影响。
 
-该行为需要 `pi-rewind` 识别 `PI_REWIND_DISABLED`。仓库中的 `patches/pi-rewind@0.5.1.patch` 是对应补丁；升级 `pi-rewind` 后应先确认新版本是否已包含该行为，否则需重新应用补丁。以 Windows Git Bash 为例，在 Pi 进程全部退出后执行：
-
-```bash
-git apply --unsafe-paths \
-  --directory="$(cygpath -w "$HOME")/.pi/agent/npm/node_modules/pi-rewind" \
-  patches/pi-rewind@0.5.1.patch
-```
-
-如果尚未应用补丁，子进程中的 `PI_REWIND_DISABLED` 会被原版 `pi-rewind` 忽略，子代理仍可能创建检查点。
+`PI_REWIND_DISABLED=1` 只是本扩展注入的环境变量，不会修改 `pi-rewind` 自身的行为。只有识别该变量的版本或自定义实现才会据此禁用检查点；如果白名单中的 `pi-rewind` 忽略该变量，子代理仍可能创建检查点。
 
 ## 配置
 
@@ -161,7 +153,7 @@ extensions = [
 
 每个白名单字符串必须已 trim，解析时去重；空字符串、仅空白、首尾空白、含换行或 NUL 的项都会使配置校验失败。`builtin:` 条目也会被拒绝，因为四个内置扩展始终自动加载，不通过白名单配置。修改文件后，先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单影响后续新建和 resume，不会冻结到旧 agent record；删除扩展后，resume 可能因原 provider 或工具不可用而失败。
 
-未配置白名单时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会在子进程加载。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，但现有 `mcp__*` 子代理工具排除规则不变。`pi-rewind` 即使显式加入白名单，子进程仍有 `PI_REWIND_DISABLED=1` 作为第二道保险。
+未配置白名单时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会在子进程加载。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，但现有 `mcp__*` 子代理工具排除规则不变。`pi-rewind` 即使显式加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
 
 该行为以 Pi 1.10.0 为基线。升级 Pi 后，应检查四个内置扩展名称以及 `--no-extensions`、`-e` 的加载语义是否仍然兼容。
 

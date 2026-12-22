@@ -125,7 +125,7 @@ extensions = [
 
 白名单项支持 `npm:包源`、`git:仓库源`、`https://` 源和本地路径，不支持 `builtin:` 条目；`builtin:` 会被拒绝。字符串必须已 trim，解析时去重；空值、首尾空白、换行或 NUL 会使配置校验失败。相对路径以 `config.toml` 所在目录为 base，`~` 路径扩展到用户 home。
 
-未配置时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会加载；模型、provider 或工具依赖扩展时必须显式加入白名单。内置 MCP 仍保留，但 `mcp__*` 子代理工具排除规则不变。`pi-rewind` 即使加入白名单，子进程仍有 `PI_REWIND_DISABLED=1` 作为第二道保险。
+未配置时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会加载；模型、provider 或工具依赖扩展时必须显式加入白名单。内置 MCP 仍保留，但 `mcp__*` 子代理工具排除规则不变。`pi-rewind` 即使加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
 
 修改白名单后，先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单影响后续新建和 resume，不会冻结到旧 agent record；`/reload` 会取消排队和运行中的任务。该行为以 Pi 1.10.0 为基线，升级 Pi 后需核对内置扩展名称和 `--no-extensions`、`-e` 语义。
 
