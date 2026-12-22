@@ -46,7 +46,7 @@ test("all five built-in agents have the documented default tool boundaries", (t)
 	assert.ok(registry.agents.get("coder")?.tools?.includes("bash"));
 	assert.ok(registry.agents.get("coder")?.tools?.includes("write"));
 	assert.deepEqual(registry.agents.get("explore")?.tools, ["read", "grep", "find", "ls"]);
-	assert.deepEqual(registry.agents.get("reviewer")?.tools, ["read", "grep", "find", "ls"]);
+	assert.deepEqual(registry.agents.get("reviewer")?.tools, ["read", "grep", "find", "ls", "bash"]);
 	assert.deepEqual(registry.agents.get("documentalist")?.tools, ["read", "edit", "write", "grep", "find", "ls"]);
 	assert.equal(registry.agents.get("documentalist")?.tools?.includes("bash"), false);
 	assert.equal(registry.agents.get("generalist")?.tools, undefined);
@@ -68,6 +68,7 @@ test("reviewer covers code, documentation, and mixed-change review responsibilit
 	assert.match(prompt, /文档改动必须审查事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差/);
 	assert.match(prompt, /混合改动还要核对代码与文档是否同步/);
 	assert.match(prompt, /各实现角色是否守住分配边界/);
+	assert.ok(prompt.includes("shell：仅允许只读 git 命令——`git status`、`git diff`、`git log`、`git show`、`git blame`。禁止执行其他一切命令"));
 });
 
 test("coder excludes documentation and returns mixed-task documentation work", (t) => {

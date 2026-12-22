@@ -254,7 +254,7 @@ test("routing section includes model routing and mandatory delegation workflow r
 	assert.match(section, /主 Agent 的最终验收不能替代独立评审/);
 	assert.match(section, /同一独立任务的后续零碎探索、同角色改动和复审，必须优先 resume/);
 	assert.match(section, /必填的 `subagent_arr`/);
-	assert.match(section, /create 项禁止非空 `resume`/);
+	assert.match(section, /create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段/);
 	assert.match(section, /精确空串/);
 	assert.match(section, /绝不自动新建/);
 	assert.doesNotMatch(section, /旧式顶层/);
@@ -267,8 +267,8 @@ test("routing section includes model routing and mandatory delegation workflow r
 		assert.equal(example.subagent_arr.length, 1);
 		const task = example.subagent_arr[0]!;
 		assert.deepEqual(Object.keys(task).sort(), ("resume" in task
-			? ["label", "resume", "prompt"]
-			: ["label", "agent_type", "prompt", "model", "thinking"]).sort());
+			? ["mode", "label", "resume", "prompt"]
+			: ["mode", "label", "agent_type", "prompt", "model", "thinking"]).sort());
 	}
 	assert.match(section, /只有全新独立任务，或后文失败处理规则要求新建时，才新建相应 subagent/);
 	assert.match(section, /`reviewer` 发现问题时，必须 resume 原实现 agent 修复，再 resume 原 `reviewer` 复审/);

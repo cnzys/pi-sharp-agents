@@ -125,6 +125,7 @@ test(
 				{
 					subagent_arr: [
 						{
+							mode: "create",
 							label: "Remember ALPHA",
 							agent_type: "marker",
 							prompt: "Remember ALPHA and answer with the local marker.",
@@ -182,7 +183,7 @@ test(
 			});
 			const resumed = await resumedTool.execute(
 				"resume-call",
-				{ subagent_arr: [{ resume: agentId, prompt: "Continue and report the current user-message count.", label: "Report resumed message count" }] },
+				{ subagent_arr: [{ mode: "resume", resume: agentId, prompt: "Continue and report the current user-message count.", label: "Report resumed message count" }] },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -207,7 +208,7 @@ test(
 			fs.writeFileSync(calibrationFile, "  \n");
 			const third = await resumedTool.execute(
 				"third-resume-call",
-				{ subagent_arr: [{ resume: agentId, prompt: "Continue once more after the calibration change.", label: "Verify calibration reset" }] },
+				{ subagent_arr: [{ mode: "resume", resume: agentId, prompt: "Continue once more after the calibration change.", label: "Verify calibration reset" }] },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -256,7 +257,7 @@ test(
 			});
 			const branched = await forkedTool.execute(
 				"fork-resume-call",
-				{ subagent_arr: [{ resume: agentId, prompt: "Continue independently on the forked parent branch.", label: "Continue forked branch" }] },
+				{ subagent_arr: [{ mode: "resume", resume: agentId, prompt: "Continue independently on the forked parent branch.", label: "Continue forked branch" }] },
 				undefined,
 				undefined,
 				forkedCtx,
@@ -285,6 +286,7 @@ test(
 				{
 					subagent_arr: [
 						{
+							mode: "create",
 							label: "Complete valid task",
 							agent_type: "marker",
 							prompt: "Complete the valid side of the parallel call.",
@@ -292,6 +294,7 @@ test(
 							thinking: "low",
 						},
 						{
+							mode: "create",
 							label: "Reject missing model",
 							agent_type: "explore",
 							prompt: "This must not start.",
@@ -323,7 +326,7 @@ test(
 				"disabled-create",
 				{
 					subagent_arr: [
-						{ label: "Disabled agent task", agent_type: "marker", prompt: "Do not start", model: "sharp-test/model-a", thinking: "low" },
+						{ mode: "create", label: "Disabled agent task", agent_type: "marker", prompt: "Do not start", model: "sharp-test/model-a", thinking: "low" },
 					],
 				},
 				undefined,
@@ -333,7 +336,7 @@ test(
 			assert.equal(disabledCreate.details.results[0]?.error?.kind, "agent_disabled");
 			const disabledResume = await disabledTool.execute(
 				"disabled-resume",
-				{ subagent_arr: [{ resume: agentId, prompt: "Do not bypass the disabled type", label: "Reject disabled resume" }] },
+				{ subagent_arr: [{ mode: "resume", resume: agentId, prompt: "Do not bypass the disabled type", label: "Reject disabled resume" }] },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -356,7 +359,7 @@ test(
 			});
 			const outOfScope = await scopedTool.execute(
 				"out-of-scope-resume",
-				{ subagent_arr: [{ resume: agentId, prompt: "Do not bypass scoped models", label: "Reject out-of-scope resume" }] },
+				{ subagent_arr: [{ mode: "resume", resume: agentId, prompt: "Do not bypass scoped models", label: "Reject out-of-scope resume" }] },
 				undefined,
 				undefined,
 				outOfScopeCtx,
@@ -384,7 +387,7 @@ test(
 			});
 			const resumedWithChangedModelPoolEntry = await modelPoolTool.execute(
 				"changed-model-pool-resume",
-				{ subagent_arr: [{ resume: agentId, prompt: "Continue with the immutable original thinking snapshot.", label: "Verify immutable thinking" }] },
+				{ subagent_arr: [{ mode: "resume", resume: agentId, prompt: "Continue with the immutable original thinking snapshot.", label: "Verify immutable thinking" }] },
 				undefined,
 				undefined,
 				reopenedCtx,
@@ -417,6 +420,7 @@ test(
 				"empty-model-pool-main-fallback",
 				{
 					subagent_arr: [{
+						mode: "create",
 						label: "Execute main fallback",
 						agent_type: "marker",
 						prompt: "Execute the exact main Agent fallback combination.",
@@ -434,6 +438,7 @@ test(
 				"empty-model-pool-reject-different-thinking",
 				{
 					subagent_arr: [{
+						mode: "create",
 						label: "Reject different thinking",
 						agent_type: "marker",
 						prompt: "This combination must not execute.",
@@ -453,6 +458,7 @@ test(
 				{
 					subagent_arr: [
 						{
+							mode: "create",
 							label: "Create alongside resume",
 							agent_type: "marker",
 							prompt: "Run as the new side of a mixed create and resume batch.",
@@ -460,6 +466,7 @@ test(
 							thinking: "low",
 						},
 						{
+							mode: "resume",
 							label: "Resume alongside create",
 							resume: agentId,
 							prompt: "Continue as the resume side of a mixed create and resume batch.",

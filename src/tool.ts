@@ -40,27 +40,29 @@ import type {
 
 const CreateTaskItem = Type.Object(
 	{
-		label: Type.Optional(Type.String({
+		mode: Type.Literal("create"),
+		label: Type.String({
 			description: "Required concise task title in the user's language; not a model, thinking level, agent_type, or model-pool combination label",
 			minLength: 1,
 			maxLength: 80,
-		})),
-		agent_type: Type.Optional(Type.String({ description: "Required exact enabled agent type. No implicit fallback." })),
-		prompt: Type.Optional(Type.String({ description: "Required self-contained delegated task" })),
-		model: Type.Optional(Type.String({ description: "Required exact provider/modelId from the injected catalog" })),
-		thinking: Type.Optional(StringEnum(THINKING_LEVELS, { description: "Required explicit reasoning level" })),
+		}),
+		agent_type: Type.String({ description: "Required exact enabled agent type. No implicit fallback." }),
+		prompt: Type.String({ description: "Required self-contained delegated task" }),
+		model: Type.String({ description: "Required exact provider/modelId from the injected catalog" }),
+		thinking: StringEnum(THINKING_LEVELS, { description: "Required explicit reasoning level" }),
 	},
 	{ additionalProperties: false },
 );
 
 const ResumeTaskItem = Type.Object(
 	{
-		label: Type.Optional(Type.String({
+		mode: Type.Literal("resume"),
+		label: Type.String({
 			description: "Required for resume: a new concise title for this run, generated from the current task in the user's language; trimmed length must be 1-80 characters",
 			minLength: 1,
-		})),
-		resume: Type.Optional(Type.String({ description: "Required existing agent ID visible in this parent branch" })),
-		prompt: Type.Optional(Type.String({ description: "Required new instructions for this resume run; agent_type, model, and thinking are inherited from the existing agent" })),
+		}),
+		resume: Type.String({ description: "Required existing agent ID visible in this parent branch" }),
+		prompt: Type.String({ description: "Required new instructions for this resume run; agent_type, model, and thinking are inherited from the existing agent" }),
 	},
 	{ additionalProperties: false },
 );
@@ -93,29 +95,67 @@ interface PreparedTask {
 	request: ExecutionRequest;
 }
 
-const EMPTY_STRING_TASK_FIELDS = ["label", "prompt", "agent_type", "model", "thinking", "resume"] as const;
-const CREATE_SHAPE = "{ label, agent_type, prompt, model, thinking }";
+const CREATE_FIELDS = ["mode", "label", "agent_type", "prompt", "model", "thinking"] as const;
+const RESUME_FIELDS = ["mode", "label", "resume", "prompt"] as const;
+const CREATE_SHAPE = "{ mode: create, label, agent_type, prompt, model, thinking }";
 const CREATE_SHAPE_HINT = `Use the complete create shape ${CREATE_SHAPE} and omit resume.`;
-const RESUME_OR_CREATE_HINT = `Resume with the real agent_id returned by an earlier visible run, or remove resume and provide ${CREATE_SHAPE}; never invent an ID.`;
+const RESUME_OR_CREATE_HINT = `Resume with the real agent_id returned by an earlier visible run, or use mode=create with ${CREATE_SHAPE}; never invent an ID.`;
 
-/** Removes only exact empty strings before schema validation selects the create or resume branch. */
+/** Applies the selected task whitelist and removes empty or non-string allowed fields before Pi coercion. */
 export function prepareAgentArguments(args: unknown): AgentToolInput {
 	if (!args || typeof args !== "object" || Array.isArray(args)) return args as AgentToolInput;
 	const input = args as Record<string, unknown>;
 	if (!Array.isArray(input.subagent_arr)) return input as unknown as AgentToolInput;
 	const subagent_arr = input.subagent_arr.map((task) => {
 		if (!task || typeof task !== "object" || Array.isArray(task)) return task;
-		const prepared = { ...(task as Record<string, unknown>) };
-		for (const field of EMPTY_STRING_TASK_FIELDS) {
-			if (prepared[field] === "") delete prepared[field];
+		const source = task as Record<string, unknown>;
+		if (source.mode !== "create" && source.mode !== "resume") return task;
+		const fields = source.mode === "resume" ? RESUME_FIELDS : CREATE_FIELDS;
+		const prepared: Record<string, unknown> = {};
+		for (const field of fields) {
+			if (!Object.hasOwn(source, field)) continue;
+			const value = source[field];
+			if (field === "mode") {
+				prepared[field] = value;
+				continue;
+			}
+			// Pi coerces null and scalar values to strings; omit every non-string so required-field validation rejects it.
+			if (typeof value !== "string" || value === "") continue;
+			prepared[field] = value;
 		}
 		return prepared;
 	});
 	return { ...input, subagent_arr } as unknown as AgentToolInput;
 }
 
+function validateRawTaskStructure(args: unknown): string | undefined {
+	if (!args || typeof args !== "object" || Array.isArray(args)) {
+		return "subagent_arr must be an array of task objects";
+	}
+	const subagentArr = (args as Record<string, unknown>).subagent_arr;
+	if (!Array.isArray(subagentArr)) return "subagent_arr must be an array of task objects";
+	for (const [index, task] of subagentArr.entries()) {
+		if (!task || typeof task !== "object" || Array.isArray(task)) {
+			return `Task at index ${index} must be an object with mode=create or mode=resume`;
+		}
+		const source = task as Record<string, unknown>;
+		if (source.mode !== "create" && source.mode !== "resume") {
+			return `Task mode at index ${index} is required and must be exactly "create" or "resume"`;
+		}
+		const fields = source.mode === "resume" ? RESUME_FIELDS : CREATE_FIELDS;
+		for (const field of fields) {
+			if (field === "mode") continue;
+			const value = source[field];
+			if (value !== undefined && typeof value !== "string") {
+				return `Task at index ${index} field "${field}" must be a string`;
+			}
+		}
+	}
+	return undefined;
+}
+
 function isResumeTask(task: TaskInput): task is ResumeTaskInput {
-	return "resume" in task;
+	return task.mode === "resume";
 }
 
 function taskMode(tasks: TaskInput[]): AgentToolMode {
@@ -296,27 +336,44 @@ function makeResult(
 	};
 }
 
+function invalidRequestResult(message: string): AgentToolResult<AgentToolDetails> {
+	return makeResult("create", [createFailureRun(
+		{
+			kind: "create",
+			label: "invalid-request",
+			agentType: "unknown",
+			model: "unknown",
+			thinking: "off",
+			prompt: "",
+		},
+		"invalid_request",
+		message,
+	)], true);
+}
+
 export function createAgentTool(runtime: AgentToolRuntime) {
 	return defineTool<typeof AgentParams, AgentToolDetails, AgentRendererState>({
 		name: "Agent",
 		label: "Agent",
 		description:
 			"Use only the required subagent_arr array, including for one task. " +
-			"Create items require only label, agent_type, prompt, model, and thinking; resume items require only label, resume, and prompt and inherit the existing agent configuration. " +
+			"Every item requires mode=create or mode=resume. Create items require only mode, label, agent_type, prompt, model, and thinking; resume items require only mode, label, resume, and prompt and inherit the existing agent configuration. " +
 			"For create, omit resume and never invent an ID; for resume, use the real agent_id returned by an earlier visible run. " +
-			"\nMinimal create: {\"subagent_arr\":[{\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"prompt\":\"只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\"}]}\n" +
-			"Minimal resume: {\"subagent_arr\":[{\"label\":\"修复登录接口类型错误\",\"resume\":\"<从上一次成功结果复制的真实 agent_id>\",\"prompt\":\"根据最新类型错误继续修复登录接口。\"}]}\n" +
+			"\nMinimal create: {\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"prompt\":\"只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\"}]}\n" +
+			"Minimal resume: {\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<从上一次成功结果复制的真实 agent_id>\",\"prompt\":\"根据最新类型错误继续修复登录接口。\"}]}\n" +
 			"Every new task and resume run requires a concise task-specific label in the user's language; labels are titles, not model-pool combination identifiers. " +
 			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
 			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
-		promptSnippet: "Agent accepts only subagent_arr: create={label,agent_type,prompt,model,thinking}; resume={label,resume,prompt} with a real agent_id, never an invented ID",
+		promptSnippet: "Agent accepts only subagent_arr: create={mode:create,label,agent_type,prompt,model,thinking}; resume={mode:resume,label,resume,prompt} with a real agent_id, never an invented ID",
 		parameters: AgentParams,
 		executionMode: "parallel",
 		prepareArguments: prepareAgentArguments,
 
 		async execute(_toolCallId, rawParams, signal, onUpdate, ctx) {
+			const structureError = validateRawTaskStructure(rawParams);
+			if (structureError) return invalidRequestResult(structureError);
 			const params = prepareAgentArguments(rawParams);
-			const tasks: TaskInput[] = params.subagent_arr ?? [];
+			const tasks = params.subagent_arr;
 			const mode = taskMode(tasks);
 			if (process.env[SUBAGENT_ENV] === "1") {
 				const results = tasks.map((task) =>
@@ -378,19 +435,7 @@ async function executeBatch(
 ): Promise<AgentToolResult<AgentToolDetails>> {
 	const mode = taskMode(tasks);
 	if (tasks.length === 0) {
-		const message = `Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`;
-		return makeResult(mode, [createFailureRun(
-			{
-				kind: "create",
-				label: "invalid-request",
-				agentType: "unknown",
-				model: "unknown",
-				thinking: "off",
-				prompt: "",
-			},
-			"invalid_request",
-			message,
-		)], true);
+		return invalidRequestResult(`Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`);
 	}
 
 	const shapeErrors = validateTaskShapes(tasks, config);

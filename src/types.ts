@@ -218,6 +218,7 @@ export interface MainAgentFallbackCatalogEntry extends ModelRuntimeEntry {
 export type CatalogEntry = ConfiguredCatalogEntry | MainAgentFallbackCatalogEntry;
 
 export interface NewTaskInput {
+	mode: "create";
 	label: string;
 	agent_type: string;
 	prompt: string;
@@ -226,6 +227,7 @@ export interface NewTaskInput {
 }
 
 export interface ResumeTaskInput {
+	mode: "resume";
 	label: string;
 	resume: string;
 	prompt: string;

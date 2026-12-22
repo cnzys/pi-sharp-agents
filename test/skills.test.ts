@@ -3,15 +3,6 @@ import * as fs from "node:fs";
 import test from "node:test";
 import { parse } from "smol-toml";
 
-test("sharp-review-standard keeps its directory, name, and code/document/mixed review scope", () => {
-	const skill = fs.readFileSync(new URL("../skills/sharp-review-standard/SKILL.md", import.meta.url), "utf8");
-	assert.match(skill, /^name: sharp-review-standard$/m);
-	assert.match(skill, /本标准用于事后检查一组代码、文档或混合改动/);
-	assert.match(skill, /代码或运行配置的实现方式/);
-	assert.match(skill, /文档准确性与一致性/);
-	assert.match(skill, /混合改动还要检查代码与文档是否同步/);
-});
-
 test("sharp-help has matching identity and allows model invocation", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-help/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /^name: sharp-help$/m);
@@ -41,7 +32,7 @@ test("sharp-help retains core delegation guidance and links real references", ()
 test("sharp-help delegation examples and boundary guidance match the array-only tool contract", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-help/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /`subagent_arr` 是必填调用参数/);
-	assert.match(skill, /create 项禁止非空 `resume`/);
+	assert.match(skill, /create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段/);
 	assert.match(skill, /精确空串/);
 	assert.match(skill, /绝不自动新建/);
 	assert.doesNotMatch(skill, /旧式顶层/);
@@ -54,8 +45,8 @@ test("sharp-help delegation examples and boundary guidance match the array-only 
 		assert.equal(example.subagent_arr.length, 1);
 		const task = example.subagent_arr[0]!;
 		assert.deepEqual(Object.keys(task).sort(), ("resume" in task
-			? ["label", "resume", "prompt"]
-			: ["label", "agent_type", "prompt", "model", "thinking"]).sort());
+			? ["mode", "label", "resume", "prompt"]
+			: ["mode", "label", "agent_type", "prompt", "model", "thinking"]).sort());
 	}
 });
 

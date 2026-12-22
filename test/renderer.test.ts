@@ -319,7 +319,7 @@ test("single-item agent call titles use the task count and accent theme color", 
 		bold: (text: string) => text,
 	} as unknown as Theme;
 	const rendered = renderAgentCall({
-		subagent_arr: [{ resume: "agent-id", label: "继续修复认证问题", prompt: "continue" }],
+		subagent_arr: [{ mode: "resume", resume: "agent-id", label: "继续修复认证问题", prompt: "continue" }],
 	}, theme).render(80).join("\n");
 	assert.equal(rendered.trimEnd(), "[accent]Agent 1 task");
 });
@@ -394,8 +394,8 @@ test("parallel results keep one tree row per subagent at narrow widths", () => {
 test("mixed create and resume batches retain the task-count title and ordered result tree", () => {
 	const callTheme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
 	const call = renderAgentCall({ subagent_arr: [
-		{ label: "Create review", agent_type: "reviewer", prompt: "review", model: "provider/model", thinking: "low" },
-		{ label: "Resume implementation", resume: "agent-existing", prompt: "continue" },
+		{ mode: "create", label: "Create review", agent_type: "reviewer", prompt: "review", model: "provider/model", thinking: "low" },
+		{ mode: "resume", label: "Resume implementation", resume: "agent-existing", prompt: "continue" },
 	] }, callTheme).render(100).join("\n");
 	assert.equal(call.trimEnd(), "Agent 2 tasks");
 

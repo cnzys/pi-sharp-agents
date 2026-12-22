@@ -27,13 +27,20 @@
 3. 从下方“当前启用的 Agent”选择精确的 `agent_type`；不要调用交互式 `/scoped-agents`。
 4. 读取下方“当前可用模型（委派候选）”目录。目录已经应用 Pi 运行时可用性、scope 和模型池配置规则；不要调用交互式 `/scoped-models`。目录中的 `label` 只标识模型组合，不是任务标题。下方的“Pi 运行时基础模型目录”仅供 `sharp-write-model-pool` 配置使用，不是委派候选。
 5. `model_pool.toml` 含配置条目时，先按任务步骤的标志性能力需求筛选，再按难度筛选，从最终候选中选择精确模型组合。为每个新建任务在 `subagent_arr` 中另行提供 `label`，用高度概括任务内容的短标题，并使用与用户输入相同的语言。不要复制模型池目录中的配置 `label`，也不要用模型名、思考强度或 `agent_type` 代替任务标题。多个任务可以选择同一模型组合，只要各自标题清晰且唯一；同一 `subagent_arr` 内的任务标题不得重复。具体任务描述放在 `prompt`。
-6. 将本轮已确定的独立任务按执行依赖分组：同组任务放入同一个必填的 `subagent_arr`，只调用一次 `Agent`。组内新建项按 `label`、`agent_type`、`prompt`、`model`、`thinking` 顺序提供字段，resume 项只按 `label`、`resume`、`prompt` 顺序提供字段；两种项可以混合，也允许纯新建或纯 resume 数组。
+6. 将本轮已确定的独立任务按执行依赖分组：同组任务放入同一个必填的 `subagent_arr`，只调用一次 `Agent`。每项必须显式提供 `mode`，严格为 `"create"` 或 `"resume"`。create 项按 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking` 顺序提供完整字段；resume 项按 `mode`、`label`、`resume`、`prompt` 顺序提供完整字段。两种项可以混合，也允许纯新建或纯 resume 数组；批次保持原始任务顺序并共享一次执行。
 
 每次新建都必须显式提供 `agent_type`、精确 `provider/modelId` 和单值 `thinking`。不要省略字段、猜测模型名称或静默回退。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。
 
 ### 调用契约
 
-`Agent` 只接受必填的 `subagent_arr`，数组长度为 `1` 时也是单任务。create 项禁止非空 `resume`；没有真实现存 `agent_id` 时必须 create。严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
+`Agent` 只接受必填的 `subagent_arr`，数组长度为 `1` 时也是单任务。每个任务必须显式提供 `mode`，严格取 `"create"` 或 `"resume"`；字段名是 `mode`，不是 `running_mode`。运行时先检查 `mode` 存在且非空，再严格检查允许值，不根据 `resume` 是否存在推断模式，不 trim，也不忽略大小写。缺失、空或非法 `mode` 都会被拒绝。没有真实现存 `agent_id` 时必须使用完整 create；严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
+
+两种模式的完整形状为：
+
+- create：`{mode:"create",label,agent_type,prompt,model,thinking}`。
+- resume：`{mode:"resume",label,resume,prompt}`。
+
+`mode` 合法后，运行时按模式白名单复制到新任务数组，不修改原始输入：create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段；resume 只保留 `mode`、`label`、`resume`、`prompt`，不保留 `agent_type`、`model`、`thinking` 或未知字段。`running_mode` 不属于任何模式白名单，不能代替 `mode`。
 
 最小新建示例：
 
@@ -41,6 +48,7 @@
 {
   "subagent_arr": [
     {
+      "mode": "create",
       "label": "梳理认证模块",
       "agent_type": "explore",
       "prompt": "只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。",
@@ -57,6 +65,7 @@
 {
   "subagent_arr": [
     {
+      "mode": "resume",
       "label": "修复登录接口类型错误",
       "resume": "<从上一次成功结果复制的真实 agent_id>",
       "prompt": "根据最新类型错误继续修复登录接口。保留上一轮修改，运行受影响的类型检查，并返回本轮新增改动和验证结果。"
@@ -65,9 +74,9 @@
 }
 ```
 
-任务项的 `label`、`prompt`、`agent_type`、`model`、`thinking`、`resume` 中，精确空串 `""` 在校验和判型前视为未提供。完整 create 项即使携带 `resume: ""` 仍按 create。纯空白不归一化，沿用现有校验。非空但未知或不可见的 ID 返回 `unknown_resume`，绝不自动新建；应改为使用真实 ID 续跑，或提交完整 create。create 缺字段时，错误提示给出完整新建形状，按提示补齐字段。
+`mode` 合法后，其余允许字段中的精确空串 `""` 仍沿用兼容语义，视为未提供；`mode` 本身除外，空串会被拒绝。纯空白不归一化，其余字段沿用现有校验。按模式校验必填字段；create 缺字段时会给出包含 `mode` 的完整新建形状，按提示补齐。非空但未知或不可见的 `resume` ID 返回 `unknown_resume`，绝不自动新建；应改为使用真实 ID 续跑，或提交完整 create。
 
-每个 resume 项都必须提供根据本轮任务重新生成的 `label`，并与该项的 `resume`、`prompt` 并列。标题使用用户语言，高度概括本轮任务，不得沿用创建时或上一轮的标题；`prompt` 仍填写本轮完整指令。resume 不重新选择 agent、工具、模型或 thinking，而是沿用创建时的 agent 定义快照和执行配置。
+`label` 是本次任务的短标题，使用用户语言并高度概括本轮任务；`prompt` 是本轮完整、自包含的指令。create 还必须提供精确启用的 `agent_type`、精确 `provider/modelId` 的 `model` 和受支持的 `thinking`。resume 不重新选择 agent、工具、模型或 thinking，而是沿用创建时的 agent 定义快照和执行配置。
 
 ## 选择 agent
 
