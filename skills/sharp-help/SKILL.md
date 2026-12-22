@@ -157,4 +157,4 @@ extensions = [
 
 需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从完整运行时候选中全量重建；它不是增量追加命令。助手读取、严格校验并展示 `model-capabilities.toml`，但生成模型池时不写入 `signature_capabilities`。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。单独修改能力文件后也需要 `/reload`，无需重建模型池。
 
-所有路径、运行配置字段、子进程扩展白名单、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及四个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。
+所有路径、运行配置字段、子进程扩展白名单、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及三个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。

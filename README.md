@@ -12,7 +12,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
-- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-review-standard` 代码、文档与混合改动评审 skill、`sharp-write-model-pool` 模型池配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。
+- 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-write-model-pool` 模型池配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。
 - 子进程默认禁用第三方和自动发现的扩展，Pi 1.10.0 的四个内置扩展始终自动加载；可通过用户级 `[subagent].extensions` 白名单按需补充本地路径或包源。新建和 resume 都使用当前白名单，修改后执行 `/reload` 才会影响后续任务。
 - 自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会默认继承；模型、provider 或工具依赖扩展时，必须显式加入白名单。
 

@@ -16,14 +16,13 @@
 
 修改任务通常先由 `explore` 调查，再由 `coder` 或 `documentalist` 实现，最后由 `reviewer` 独立收尾。纯读取和调研不追加实现或评审。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
 
-## 四个随包 skill
+## 三个随包 skill
 
 Pi 启动时只公布 skill 名称、描述和路径，任务匹配时才加载正文。`disable-model-invocation: false` 表示允许模型自动选择，并不表示每次都加载；显式 `/skill:<name>` 可以强制调用。
 
 | skill | 用途 | 自动与手动调用 |
 | --- | --- | --- |
 | `sharp-log-exploration` | 只读读取、筛选和统计非格式化日志，保留关键原文、计数和时间范围；后续归因和解释交给调用方 | 允许自动加载；也可显式调用 `/skill:sharp-log-exploration` |
-| `sharp-review-standard` | 为代码、文档和混合改动的事后评审提供统一流程、问题分级与报告格式 | 允许自动加载，尤其适用于 reviewer 开始复盘时；也可显式调用 `/skill:sharp-review-standard` |
 | `sharp-write-model-pool` | 从完整运行时模型和两个辅助文件生成配置草稿，读取、严格校验并展示能力；完整组合列表通过全部校验后直接展示草稿与差异，将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认，不写入 `signature_capabilities` | 禁止自动调用，只能由用户显式执行 `/skill:sharp-write-model-pool`；写后校验成功后执行 `/reload` |
 | `sharp-help` | 提供当前扩展的委派、路由、配置、agent、skill 和命令帮助 | 允许自动加载；也可显式调用 `/skill:sharp-help`，或在命令后追加具体问题 |
 

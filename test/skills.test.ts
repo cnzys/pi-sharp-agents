@@ -63,8 +63,8 @@ test("sharp-help references cover configuration and every built-in agent and pac
 	for (const name of ["coder", "explore", "reviewer", "documentalist", "generalist"]) {
 		assert.ok(agentsAndSkills.includes("| `" + name + "` |"), name);
 	}
-	assert.match(agentsAndSkills, /## 四个随包 skill/);
-	for (const name of ["sharp-log-exploration", "sharp-review-standard", "sharp-write-model-pool", "sharp-help"]) {
+	assert.match(agentsAndSkills, /## 三个随包 skill/);
+	for (const name of ["sharp-log-exploration", "sharp-write-model-pool", "sharp-help"]) {
 		assert.ok(agentsAndSkills.includes("| `" + name + "` |"), name);
 	}
 });
