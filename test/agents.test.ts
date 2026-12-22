@@ -68,6 +68,11 @@ test("reviewer covers code, documentation, and mixed-change review responsibilit
 	assert.match(prompt, /文档改动必须审查事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差/);
 	assert.match(prompt, /混合改动还要核对代码与文档是否同步/);
 	assert.match(prompt, /各实现角色是否守住分配边界/);
+	assert.match(prompt, /Explore 的最终执行方案；你必须将方案中的用户目标、已确认决策、范围约束、任务拆分与验收标准/);
+	assert.match(prompt, /目标偏差、遗漏、越界修改、跨子任务一致性/);
+	assert.match(prompt, /明确给出“审核通过”或“审核不通过”/);
+	assert.match(prompt, /先按严重度（高 \/ 中 \/ 低），再按归属模块或负责 Worker/);
+	assert.match(prompt, /收到 resume 复审请求时，必须对照上一轮报告中的问题逐项核验是否已解决，并检查本轮修复是否引入新的缺陷/);
 	assert.ok(prompt.includes("shell：仅允许只读 git 命令——`git status`、`git diff`、`git log`、`git show`、`git blame`。禁止执行其他一切命令"));
 });
 
@@ -82,6 +87,12 @@ test("coder excludes documentation and returns mixed-task documentation work", (
 	assert.match(prompt, /混合任务中只修改调用方分配的源代码、测试或运行配置/);
 	assert.match(prompt, /新增或 resume 的文档工作应退回主 Agent 路由/);
 	assert.match(prompt, /不得纳入你的修改范围/);
+	assert.match(prompt, /你是 Worker（工作 subagent 统称）的具体类型之一 `coder`/);
+	assert.match(prompt, /按主 Agent 分配的 Explore 方案子任务独立执行/);
+	assert.match(prompt, /不越界修改其他并行 Worker 负责的文件/);
+	assert.match(prompt, /收到 resume 带来的 Reviewer 问题清单时，逐项修复归属自己负责的问题，保留仍然有效的既有改动/);
+	assert.match(prompt, /供主 Agent resume 原 Reviewer 复审/);
+	assert.match(prompt, /不擅自修改需求或替用户决策；将问题、相关证据与可选处理方向作为阻塞项返回主 Agent/);
 });
 
 test("explore excludes external research from its local read-only scope", (t) => {
@@ -89,9 +100,21 @@ test("explore excludes external research from its local read-only scope", (t) =>
 	const config = configFor(cwd, path.join(cwd, "agent"), "user");
 	const prompt = discoverAgents(config).agents.get("explore")?.systemPrompt;
 	assert.ok(prompt);
-	assert.match(prompt, /调查调用方指定的代码库、日志或本地资料/);
+	assert.match(prompt, /调查调用方指定的代码库、日志和本地资料/);
 	assert.match(prompt, /你不具备外部资料调研工具/);
 	assert.match(prompt, /不承担需要网络或其他外部工具的资料核实/);
+	assert.match(prompt, /只能读取和检索，不得修改文件、执行命令/);
+	assert.match(prompt, /遇到不明确、模糊、冲突或存在关键取舍的问题时，不要自行假设或强行替用户定案/);
+	assert.match(prompt, /明确请求主 Agent“替我询问用户”/);
+	assert.match(prompt, /用户答复会由主 Agent 在后续 resume 轮次中带回给你/);
+	assert.match(prompt, /尽可能把大任务拆成多个独立小任务供多个 Worker subagent 并行执行，但\*\*不要为了拆分而拆分\*\*/);
+	assert.match(prompt, /每个小任务尽可能独立/);
+	assert.match(prompt, /用户已确认的决策与取舍结论/);
+	assert.match(prompt, /建议 Worker 类型/);
+	assert.match(prompt, /涉及文件与职责边界/);
+	assert.match(prompt, /依赖关系与并行批次/);
+	assert.match(prompt, /交付给 Reviewer 的验收要点/);
+	assert.match(prompt, /不强行输出执行方案，也不强行发起需求追问/);
 });
 
 test("documentalist only changes assigned documents and leaves implementation work to coder", (t) => {
@@ -108,6 +131,11 @@ test("documentalist only changes assigned documents and leaves implementation wo
 	assert.match(prompt, /逐项核对事实准确性、配置、引用或依据/);
 	assert.match(prompt, /保持术语、结构和既有文档风格一致/);
 	assert.match(prompt, /检查相关文档之间是否一致/);
+	assert.match(prompt, /你是 Worker（工作 subagent 统称）的具体类型之一 `documentalist`/);
+	assert.match(prompt, /不越界修改其他并行 Worker 负责的文档或代码文件/);
+	assert.match(prompt, /收到 resume 带来的 Reviewer 问题清单时，逐项修复归属自己负责的问题，保留仍然有效的既有改动/);
+	assert.match(prompt, /供主 Agent resume 原 Reviewer 复审/);
+	assert.match(prompt, /不擅自改动需求或自行定案/);
 });
 
 test("trusted project agents override user agents, which override built-ins", (t) => {

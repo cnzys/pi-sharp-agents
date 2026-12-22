@@ -246,12 +246,29 @@ test("routing section includes model routing and mandatory delegation workflow r
 	assert.match(section, /不得承担外部资料调研/);
 	assert.match(section, /不得交给 `explore` 或由你亲自调研/);
 	assert.match(section, /不得因为任务小、修改少或看似直接而亲自探索或调研/);
-	assert.match(section, /修改任务默认按 `explore` → 专业实现 agent → `reviewer` 执行/);
-	assert.match(section, /已有信息足以确定方案时，不重复探索或调研，但仍须委派实现 agent/);
+	assert.match(section, /修改任务默认按 `explore` → `Worker` → `reviewer` → 主 Agent 交付执行报告/);
+	assert.match(section, /用户 ↔ Explore（方案\/提问澄清）→ Worker 并行或分批执行 → Reviewer 携带 Explore 方案审核/);
+	assert.match(section, /不再由你亲自制定方案替代 `explore`/);
+	assert.match(section, /不得因信息看似充分或已有局部事实而跳过 `explore`/);
+	assert.doesNotMatch(section, /已有信息足以确定方案/);
 	assert.match(section, /不得因为任务小而由你亲自修改/);
-	assert.match(section, /所有修改完成后必须委派 `reviewer` 审核/);
+	assert.match(section, /“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是新的 agent_type/);
+	assert.match(section, /`agent_type` 必须填写精确的 `coder`、`documentalist` 等已启用类型，严禁传 `agent_type="Worker"`/);
+	assert.match(section, /请求你“替我询问用户”/);
+	assert.match(section, /必须代为向用户询问（有 `ask_user_question` 工具时优先使用结构化提问），不得自行替用户做需求决策/);
+	assert.match(section, /拿到用户答复后必须 resume 原 `explore` 的 `agent_id` 把答复完整带回/);
+	assert.match(section, /直到 `explore` 给出明确的最终执行方案/);
+	assert.match(section, /尽可能将大任务拆成多个独立小任务交给多个 Worker subagent 并行执行，但不要为了拆分而拆分/);
+	assert.match(section, /每个小任务尽可能独立：职责与文件边界清晰、无共享可变状态、无同批文件冲突、无前后输出依赖/);
+	assert.match(section, /彼此独立的子任务放在同一 `subagent_arr` 并行派发；有依赖或会修改同一文件的子任务必须分批串行执行/);
+	assert.match(section, /所有修改完成并由 Worker 自检后必须委派 `reviewer` 审核/);
 	assert.match(section, /不以文件数量、任务难度或实现 agent 已自检为由省略/);
-	assert.match(section, /主 Agent 的最终验收不能替代独立评审/);
+	assert.match(section, /首次审核必须新建 `reviewer`，并在 prompt 中完整附上 Explore 的最终执行方案（含用户确认结论、任务拆分与验收标准）/);
+	assert.match(section, /主 Agent 的自检或最终验收不能替代独立评审/);
+	assert.match(section, /按问题归属 resume 之前执行修改的原 Worker/);
+	assert.match(section, /Worker 修复完成后，再 resume 原 `reviewer`，沿用其上下文并附本轮修复说明/);
+	assert.match(section, /同一批次不得重复 resume 同一个 `agent_id`/);
+	assert.match(section, /只有 Reviewer 明确给出“审核通过”结论后，你才能向用户交付任务执行报告（包含完成内容、改动摘要、验证与评审结论、遗留问题等）/);
 	assert.match(section, /同一独立任务的后续零碎探索、同角色改动和复审，必须优先 resume/);
 	assert.match(section, /必填的 `subagent_arr`/);
 	assert.match(section, /create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段/);
@@ -269,6 +286,7 @@ test("routing section includes model routing and mandatory delegation workflow r
 		assert.deepEqual(Object.keys(task).sort(), ("resume" in task
 			? ["mode", "label", "resume", "prompt"]
 			: ["mode", "label", "agent_type", "prompt", "model", "thinking"]).sort());
+		if (!("resume" in task)) assert.notEqual(task.agent_type, "Worker");
 	}
 	assert.match(section, /只有全新独立任务，或后文失败处理规则要求新建时，才新建相应 subagent/);
 	assert.match(section, /`reviewer` 发现问题时，必须 resume 原实现 agent 修复，再 resume 原 `reviewer` 复审/);
@@ -276,8 +294,10 @@ test("routing section includes model routing and mandatory delegation workflow r
 	assert.match(section, /`coder` 只负责源代码、测试和运行配置/);
 	assert.match(section, /混合任务必须拆分给 `coder` 与 `documentalist`/);
 	assert.match(section, /纯文档任务不要创建 `coder`/);
-	assert.match(section, /纯读取、检索、解释和调研请求只进行只读委派/);
-	assert.match(section, /不创建实现 agent，也不为了形式追加 `reviewer`/);
+	assert.match(section, /纯读取、检索、解释、日志统计和只读调研请求只进行只读委派/);
+	assert.match(section, /不创建 Worker 或实现 agent，也不为了形式追加 `reviewer`/);
+	assert.match(section, /在收到 `explore` 的事实结果后直接汇总、作出必要解释并回答，不创建 Worker，也不追加 `reviewer` 复核/);
+	assert.doesNotMatch(section, /拿到 `explore` 的结果后，直接根据这些事实汇总、作出必要解释并回答/);
 	assert.doesNotMatch(section, /判断是否真的需要委派/);
 	assert.doesNotMatch(section, /需要独立代码评审时/);
 	const disabled = buildRoutingSection({ ...config, scopedAgents: [] }, registry, []);

@@ -20,13 +20,19 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 
 ## 默认委派工作流
 
-修改任务默认按 `explore` → 专业实现 agent → `reviewer` 执行。主 Agent 把不确定内容的探索或调研委派给合适的 agent，确定方案后交给专业 subagent 修改；已有信息足以确定方案时不重复探索或调研。所有修改完成后必须由 `reviewer` 固定收尾，主 Agent 不能因为任务小而亲自探索、调研或修改。纯读取、检索、解释和调研请求只进行只读委派，不经过实现和评审环节。
+修改任务默认按 `explore` → `Worker` → `reviewer` → 主 Agent 交付执行报告执行，完整链路为：用户 ↔ Explore（方案/提问澄清）→ Worker 并行或分批执行 → Reviewer 携带 Explore 方案审核 →（不通过则 resume 原 Worker 修复、再 resume 原 Reviewer 复审）→ 审核通过后由主 Agent 向用户交付执行报告。
 
-`explore` 只有 `read`、`grep`、`find`、`ls`，只承接代码库、日志和本地资料探索。外部资料调研也必须委派，根据任务目的选择具备相应工具的专业 agent，没有合适专业类型时才使用 `generalist`，不得交给 `explore` 或由主 Agent 亲自调研。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
+Explore 阶段：`explore` 在修改任务中承担类似 Plan 模式的只读需求分析与方案设计，结合用户目标与项目现状产出执行方案。遇到需求不明确、模糊、冲突或关键取舍时，`explore` 把问题清单作为本轮结果返回并请求“替我询问用户”；主 Agent 代为向用户询问（有 `ask_user_question` 工具时优先使用结构化提问），不自行替用户做需求决策，拿到答复后 resume 原 `explore`（提供本轮新 `label`、真实 `resume` 即原 `agent_id` 和含用户答复的自包含 `prompt`），可多轮反复直到形成明确的最终执行方案。问题清单与执行方案都不是给用户的最终答复：前者供主 Agent 代 Explore 向用户询问，后者用于派发 Worker。主 Agent 不亲自制定方案替代 `explore`，不得因任务小或信息看似充分而跳过 `explore` 或亲自修改。
 
-`SKILL.md`、`.doc/` 下的 Markdown 文档、`README.md`，以及其他以文档内容为交付物的撰写、修改、重构或审校任务，都必须委派 `documentalist`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。`coder` 只负责源代码、测试和运行配置；混合任务拆分给 `coder` 与 `documentalist`，纯文档任务不创建 `coder`。只读文档审校仍使用 `documentalist`，但没有文件修改时不追加实现或评审环节。
+Worker 阶段：“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`，调用 `Agent` 工具时 `agent_type` 必须填写精确的 `coder`、`documentalist` 等已启用类型（严禁传 `agent_type="Worker"`）。Explore 设计方案与主 Agent 派发 Worker 时，都尽可能把大任务拆成多个独立小任务交给多个 Worker 并行执行，但不要为了拆分而拆分：子任务须职责与文件边界清晰、无共享可变状态、无同批文件冲突、无前后输出依赖。彼此独立的子任务放在同一 `subagent_arr` 并行派发；有依赖或会修改同一文件的子任务分批串行执行。
 
-同一独立任务的后续零碎探索、同角色改动和复审，优先 resume 对应的原 subagent，以保留独立上下文；全新独立任务才新建相应 subagent。`reviewer` 发现问题后，主 Agent resume 原实现 agent 修复，再 resume 原 `reviewer` 复审。resume 不可用或必须更换配置时，按失败处理规则新建并传递旧任务的 handoff。
+Reviewer 与交付阶段：所有修改完成并由 Worker 自检后必须委派 `reviewer` 固定收尾审核。首次审核新建 `reviewer`，prompt 必须完整附上 Explore 的最终执行方案（含用户目标、确认决策、范围约束、任务拆分与验收标准）以及本次改动范围与已有验证结果；Reviewer 以方案目标、确认决策、范围和验收标准为核心审查依据。`reviewer` 不通过或列出待修复问题时，主 Agent 按问题归属 resume 原 Worker（附具体问题、方案要求与验收标准，让其修复并重新自检），再 resume 原 `reviewer`（附修复说明与新验证结果）复审；多个互不冲突的原 Worker 可同批 resume，但同批不得重复 resume 同一 `agent_id`。只有 Reviewer 明确给出“审核通过”结论后，主 Agent 才向用户交付任务执行报告（包含完成内容、改动摘要、验证与评审结论、遗留问题等）。主 Agent 不亲自修复，也不另建 agent 取代仍可 resume 的原 Worker 或原 `reviewer`。
+
+纯读取、检索、解释、日志统计和只读调研请求只进行只读委派并由主 Agent 汇总回答，不创建 Worker 或实现 agent，也不追加 `reviewer`；`explore` 对纯事实检索、代码定位和日志任务直接返回可核验事实，不强行输出执行方案或发起需求追问。`explore` 只有 `read`、`grep`、`find`、`ls`，承接代码库、日志和本地资料探索及修改任务的需求分析与方案设计。外部资料调研也必须委派，根据任务目的选择具备相应工具的专业 agent，没有合适专业类型时才使用 `generalist`，不得交给 `explore` 或由主 Agent 亲自调研；修改任务涉及外部资料时，额外调研不能取代 `explore` 的需求与方案职责。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
+
+`SKILL.md`、`.doc/` 下的 Markdown 文档、`README.md`，以及其他以文档内容为交付物的撰写、修改、重构或审校任务，都必须委派 `documentalist`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。`coder` 只负责源代码、测试和运行配置；混合任务拆分给 `coder` 与 `documentalist`，纯文档任务不创建 `coder`。只读文档审校仍使用 `documentalist`，但没有文件修改时不进入修改和评审环节。
+
+同一独立任务的后续零碎探索、同角色改动和复审，优先 resume 对应的原 subagent，以保留独立上下文；全新独立任务或失败处理规则要求新建时才新建相应 subagent。resume 不可用或必须更换配置时，按失败处理规则新建并传递旧任务的 handoff。
 
 同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。不要按角色或模型组合拆成多次单任务调用；存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，按依赖顺序分次调用。
 
@@ -184,11 +190,11 @@ extensions = [
 ```markdown
 ---
 name: explore
-description: 只读探索项目结构并返回压缩后的调查结果
+description: 只读分析需求与项目现状、向用户澄清需求并设计可并行执行的方案，也承担代码库、日志和本地资料的只读事实检索
 tools: read, grep, find, ls
 ---
 
-你是项目探索 agent。只读调查指定范围，返回相关文件、关键符号、调用关系和未解决问题。
+你是只读探索与方案设计 subagent，在修改类任务中承担类似 Plan 模式的需求分析与方案设计职责，只读调查指定范围并返回事实、澄清问题或最终执行方案。
 ```
 
 `name`、`description` 和正文必填，`tools` 可选。省略 `tools` 表示使用子进程默认工具。`model`、`thinking` 和 `thinkingLevel` 不会生效；模型和推理强度只能来自 `Agent` 调用。

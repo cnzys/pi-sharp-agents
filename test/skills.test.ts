@@ -198,6 +198,47 @@ test("sharp-write-model-pool direct-overwrite contract stays synchronized across
 	}
 });
 
+test("user workflow documents stay consistent on Explore, Worker and Reviewer handoffs", () => {
+	const documents = [
+		["SKILL.md", "../skills/sharp-help/SKILL.md"],
+		["agents-and-skills.md", "../skills/sharp-help/references/agents-and-skills.md"],
+		["README.md", "../README.md"],
+		["design.md", "../.doc/design.md"],
+	] as const;
+
+	for (const [name, path] of documents) {
+		const document = fs.readFileSync(new URL(path, import.meta.url), "utf8");
+		assert.match(document, /替我询问用户/, `${name}: Explore asks main Agent to ask the user`);
+		assert.match(
+			document,
+			/主(?: Agent|模型)[^\n。]*(?:代 Explore 向用户询问|代为向用户询问)[^\n。]*resume 原 `explore`/,
+			`${name}: main Agent asks on Explore's behalf and resumes original Explore`,
+		);
+		assert.match(
+			document,
+			/首次[^\n。]*reviewer[^\n。]*(?:附上|附)[^\n。]*Explore [^\n。]*方案/,
+			`${name}: first Reviewer receives the Explore plan`,
+		);
+		assert.match(
+			document,
+			/resume 原 Worker[^\n。]*再 resume 原 `?reviewer`?[^\n。]*复审/,
+			`${name}: resume original Worker then original Reviewer`,
+		);
+		assert.match(document, /审核通过后[^\n。]*交付[^\n。]*执行报告/, `${name}: deliver report only after approval`);
+
+		assert.doesNotMatch(document, /代用户询问|代问用户/, name);
+		const workerTypeClaims = document.matchAll(
+			/["'`]?agent_type["'`]?\s*(?:[:=]|为|是|填写为?)\s*["'`]?Worker\b/g,
+		);
+		for (const claim of workerTypeClaims) {
+			const claimIndex = claim.index ?? 0;
+			const lineStart = document.lastIndexOf("\n", claimIndex) + 1;
+			const beforeClaim = document.slice(lineStart, claimIndex);
+			assert.match(beforeClaim, /严禁|不得|禁止|不要|不能/, `${name}: Worker agent_type mention must be a prohibition`);
+		}
+	}
+});
+
 test("model-capabilities example parses with the project TOML parser and has exact capabilities", () => {
 	const example = parse(
 		fs.readFileSync(new URL("../examples/model-capabilities.toml", import.meta.url), "utf8"),
