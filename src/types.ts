@@ -59,7 +59,7 @@ export type TaskDifficulty = "L0" | "L1" | "L2" | "L3";
 export interface ModelPoolEntry {
 	model: string;
 	thinking: ThinkingLevel;
-	difficulty: TaskDifficulty;
+	difficulty: TaskDifficulty[];
 	label: string;
 	signatureCapabilities: string[];
 	modalities: string[];

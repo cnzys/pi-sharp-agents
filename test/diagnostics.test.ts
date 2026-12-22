@@ -11,7 +11,7 @@ function model(provider: string, id: string, input = ["text"]): Model<Api> {
 
 function modelPoolEntry(modelId: string, thinking: ModelPoolEntry["thinking"]): ModelPoolEntry {
 	return {
-		model: modelId, thinking, difficulty: "L1", label: `${modelId.slice(modelId.indexOf("/") + 1)}-${thinking}`,
+		model: modelId, thinking, difficulty: ["L1"], label: `${modelId.slice(modelId.indexOf("/") + 1)}-${thinking}`,
 		modalities: ["text"], signatureCapabilities: [],
 	};
 }

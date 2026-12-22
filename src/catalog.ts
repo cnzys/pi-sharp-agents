@@ -137,7 +137,7 @@ export function formatCatalogLine(entry: CatalogEntry): string {
 		`source=${entry.source}`,
 	];
 	if (entry.source === "configured") {
-		fields.push(`difficulty=${inline(entry.info.difficulty)}`);
+		fields.push(`difficulty=${entry.info.difficulty.map(inline).join(",")}`);
 	}
 	fields.push(
 		`label=${inline(info.label)}`,

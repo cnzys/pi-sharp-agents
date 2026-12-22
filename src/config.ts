@@ -236,6 +236,30 @@ function stringArray(table: Record<string, unknown>, key: string, fallback: stri
 	return [...value] as string[];
 }
 
+function parseTaskDifficulties(value: unknown, modelKey: string, filePath: string): TaskDifficulty[] {
+	const fieldPath = `${filePath}: models."${modelKey}".difficulty`;
+	if (!Array.isArray(value) || value.length === 0) {
+		throw new Error(`${fieldPath} is required and must be a non-empty array of task difficulties`);
+	}
+	const difficulties: TaskDifficulty[] = [];
+	const seen = new Set<TaskDifficulty>();
+	for (const item of value) {
+		if (typeof item !== "string") {
+			throw new Error(`${fieldPath} must contain only strings`);
+		}
+		if (!TASK_DIFFICULTIES.includes(item as TaskDifficulty)) {
+			throw new Error(`${fieldPath} must contain only exact task difficulties ${TASK_DIFFICULTIES.join(", ")}`);
+		}
+		const difficulty = item as TaskDifficulty;
+		if (seen.has(difficulty)) {
+			throw new Error(`${fieldPath} must not contain duplicate task difficulties`);
+		}
+		seen.add(difficulty);
+		difficulties.push(difficulty);
+	}
+	return difficulties;
+}
+
 function parseModelPoolFile(filePath: string): Record<string, ModelPoolEntry> {
 	const table = readToml(filePath);
 	if (!table) return {};
@@ -264,10 +288,7 @@ function parseModelPoolFile(filePath: string): Record<string, ModelPoolEntry> {
 		if (!THINKING_LEVELS.includes(thinking as ThinkingLevel)) {
 			throw new Error(`${filePath}: models."${label}".thinking must be one of ${THINKING_LEVELS.join(", ")}`);
 		}
-		const difficulty = requireNonEmptyString(rawEntry, "difficulty", label, filePath);
-		if (!TASK_DIFFICULTIES.includes(difficulty as TaskDifficulty)) {
-			throw new Error(`${filePath}: models."${label}".difficulty must be one of ${TASK_DIFFICULTIES.join(", ")}`);
-		}
+		const difficulty = parseTaskDifficulties(rawEntry.difficulty, label, filePath);
 		const entryLabel = requireNonEmptyString(rawEntry, "label", label, filePath);
 		const expectedLabel = modelPoolLabel(model, thinking as ThinkingLevel);
 		if (label !== entryLabel || label !== expectedLabel) {
@@ -276,7 +297,7 @@ function parseModelPoolFile(filePath: string): Record<string, ModelPoolEntry> {
 		models[label] = {
 			model,
 			thinking: thinking as ThinkingLevel,
-			difficulty: difficulty as TaskDifficulty,
+			difficulty,
 			label,
 			signatureCapabilities: stringArray(rawEntry, "signature_capabilities", [], label, filePath),
 			modalities: stringArray(rawEntry, "modalities", ["text"], label, filePath),

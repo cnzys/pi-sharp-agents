@@ -8,7 +8,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 禁止 subagent 继续委派：子进程代码会排除委派工具，系统提示明确禁止，`Agent` 工具执行层也会拒绝嵌套调用。该限制不是操作系统沙箱，无法阻止拥有 shell 的 agent 主动启动独立 Pi 进程。
 - 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果，并沿用创建时的 agent、模型和 thinking 配置。
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
-- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。模型池配置含任何条目时，把已配置的精确 `model + thinking` 组合作为新建委派候选；模型池配置为空时，只允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示难度和标志性能力。
+- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。模型池配置含任何条目时，把已配置的精确 `model + thinking` 组合作为新建委派候选；模型池配置为空时，只允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示难度数组和标志性能力；难度数组按配置顺序显示为 `difficulty=L1,L2`，单元素显示为 `difficulty=L1`。
 - 为每个 agent 保存不可变的提示词、工具、模型和推理强度快照。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
@@ -169,9 +169,9 @@ extensions = [
 
 `model-capabilities.toml` 同样只由 `sharp-write-model-pool` 读取，扩展运行时不会直接读取它或据此自动路由。它使用 `[models."kimi-coding/k3.1-pro"]` 这样的完整 `provider/modelId` 表键，每个条目必须包含 `signature_capabilities` 字符串数组，且不能含其他字段。匹配不经过 label、简写或 thinking，同一模型的所有 thinking 条目继承同一数组；文件不存在、模型无条目或数组为空都表示生成模型池时能力为 `[]`。数组项必须非空、已经 trim 且不含换行或 NUL，空数组合法；非法 TOML、未知字段、非完整模型表键、类型或字符串校验失败都会阻止 skill 写入模型池。配置助手展示的完整运行时候选列表会逐项列出从该文件得到的能力（包括 `[]`）并标明来源，生成模型池时自动预填，不再接受每次手动输入能力。该文件只能由用户手动维护，全量重建不会改写它，示例见 `examples/model-capabilities.toml`。
 
-`model_pool.toml` 不设置顶层 `version` 字段。每个表是一组独立配置，例如 `[models."k3.1-pro-high"]`。必填字段为 `model`、`thinking`、`difficulty`、`label`；`signature_capabilities` 默认 `[]`，`modalities` 默认 `["text"]`。表键与 label 都等于“完整 model 去掉首个 provider/ 前缀后的 modelId + `-` + thinking”。同一模型可以有多个强度，但同一 `model + thinking` 和 label 必须唯一。通过 `sharp-write-model-pool` 生成时，modalities 取自 Pi 运行时完整输入模态，signature_capabilities 只从 `model-capabilities.toml` 按完整模型预填。完整示例见 `examples/model_pool.toml`。
+`model_pool.toml` 不设置顶层 `version` 字段。每个表是一组独立配置，例如 `[models."k3.1-pro-high"]`。必填字段为 `model`、`thinking`、`difficulty`、`label`；`signature_capabilities` 默认 `[]`，`modalities` 默认 `["text"]`。`difficulty` 必须是非空字符串数组，例如 `difficulty = ["L1", "L2"]`；每个元素只接受精确大写 `L0`、`L1`、`L2`、`L3`，不允许空数组、重复项、空白或大小写变体。旧标量写法 `difficulty = "L1"` 不再有效。表键与 label 都等于“完整 model 去掉首个 provider/ 前缀后的 modelId + `-` + thinking”。同一模型可以有多个强度，但同一 `model + thinking` 和 label 必须唯一。通过 `sharp-write-model-pool` 生成时，modalities 取自 Pi 运行时完整输入模态，signature_capabilities 只从 `model-capabilities.toml` 按完整模型预填。完整示例见 `examples/model_pool.toml`。
 
-难度 `L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务;`L1` 是低风险、规则明确的工程任务;`L2` 需要较强推理、综合分析或架构判断;`L3` 是极高难度或风险。普通路由优先同难度,再向更高难度兜底。`signature_capabilities` 只填图片识别等确有区分度的标记，不把普通任务类型当作通用能力清单，无标记时用 `[]`。任务有标志性能力需求时优先匹配能力，允许高难度组合下沉承接低难度任务(例如 `difficulty=L2` 且含"图片识别"的 `k3.1-pro-high` 可承接 `L0`/`L1` 图片任务),但低难度组合不能凭标记越级承接高难度任务,也不能绕过 scope、模态或运行时强度等硬限制。
+`difficulty` 数组声明组合可承接的精确任务难度，不表示连续范围；例如 `["L0", "L3"]` 只声明 `L0` 和 `L3`，不包含 `L1`、`L2`。数组顺序只保留在目录展示中，不表示优先级，也不影响路由。`L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务；`L1` 是低风险、规则明确的工程任务；`L2` 需要较强推理、综合分析或架构判断；`L3` 是极高难度或风险。普通路由先选择难度数组包含任务难度的组合；没有完全匹配时，可从声明了更高难度的组合兜底，并优先最接近任务难度的更高等级。只声明更低难度的组合不能承接更高难度任务。`signature_capabilities` 只填图片识别等确有区分度的标记，不把普通任务类型当作通用能力清单，无标记时用 `[]`。任务有标志性能力需求时优先匹配能力，允许声明更高难度的组合下沉承接低难度任务（例如 `difficulty=L2,L3` 且含“图片识别”的 `k3.1-pro-high` 可承接 `L0`/`L1` 图片任务），但只含较低难度的组合不能凭标记越级承接高难度任务，也不能绕过 scope、模态或运行时强度等硬限制。
 
 `billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 不是当前结构的有效字段，出现时会明确报错。无法读取、非法 TOML 或结构校验失败都会使整份配置原子失败，需要用户或开发者手动修正。配置错误时，扩展仍注入完整运行时目录供配置助手查看和用户修正，但不提供任何可执行委派候选。
 

@@ -17,11 +17,11 @@ disable-model-invocation: true
 每行一个完整目标组合，字段用空格分隔，不使用 `|`：
 
 ```text
-step-5 high L2
+step-5 high L1,L2
 k3.1-pro high L2
 ```
 
-三列依次是模型简写、单值思考强度和单值任务难度，不接受第四列或手动能力列表。模型简写是从完整 `provider/modelId` 中仅去掉首个 `provider/` 前缀后得到的 modelId，例如 `stepfun-plan/step-5` 的简写是 `step-5`，`kimi-coding/k3.1-pro` 的简写是 `k3.1-pro`；modelId 内其余的斜杠、大小写、点和连字符都要保留。
+三列依次是模型简写、单值思考强度和逗号分隔的一个或多个任务难度，不接受第四列或手动能力列表。第三列使用 `L1,L2` 这样的形式，逗号两侧不加空格；写盘时转换为 TOML 数组，例如 `difficulty = ["L1", "L2"]`。TOML 旧标量写法 `difficulty = "L1"` 不再有效。模型简写是从完整 `provider/modelId` 中仅去掉首个 `provider/` 前缀后得到的 modelId，例如 `stepfun-plan/step-5` 的简写是 `step-5`，`kimi-coding/k3.1-pro` 的简写是 `k3.1-pro`；modelId 内其余的斜杠、大小写、点和连字符都要保留。
 
 输入必须覆盖拟保留的全部组合；不要根据旧文件自动补写用户未确认的难度。每个组合的 `signature_capabilities` 只从 `model-capabilities.toml` 按完整 `provider/modelId` 精确读取，不能由用户在目标组合中临时填写，也不能从旧 `model_pool.toml` 继承。需要调整能力时，让用户先手动修改该文件，再重新调用本 skill。
 
@@ -66,10 +66,11 @@ k3.1-pro high L2
 
 逐项检查，任何失败都停止并说明具体组合与字段：
 
-- 输入必须恰好有三列。收到第四列、逗号能力列表或其他手动能力输入时停止，说明能力只能在 `model-capabilities.toml` 中维护；不得把额外文本解释成能力。
+- 输入必须恰好有三列。收到第四列、第三列中的非法格式或其他手动能力输入时停止，说明能力只能在 `model-capabilities.toml` 中维护；不得把额外文本解释成能力。
 - 将输入的模型简写与应用排除规则后的候选 modelId 做精确匹配，再转换为完整 `provider/modelId`。简写必须唯一匹配一个候选；无匹配或匹配多个候选时都停止并说明具体输入，不得猜测或默认选择。仅存在于完整运行时目录但被排除的模型也不能接受。
 - `thinking` 是单值，且属于该模型的 `thinking_supported`。不得假定 `off`、`xhigh` 或 `max` 一定支持。
-- `difficulty` 单值只能是 `L0`、`L1`、`L2`、`L3`。`L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务；`L1` 是低风险、规则明确的工程任务；`L2` 需要较强推理、综合分析或架构判断；`L3` 是极高难度或风险。难度描述任务，不等于思考强度。
+- 第三列必须解析为非空难度数组。只接受精确大写 `L0`、`L1`、`L2`、`L3`，逗号两侧不加空格；拒绝空列、空元素、重复项、空白、大小写变体和未知等级；生成 TOML 时不得写为标量。`L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务；`L1` 是低风险、规则明确的工程任务；`L2` 需要较强推理、综合分析或架构判断；`L3` 是极高难度或风险。难度描述任务，不等于思考强度。
+- 难度数组声明精确等级，不表示连续范围；`L0,L3` 只声明 `L0` 和 `L3`。保留用户输入顺序用于目录展示，但顺序不表示优先级，也不影响路由。
 - 同一文件内规范化 `model + thinking` 必须唯一；同一基础模型可以有多个思考强度。`label` 全文件唯一。
 - 派生规则：从完整 `model` 仅去掉首个 `provider/` 前缀，得到 modelId，再拼接 `-` 和 `thinking`。表键与 `label` 必须等于该派生值。禁止从表键反向拆分模型或强度。
 - 不同 provider 若派生 label 冲突，明确报错，由用户调整目标组合；不得静默改名或覆盖。
@@ -84,7 +85,7 @@ k3.1-pro high L2
 | --- | --- | --- |
 | `model` | 是 | 完整 `provider/modelId` |
 | `thinking` | 是 | 单值，Pi 支持 |
-| `difficulty` | 是 | 单值 `L0`/`L1`/`L2`/`L3` |
+| `difficulty` | 是 | 非空字符串数组；元素只接受精确大写 `L0`/`L1`/`L2`/`L3`，拒绝空数组、重复项、空白和大小写变体；如 `["L1", "L2"]` |
 | `label` | 是 | 与表键、派生 label 完全一致 |
 | `signature_capabilities` | 否 | 字符串数组；从 `model-capabilities.toml` 按完整模型精确预填，缺省为 `[]`，如 `["图片识别"]` |
 | `modalities` | 否 | 字符串数组；自动使用 Pi 运行时报告的该模型完整输入模态，不是可选用户输入 |
@@ -97,7 +98,7 @@ k3.1-pro high L2
 [models."k3.1-pro-low"]
 model = "kimi-coding/k3.1-pro"
 thinking = "low"
-difficulty = "L1"
+difficulty = ["L1"]
 label = "k3.1-pro-low"
 modalities = ["text", "image"]
 signature_capabilities = ["图片识别"]
@@ -105,7 +106,7 @@ signature_capabilities = ["图片识别"]
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"
 thinking = "high"
-difficulty = "L2"
+difficulty = ["L1", "L2"]
 label = "k3.1-pro-high"
 modalities = ["text", "image"]
 signature_capabilities = ["图片识别"]
@@ -118,7 +119,7 @@ signature_capabilities = ["图片识别"]
 1. 在目标目录创建带时间戳的备份，保存现有文件的原始字节；新文件则记录“原文件不存在”。
 2. 将完整草稿写入同目录临时文件，刷新后关闭，再用原子重命名替换目标文件。不要直接截断原文件。
 3. 重新读取目标文件并解析 TOML；失败时从备份原子恢复。原本不存在且写入失败时，删除本次创建的失败目标文件。
-4. 逐字段语义比对：每个表键、`model`、`thinking`、`difficulty`、`label`、`modalities`、`signature_capabilities`、组合唯一性和 label 唯一性。其中 `modalities` 必须与当前 Pi 运行时报告的该模型完整输入模态完全一致，`signature_capabilities` 必须与本次读取并校验的 `model-capabilities.toml` 精确模型条目一致。任何不一致都恢复备份并报告错误。
+4. 逐字段语义比对：每个表键、`model`、`thinking`、`difficulty`、`label`、`modalities`、`signature_capabilities`、组合唯一性和 label 唯一性。`difficulty` 必须比对整个数组的全部元素、个数和顺序，不得只检查首个元素；保留顺序仅用于目录展示，不表示优先级，也不影响路由。其中 `modalities` 必须与当前 Pi 运行时报告的该模型完整输入模态完全一致，`signature_capabilities` 必须与本次读取并校验的 `model-capabilities.toml` 精确模型条目一致。任何不一致都恢复备份并报告错误。
 5. 仅在写后校验成功后，告知用户先等待所有排队和运行中的任务结束，再执行 `/reload`。明确说明磁盘保存不等于运行时已生效，且 `/reload` 会取消所有排队和运行中的任务。
 
 ### 6. 失败处理

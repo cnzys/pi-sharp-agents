@@ -94,7 +94,9 @@ test("sharp-write-model-pool reads exact base-model capabilities and accepts onl
 	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /^name: sharp-write-model-pool$/m);
 	assert.match(skill, /^disable-model-invocation: true$/m);
-	assert.match(skill, /三列依次是模型简写、单值思考强度和单值任务难度，不接受第四列或手动能力列表/);
+	assert.match(skill, /三列依次是模型简写、单值思考强度和逗号分隔的一个或多个任务难度，不接受第四列或手动能力列表/);
+	assert.match(skill, /difficulty = \["L1", "L2"\]/);
+	assert.match(skill, /TOML 旧标量写法 `difficulty = "L1"` 不再有效/);
 	assert.match(skill, /输入必须恰好有三列/);
 	assert.match(skill, /随后使用 TOML 解析器读取 `model-capabilities\.toml`/);
 	assert.match(skill, /表键必须是完整 `provider\/modelId`，只做大小写敏感的精确匹配/);
@@ -149,7 +151,7 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 	type ModelPoolEntry = {
 		model: string;
 		thinking: string;
-		difficulty: string;
+		difficulty: string[];
 		label: string;
 		modalities: string[];
 		signature_capabilities: string[];
@@ -168,7 +170,9 @@ test("model_pool example has valid exact combinations and inherits base-model ca
 		assert.equal(typeof entry.model, "string", key);
 		assert.match(entry.model, /^[^/]+\/.+/, key);
 		assert.ok(["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(entry.thinking), key);
-		assert.ok(["L0", "L1", "L2", "L3"].includes(entry.difficulty), key);
+		assert.ok(Array.isArray(entry.difficulty) && entry.difficulty.length > 0, key);
+		assert.equal(new Set(entry.difficulty).size, entry.difficulty.length, key);
+		assert.ok(entry.difficulty.every((value) => ["L0", "L1", "L2", "L3"].includes(value)), key);
 		assert.equal(entry.label, key);
 		assert.equal(key, `${entry.model.slice(entry.model.indexOf("/") + 1)}-${entry.thinking}`);
 		assert.ok(Array.isArray(entry.modalities), key);

@@ -84,7 +84,7 @@ test(
 			const registry = discoverAgents(config, { projectTrusted: false });
 			const configuredModelPoolEntries: Record<string, ModelPoolEntry> = {
 				"model-a-low": {
-					model: "sharp-test/model-a", thinking: "low", difficulty: "L0", label: "model-a-low",
+					model: "sharp-test/model-a", thinking: "low", difficulty: ["L0"], label: "model-a-low",
 					signatureCapabilities: [], modalities: ["text"],
 				},
 			};
@@ -368,7 +368,7 @@ test(
 				model: "sharp-test/model-a",
 				thinking: "high",
 				modalities: ["text"],
-				difficulty: "L2",
+				difficulty: ["L2"],
 				label: "model-a-high",
 				signatureCapabilities: [],
 				// This changed configuration must not rewrite an existing resume snapshot.

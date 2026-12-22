@@ -131,10 +131,12 @@ extensions = [
 | --- | --- | --- | --- |
 | `model` | string | 是 | 完整、非空、已 trim 且无换行/NUL 的 `provider/modelId`；必须有非空 provider 和 modelId，modelId 内可以继续含 `/` |
 | `thinking` | string | 是 | 只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一；成为候选时还须 Pi 运行时支持 |
-| `difficulty` | string | 是 | 只能是 `L0`、`L1`、`L2`、`L3` |
+| `difficulty` | string[] | 是 | 非空字符串数组；元素只接受精确大写 `L0`、`L1`、`L2`、`L3`；不允许空数组、重复项、空白或大小写变体；旧标量字符串不再有效 |
 | `label` | string | 是 | 非空、已 trim 且无换行/NUL；必须等于表键和下述派生 label |
 | `signature_capabilities` | string[] | 否 | 默认 `[]`；每项必须是非空、已 trim 且无换行/NUL 的字符串；空数组合法 |
 | `modalities` | string[] | 否 | 默认 `["text"]`；字符串项遵循同样的非空、trim、无换行/NUL 校验；运行目录展示它与运行时输入模态的交集 |
+
+`difficulty` 数组声明组合可承接的精确任务难度，不表示连续范围；例如 `["L0", "L3"]` 只声明 `L0` 和 `L3`，不包含 `L1`、`L2`。目录按配置顺序展示为 `difficulty=L1,L2`，单元素展示为 `difficulty=L1`。数组顺序不表示优先级，也不影响路由。旧写法 `difficulty = "L1"` 不再接受，必须改为 `difficulty = ["L1"]`。
 
 表键、`label` 和派生 label 必须完全一致。派生时只移除完整 `model` 的第一个 `provider/` 前缀，再在剩余 modelId 后拼接 `-` 和 thinking。例如：
 
@@ -152,7 +154,7 @@ thinking = "low"
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"
 thinking = "high"
-difficulty = "L2"
+difficulty = ["L1", "L2"]
 label = "k3.1-pro-high"
 modalities = ["text", "image"]
 signature_capabilities = ["图片识别"]
@@ -214,7 +216,7 @@ signature_capabilities = ["图片识别"]
 - 文件不存在、模型没有条目或条目为 `[]`，都表示生成模型池时该模型的能力为 `[]`。
 - 非法 TOML、未知字段、非完整模型表键、错误类型、非法字符串或读取失败都会使配置助手停止，不得写入 `model_pool.toml`。
 
-配置助手展示应用候选排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不再接受手动能力列表，也不从旧模型池继承能力。
+配置助手展示应用候选排除规则后的完整运行时模型列表时，必须逐项显示这里得到的 `signature_capabilities`，包括 `[]`，并标明该文件是能力来源。目标组合输入只接受模型简写、thinking、difficulty 三列，不再接受手动能力列表，也不从旧模型池继承能力。第三列使用逗号分隔的一个或多个难度，例如 `step-5 high L1,L2`；逗号两侧不加空格，写盘时转换为 `difficulty = ["L1", "L2"]`。写后语义比对必须覆盖整个难度数组，不得只检查首个元素；保留数组顺序仅用于目录展示，不表示优先级，也不影响路由。
 
 需要新增或修改能力时，先手动编辑此文件，再重新调用 `/skill:sharp-write-model-pool`。该 skill 全量重建 `model_pool.toml`，未列入新目标的旧组合会在确认后删除；它保留备份、差异确认、原子写入和写后语义校验。
 

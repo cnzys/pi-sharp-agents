@@ -22,7 +22,7 @@ function write(filePath: string, content: string): void {
 
 function validModelPoolEntry(extra = "", entry = `model = "provider/model"
 thinking = "low"
-difficulty = "L1"
+difficulty = ["L1"]
 label = "model-low"`): string {
 	return `[models."model-low"]\n${entry}\n${extra}`;
 }
@@ -223,12 +223,12 @@ enabled = [" coder ", "coder", "explore"]
 	write(paths.userModelPool, `[models."model-low"]
 model = "provider/model"
 thinking = "low"
-difficulty = "L0"
+difficulty = ["L0"]
 label = "model-low"
 [models."model-high"]
 model = "provider/model"
 thinking = "high"
-difficulty = "L2"
+difficulty = ["L2"]
 label = "model-high"
 modalities = ["text", "image"]
 signature_capabilities = ["图片识别"]
@@ -237,10 +237,56 @@ signature_capabilities = ["图片识别"]
 	assert.ok(loaded.snapshot);
 	assert.deepEqual(loaded.snapshot.scopedAgents, ["coder", "explore"]);
 	assert.deepEqual(loaded.modelPoolEntries["model-low"], {
-		model: "provider/model", thinking: "low", difficulty: "L0", label: "model-low", signatureCapabilities: [], modalities: ["text"],
+		model: "provider/model", thinking: "low", difficulty: ["L0"], label: "model-low", signatureCapabilities: [], modalities: ["text"],
 	});
 	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.signatureCapabilities, ["图片识别"]);
 	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.modalities, ["text", "image"]);
+});
+
+test("model_pool difficulty requires a non-empty array of unique exact task difficulties", async (t) => {
+	const cwd = tempDir(t);
+	const agentDir = path.join(cwd, "agent");
+	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
+	const valid = validModelPoolEntry();
+	const fieldPath = `${filePath}: models."model-low".difficulty`;
+
+	await t.test("single-element array is preserved", () => {
+		write(filePath, valid);
+		const loaded = loadConfiguration(cwd, { agentDir });
+		assert.equal(loaded.error, undefined);
+		assert.deepEqual(loaded.modelPoolEntries["model-low"]?.difficulty, ["L1"]);
+	});
+
+	await t.test("multi-element array preserves configured order", () => {
+		write(filePath, valid.replace('difficulty = ["L1"]', 'difficulty = ["L3", "L0", "L2"]'));
+		const loaded = loadConfiguration(cwd, { agentDir });
+		assert.equal(loaded.error, undefined);
+		assert.deepEqual(loaded.modelPoolEntries["model-low"]?.difficulty, ["L3", "L0", "L2"]);
+	});
+
+	const invalidCases: Array<[string, string, RegExp]> = [
+		["legacy scalar string", valid.replace('difficulty = ["L1"]', 'difficulty = "L1"'), /required and must be a non-empty array/],
+		["missing difficulty", valid.replace('difficulty = ["L1"]\n', ""), /required and must be a non-empty array/],
+		["empty array", valid.replace('difficulty = ["L1"]', 'difficulty = []'), /required and must be a non-empty array/],
+		["duplicate difficulty", valid.replace('difficulty = ["L1"]', 'difficulty = ["L1", "L1"]'), /must not contain duplicate/],
+		["illegal difficulty", valid.replace('difficulty = ["L1"]', 'difficulty = ["L4"]'), /must contain only exact task difficulties/],
+		["lowercase difficulty", valid.replace('difficulty = ["L1"]', 'difficulty = ["l1"]'), /must contain only exact task difficulties/],
+		["leading whitespace", valid.replace('difficulty = ["L1"]', 'difficulty = [" L1"]'), /must contain only exact task difficulties/],
+		["trailing whitespace", valid.replace('difficulty = ["L1"]', 'difficulty = ["L1 "]'), /must contain only exact task difficulties/],
+		["newline", valid.replace('difficulty = ["L1"]', 'difficulty = ["L1\\nL2"]'), /must contain only exact task difficulties/],
+		["NUL", valid.replace('difficulty = ["L1"]', 'difficulty = ["L1\\u0000"]'), /must contain only exact task difficulties/],
+		["non-string item", valid.replace('difficulty = ["L1"]', 'difficulty = ["L1", 2]'), /must contain only strings/],
+	];
+	for (const [name, document, error] of invalidCases) {
+		await t.test(name, () => {
+			write(filePath, document);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.snapshot, undefined);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+			assert.ok(loaded.error?.includes(fieldPath), loaded.error);
+			assert.match(loaded.error ?? "", error);
+		});
+	}
 });
 
 test("modelId hyphens dots and slashes are preserved when deriving labels", (t) => {
@@ -248,7 +294,7 @@ test("modelId hyphens dots and slashes are preserved when deriving labels", (t) 
 	const agentDir = path.join(cwd, "agent");
 	write(getConfigPaths(cwd, agentDir).userModelPool, validModelPoolEntry("", `model = "provider/org/my-model.latest"
 thinking = "high"
-difficulty = "L2"
+difficulty = ["L2"]
 label = "org/my-model.latest-high"`).replace('models."model-low"', 'models."org/my-model.latest-high"'));
 	const loaded = loadConfiguration(cwd, { agentDir });
 	assert.equal(loaded.error, undefined);
@@ -262,7 +308,7 @@ test("different providers with the same modelId and thinking produce a real labe
 	const entry = (provider: string) => `[models."shared-low"]
 model = "${provider}/shared"
 thinking = "low"
-difficulty = "L1"
+difficulty = ["L1"]
 label = "shared-low"
 `;
 	write(paths.userModelPool, entry("provider-a"));
@@ -278,7 +324,7 @@ test("invalid model_pool entries fail atomically with explicit field errors", as
 	const agentDir = path.join(cwd, "agent");
 	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
 	const cases: Array<[string, string, RegExp]> = [
-		["illegal difficulty", validModelPoolEntry().replace('difficulty = "L1"', 'difficulty = "L4"'), /difficulty must/],
+		["illegal difficulty", validModelPoolEntry().replace('difficulty = ["L1"]', 'difficulty = ["L4"]'), /difficulty must/],
 		["illegal thinking", validModelPoolEntry().replace('thinking = "low"', 'thinking = "maximum"'), /thinking must/],
 		["missing model", validModelPoolEntry().replace('model = "provider/model"\n', ""), /model is required/],
 		["bare model", validModelPoolEntry().replace('model = "provider/model"', 'model = "bare"'), /exact provider\/modelId/],
@@ -313,14 +359,14 @@ test("trusted project entries override exact labels and untrusted files are igno
 	const paths = getConfigPaths(cwd, agentDir);
 	write(paths.userConfig, "[execution]\nmax_concurrency = 2\n");
 	write(paths.projectConfig, "[execution]\nmax_concurrency = 6\n");
-	write(paths.userModelPool, validModelPoolEntry());
-	write(paths.projectModelPool, validModelPoolEntry().replace('difficulty = "L1"', 'difficulty = "L3"'));
+	write(paths.userModelPool, validModelPoolEntry().replace('difficulty = ["L1"]', 'difficulty = ["L1", "L2"]'));
+	write(paths.projectModelPool, validModelPoolEntry().replace('difficulty = ["L1"]', 'difficulty = ["L3"]'));
 	const untrusted = loadConfiguration(cwd, { agentDir, projectTrusted: false });
 	assert.equal(untrusted.snapshot?.execution.maxConcurrency, 2);
-	assert.equal(untrusted.modelPoolEntries["model-low"]?.difficulty, "L1");
+	assert.deepEqual(untrusted.modelPoolEntries["model-low"]?.difficulty, ["L1", "L2"]);
 	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(trusted.snapshot?.execution.maxConcurrency, 6);
-	assert.equal(trusted.modelPoolEntries["model-low"]?.difficulty, "L3");
+	assert.deepEqual(trusted.modelPoolEntries["model-low"]?.difficulty, ["L3"]);
 });
 
 test("project override rejects a different logical combination and permits exact override", async (t) => {
@@ -331,7 +377,7 @@ test("project override rejects a different logical combination and permits exact
 	await t.test("same label different combination", () => {
 		write(paths.projectModelPool, validModelPoolEntry("", `model = "other-provider/model"
 thinking = "low"
-difficulty = "L1"
+difficulty = ["L1"]
 label = "model-low"`));
 		const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 		assert.equal(loaded.snapshot, undefined);
@@ -340,11 +386,11 @@ label = "model-low"`));
 	});
 	await t.test("exact combination override is not a duplicate", () => {
 		write(paths.userModelPool, validModelPoolEntry());
-		write(paths.projectModelPool, validModelPoolEntry().replace('difficulty = "L1"', 'difficulty = "L2"'));
+		write(paths.projectModelPool, validModelPoolEntry().replace('difficulty = ["L1"]', 'difficulty = ["L2"]'));
 		const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 		assert.equal(loaded.error, undefined);
 		assert.equal(Object.keys(loaded.modelPoolEntries).length, 1);
-		assert.equal(loaded.modelPoolEntries["model-low"]?.difficulty, "L2");
+		assert.deepEqual(loaded.modelPoolEntries["model-low"]?.difficulty, ["L2"]);
 	});
 });
 

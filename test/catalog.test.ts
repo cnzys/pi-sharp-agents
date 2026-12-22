@@ -44,7 +44,7 @@ function makeContext(
 
 function modelPoolEntry(model = "p/text-only", thinking: ModelPoolEntry["thinking"] = "low", overrides: Partial<ModelPoolEntry> = {}): ModelPoolEntry {
 	return {
-		model, thinking, difficulty: "L1", label: `${model.slice(model.indexOf("/") + 1)}-${thinking}`,
+		model, thinking, difficulty: ["L1"], label: `${model.slice(model.indexOf("/") + 1)}-${thinking}`,
 		modalities: ["text"], signatureCapabilities: [], ...overrides,
 	};
 }
@@ -73,7 +73,7 @@ function writeProjectModelPoolEntry(config: ConfigSnapshot, ctx: ModelCatalogCon
 	fs.writeFileSync(config.paths.projectModelPool, `[models."${label}"]
 model = "${selected.provider}/${selected.id}"
 thinking = "low"
-difficulty = "L0"
+difficulty = ["L0"]
 label = "${label}"
 modalities = ["text","image"]
 `);
@@ -83,7 +83,7 @@ test("catalog is one entry per exact configured model + thinking combination", (
 	const model = makeModel("p", "org/text-only");
 	const modelPoolEntries = {
 		"text-only-low": modelPoolEntry("p/org/text-only", "low"),
-		"text-only-high": modelPoolEntry("p/org/text-only", "high", { difficulty: "L2" }),
+		"text-only-high": modelPoolEntry("p/org/text-only", "high", { difficulty: ["L2"] }),
 		"orphan-model-low": modelPoolEntry("p/orphan-model"),
 	};
 	const catalog = buildModelCatalog(makeContext([model]), modelPoolEntries);
@@ -92,7 +92,7 @@ test("catalog is one entry per exact configured model + thinking combination", (
 	assert.deepEqual(catalog.map((entry) => entry.info.thinking), ["low", "high"]);
 	const resolved = resolveModel(makeContext([model]), "p/org/text-only", "high", modelPoolEntries);
 	assert.ok(resolved.entry?.source === "configured");
-	assert.equal(resolved.entry.info.difficulty, "L2");
+	assert.deepEqual(resolved.entry.info.difficulty, ["L2"]);
 	assert.match(resolveModel(makeContext([model]), "p/org/text-only", "medium", modelPoolEntries).error ?? "", /Exact model \+ thinking/);
 });
 
@@ -139,6 +139,24 @@ test("catalog lines show exact combination fields and modality intersection only
 	}).length, 0);
 });
 
+test("catalog lines preserve difficulty array order and join multiple values without spaces", () => {
+	const model = makeModel("p", "multi-difficulty");
+	const single = buildModelCatalog(makeContext([model]), {
+		"multi-difficulty-low": modelPoolEntry("p/multi-difficulty", "low", { difficulty: ["L1"] }),
+	})[0];
+	const multiple = buildModelCatalog(makeContext([model]), {
+		"multi-difficulty-high": modelPoolEntry("p/multi-difficulty", "high", { difficulty: ["L3", "L0", "L2"] }),
+	})[0];
+	assert.ok(single);
+	assert.ok(multiple);
+	assert.match(formatCatalogLine(single), /difficulty=L1 \| label=multi-difficulty-low/);
+	assert.match(formatCatalogLine(multiple), /difficulty=L3,L0,L2 \| label=multi-difficulty-high/);
+	assert.equal(
+		formatCatalogLine(multiple).split(" | ").find((field) => field.startsWith("difficulty=")),
+		"difficulty=L3,L0,L2",
+	);
+});
+
 test("missing user file gives current-structure skill guidance without guessed semantics", (t) => {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-bootstrap-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
@@ -180,7 +198,7 @@ test("routing section includes model routing and mandatory delegation workflow r
 	const entry: CatalogEntry = {
 		provider: "kimi-coding", id: "k3.1-pro", key: "kimi-coding/k3.1-pro", contextWindow: 32000,
 		input: ["text", "image"], reasoning: true, thinkingLevels: ["low", "high"],
-		info: modelPoolEntry("kimi-coding/k3.1-pro", "high", { difficulty: "L2", modalities: ["text", "image"], signatureCapabilities: ["图片识别"] }),
+		info: modelPoolEntry("kimi-coding/k3.1-pro", "high", { difficulty: ["L2"], modalities: ["text", "image"], signatureCapabilities: ["图片识别"] }),
 		source: "configured",
 	};
 	const section = buildRoutingSection(config, registry, [entry]);
