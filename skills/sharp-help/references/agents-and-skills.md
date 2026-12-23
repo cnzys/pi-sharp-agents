@@ -18,7 +18,7 @@
 
 子进程不做 skill 或 context 文件隔离：子进程未传 `--no-skills` 或 `--no-context-files`，`--no-extensions` 只过滤扩展路径。用户级 skills、包通过 `pi.skills` 声明的 skills（含 `-e` 包源附带 skills）及符合 Pi 项目信任规则的项目级 skills 仍按 Pi 规则加载，子代理可用 `read` 按需读取 `SKILL.md`；context 文件（如 `AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`）按 Pi 规则从 agentDir 与 cwd 向上祖先目录加载，context 加载不额外检查 `projectTrusted`。skill 是指令引导而非权限沙箱，不授予也不收回工具权限。
 
-修改任务默认按 `explore` → Worker → `reviewer` → 主 Agent 交付执行报告执行：`explore` 先分析需求与项目现状并设计执行方案，遇到歧义返回问题清单请求“替我询问用户”，由主 Agent 代 Explore 向用户询问后 resume 原 `explore` 直至方案明确；“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称（不是 `agent_type`），尽可能按清晰边界拆成独立小任务并行执行（不为拆分而拆分，有依赖分批串行）；首次新建 `reviewer` 必须在 prompt 中附完整 Explore 方案、改动范围与验证结果，不通过时 resume 原 Worker 修复再 resume 原 `reviewer` 复审，明确审核通过后主 Agent 才交付执行报告。纯读取、检索、解释、日志统计和只读调研只做只读委派并由主 Agent 汇总，不创建 Worker、不追加 `reviewer`，`explore` 对纯事实检索直接返回事实。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
+修改任务默认按 `explore` → Worker → `reviewer` → 主 Agent 交付执行报告执行：`explore` 先分析需求与项目现状并设计执行方案，遇到歧义返回问题清单请求“替我询问用户”，由主 Agent 代 Explore 向用户询问后 resume 原 `explore` 直至方案明确；“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称（不是 `agent_type`），尽可能按清晰边界拆成独立小任务并行执行（不为拆分而拆分，有依赖分批串行）；首次新建 `reviewer` 须单独成批调用（subagent_arr 只含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批），并在 prompt 中附 Explore 最终方案原文文件路径（output_file）与关键验收摘要、改动范围与验证结果，由 Reviewer 用 read 读全原文再审，不通过时 resume 原 Worker 修复再 resume 原 `reviewer` 复审，明确审核通过后主 Agent 才交付执行报告。纯读取、检索、解释、日志统计和只读调研只做只读委派并由主 Agent 汇总，不创建 Worker、不追加 `reviewer`，`explore` 对纯事实检索直接返回事实。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
 
 ## 三个随包 skill
 

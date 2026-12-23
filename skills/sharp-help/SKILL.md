@@ -27,11 +27,11 @@ disable-model-invocation: false
 
 `Agent` 工具负责校验这些参数、执行子进程并返回结果。扩展不会根据任务内容自动分类后更换模型，不会省略显式路由参数，也不会在失败后自动替换模型、重试或升级难度。
 
-修改任务默认按 `explore` → Worker → `reviewer` → 主 Agent 交付执行报告执行：先由 `explore` 只读分析需求与项目现状并设计执行方案；遇到不明确问题时，`explore` 返回问题清单请求“替我询问用户”，主 Agent 代 Explore 向用户询问后 resume 原 `explore`（可反复多轮，直到形成明确的最终执行方案），主 Agent 不亲自制定方案替代 `explore`。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`：调用时仍填写精确的 `coder`、`documentalist` 等类型，并尽可能拆成职责与文件边界清晰、无共享可变状态和同批冲突的独立小任务并行执行（不为拆分而拆分，有依赖则分批串行）。Worker 自检后首次新建 `reviewer` 时，必须在 prompt 中完整附上 Explore 最终方案、改动范围与验证结果；审核不通过时按归属 resume 原 Worker 修复、再 resume 原 `reviewer` 复审，Reviewer 明确审核通过后才由主 Agent 向你交付任务执行报告。
+修改任务默认按 `explore` → Worker → `reviewer` → 主 Agent 交付执行报告执行：先由 `explore` 只读分析需求与项目现状并设计执行方案；遇到不明确问题时，`explore` 返回问题清单请求“替我询问用户”，主 Agent 代 Explore 向用户询问后 resume 原 `explore`（可反复多轮，直到形成明确的最终执行方案），主 Agent 不亲自制定方案替代 `explore`。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`：调用时仍填写精确的 `coder`、`documentalist` 等类型，并尽可能拆成职责与文件边界清晰、无共享可变状态和同批冲突的独立小任务并行执行（不为拆分而拆分，有依赖则分批串行）。Worker 自检后首次新建 `reviewer` 并单独成批调用（subagent_arr 仅含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批），在 prompt 中附 Explore 最终方案原文文件路径（工具返回头部的 output_file）与关键验收摘要、改动范围与验证结果，由 Reviewer 先用 read 读全原文再审；审核不通过时按归属 resume 原 Worker 修复、再 resume 原 `reviewer` 复审，Reviewer 明确审核通过后才由主 Agent 向你交付任务执行报告。
 
 纯读取、检索、解释、日志统计和只读调研只进行只读委派并由主 Agent 汇总回答，不创建 Worker，也不追加 `reviewer`；`explore` 对纯事实检索直接返回事实，不强行出方案或追问。外部资料调研不能交给没有外部工具的 `explore`，应选择具备相应工具的专业类型。文档撰写、修改、重构和审校交给 `documentalist`，源代码、测试和运行配置交给 `coder`，没有更合适的专业类型时才使用 `generalist`。子 agent 不得继续委派。
 
-同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，必须按依赖顺序分次调用，不能为了合并而并行。
+同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，必须按依赖顺序分次调用，不能为了合并而并行。首次新建 reviewer 审核须单独成批调用，不与上述同轮任务合并进同一个 subagent_arr。
 
 ## 新建委派的模型候选
 

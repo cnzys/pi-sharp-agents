@@ -68,7 +68,11 @@ test("reviewer covers code, documentation, and mixed-change review responsibilit
 	assert.match(prompt, /文档改动必须审查事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差/);
 	assert.match(prompt, /混合改动还要核对代码与文档是否同步/);
 	assert.match(prompt, /各实现角色是否守住分配边界/);
-	assert.match(prompt, /Explore 的最终执行方案；你必须将方案中的用户目标、已确认决策、范围约束、任务拆分与验收标准/);
+	assert.match(prompt, /主 Agent 会在 prompt 中提供 Explore 的最终执行方案原文文件路径（output_file）与关键验收摘要/);
+	assert.match(prompt, /先用 read 工具读取该文件完整内容/);
+	assert.match(prompt, /\[Output truncated/);
+	assert.match(prompt, /由于方案关键内容无法核验，结论必须给“审核不通过”/);
+	assert.match(prompt, /不得在残缺方案下直接给“审核通过”/);
 	assert.match(prompt, /目标偏差、遗漏、越界修改、跨子任务一致性/);
 	assert.match(prompt, /明确给出“审核通过”或“审核不通过”/);
 	assert.match(prompt, /先按严重度（高 \/ 中 \/ 低），再按归属模块或负责 Worker/);

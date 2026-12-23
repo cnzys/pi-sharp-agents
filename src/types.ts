@@ -180,6 +180,8 @@ export interface AgentRun {
 	activities: ToolActivity[];
 	diagnosticPath?: string;
 	sessionFile?: string;
+	/** 完整纯文本输出的持久化文件绝对路径 */
+	outputPath?: string;
 	startedAt?: string;
 	finishedAt?: string;
 }

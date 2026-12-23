@@ -288,7 +288,9 @@ test("routing section includes model routing and mandatory delegation workflow r
 	assert.match(section, /彼此独立的子任务放在同一 `subagent_arr` 并行派发；有依赖或会修改同一文件的子任务必须分批串行执行/);
 	assert.match(section, /所有修改完成并由 Worker 自检后必须委派 `reviewer` 审核/);
 	assert.match(section, /不以文件数量、任务难度或实现 agent 已自检为由省略/);
-	assert.match(section, /首次审核必须新建 `reviewer`，并在 prompt 中完整附上 Explore 的最终执行方案（含用户确认结论、任务拆分与验收标准）/);
+	assert.match(section, /首次审核必须新建 `reviewer` 并单独成批调用/);
+	assert.match(section, /在 prompt 中提供 Explore 最终方案原文文件的绝对路径（取 Explore 定稿轮 Agent 工具返回结果中的 `output_file` 字段值）与关键验收摘要/);
+	assert.match(section, /同轮合并 `subagent_arr` 规则的例外/);
 	assert.match(section, /主 Agent 的自检或最终验收不能替代独立评审/);
 	assert.match(section, /按问题归属 resume 之前执行修改的原 Worker/);
 	assert.match(section, /Worker 修复完成后，再 resume 原 `reviewer`，沿用其上下文并附本轮修复说明/);

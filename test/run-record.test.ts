@@ -46,6 +46,29 @@ test("createRun uses the supplied run label without changing the record title", 
 	assert.match(formatRunForModel(run), /^### New resume title · queued$/m);
 });
 
+test("formatRunForModel includes output_file only when persisted output exists", () => {
+	const record = {
+		id: "agent-one",
+		label: "plan",
+		agentType: "explore",
+		requestedModel: "provider/model",
+		requestedThinking: "low",
+		runCount: 0,
+	} as AgentRecord;
+	const run = createRun(record, "create", "plan");
+	run.status = "completed";
+	run.output = "complete plan";
+	assert.doesNotMatch(formatRunForModel(run), /output_file:/);
+
+	run.outputPath = "/tmp/agent/runs/run-1-output.md";
+	assert.match(formatRunForModel(run), /output_file: \/tmp\/agent\/runs\/run-1-output\.md/);
+
+	run.output = "x".repeat(60 * 1024);
+	const truncated = formatRunForModel(run);
+	assert.match(truncated, /\[Output truncated\./);
+	assert.match(truncated, /output_file: \/tmp\/agent\/runs\/run-1-output\.md/);
+});
+
 test("failure formatting keeps the error before partial output", () => {
 	const value = createFailureRun(
 		{ kind: "create", label: "a", agentType: "coder", model: "p/m", thinking: "off", prompt: "a" },

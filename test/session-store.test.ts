@@ -182,6 +182,64 @@ test("legacy aid records migrate to label on load", () => {
 	assert.equal("aid" in persisted, false);
 });
 
+test("saveRecord persists raw run output and clones write independent output files", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "persist-output",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	const output = "# 方案标题\n\n- `code` 与 \"quoted\" 文本\n末行无换行";
+	const run = createRun(record, "create", "plan");
+	run.runIndex = 1;
+	run.status = "completed";
+	run.output = output;
+	run.outputPath = path.join("stale", "wrong.md");
+	record.runs.push(run);
+	record.runCount = 1;
+	store.saveRecord(record);
+
+	const expectedPath = path.join(record.sessionDir, "runs", "run-1-output.md");
+	assert.equal(run.outputPath, expectedPath);
+	assert.deepEqual(fs.readFileSync(expectedPath), Buffer.from(output, "utf8"));
+	assert.equal(store.loadRecord(record.recordPath).runs[0]?.outputPath, expectedPath);
+
+	const clone = store.cloneForParent(record, "parent-two");
+	const cloneOutputPath = path.join(clone.sessionDir, "runs", "run-1-output.md");
+	assert.equal(clone.runs[0]?.outputPath, cloneOutputPath);
+	assert.notEqual(cloneOutputPath, expectedPath);
+	assert.deepEqual(fs.readFileSync(cloneOutputPath), Buffer.from(output, "utf8"));
+	assert.equal(record.runs[0]?.outputPath, expectedPath);
+	assert.equal(store.loadRecord(record.recordPath).runs[0]?.outputPath, expectedPath);
+});
+
+test("saveRecord omits outputPath and file for empty run output", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "empty-output",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	const run = createRun(record, "create", "empty");
+	run.outputPath = path.join(record.sessionDir, "runs", "stale.md");
+	record.runs.push(run);
+	record.runCount = 1;
+	store.saveRecord(record);
+
+	assert.equal("outputPath" in run, false);
+	const outputPath = path.join(record.sessionDir, "runs", "run-1-output.md");
+	assert.equal(fs.existsSync(outputPath), false);
+	assert.equal(store.loadRecord(record.recordPath).runs[0]?.outputPath, undefined);
+});
+
 test("record loading rejects paths outside the private storage root", () => {
 	const root = temporaryDirectory();
 	const store = new SessionStore(root);

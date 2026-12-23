@@ -227,6 +227,16 @@ export class SessionStore {
 
 	saveRecord(record: AgentRecord): void {
 		validateAgentRecord(record, record.recordPath);
+		for (const run of record.runs) {
+			if (typeof run.output === "string" && run.output.length > 0) {
+				const safeRunIndex = String(run.runIndex).replace(/[^A-Za-z0-9._-]/g, "_");
+				const outputPath = path.join(record.sessionDir, "runs", `run-${safeRunIndex}-output.md`);
+				atomicWriteText(outputPath, run.output);
+				run.outputPath = outputPath;
+			} else {
+				delete run.outputPath;
+			}
+		}
 		atomicWrite(record.recordPath, `${JSON.stringify(record, null, 2)}\n`);
 	}
 

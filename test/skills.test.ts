@@ -238,6 +238,8 @@ test("user workflow documents stay consistent on Explore, Worker and Reviewer ha
 			`${name}: resume original Worker then original Reviewer`,
 		);
 		assert.match(document, /审核通过后[^\n。]*交付[^\n。]*执行报告/, `${name}: deliver report only after approval`);
+		assert.match(document, /单独成批/, `${name}: first Reviewer runs in its own batch`);
+		assert.match(document, /output_file/, `${name}: references persisted Explore output file`);
 
 		assert.doesNotMatch(document, /代用户询问|代问用户/, name);
 		const workerTypeClaims = document.matchAll(

@@ -10,6 +10,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
 - 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。新建委派候选来自已配置的精确 `model + thinking` 组合中满足运行时可用、scope 与 thinking 支持等硬限制的部分；过滤后可执行已配置组合为空时（空池或非空池全部孤立），才允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示模型组合等级和从用户级标签文件 `model-tag.toml` 派生的标签，显示为 `level=M2` 和 `tags=图片识别`。
 - 为每个 agent 保存提示词、工具、模型和推理强度快照。新建与跨分支克隆时已写入禁止继续委派提示并剔除 5 个委派工具；resume 对早期缺少这些限制的历史快照，先核对快照一致性，再补齐提示与工具限制并写回 `prompt.md` 与 `record.json`，模型、thinking、agent 类型、`AgentRecord.label` 和历史 run 均不改。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
+- 为每个 `run.output` 非空的 run 在 `record.sessionDir/runs/run-<runIndex>-output.md` 保存完整纯文本输出，并在工具返回头部以 `output_file` 给出绝对路径；即使返回正文因超过输出限制而截断，该文件仍保存完整原文，历史 run 未落盘 `outputPath` 时不带该字段。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
 - 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-write-model-pool` 模型池配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。
@@ -26,7 +27,7 @@ Explore 阶段：`explore` 在修改任务中承担类似 Plan 模式的只读�
 
 Worker 阶段：“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`，调用 `Agent` 工具时 `agent_type` 必须填写精确的 `coder`、`documentalist` 等已启用类型（严禁传 `agent_type="Worker"`）。Explore 设计方案与主 Agent 派发 Worker 时，都尽可能把大任务拆成多个独立小任务交给多个 Worker 并行执行，但不要为了拆分而拆分：子任务须职责与文件边界清晰、无共享可变状态、无同批文件冲突、无前后输出依赖。彼此独立的子任务放在同一 `subagent_arr` 并行派发；有依赖或会修改同一文件的子任务分批串行执行。
 
-Reviewer 与交付阶段：所有修改完成并由 Worker 自检后必须委派 `reviewer` 固定收尾审核。首次审核新建 `reviewer`，prompt 必须完整附上 Explore 的最终执行方案（含用户目标、确认决策、范围约束、任务拆分与验收标准）以及本次改动范围与已有验证结果；Reviewer 以方案目标、确认决策、范围和验收标准为核心审查依据。`reviewer` 不通过或列出待修复问题时，主 Agent 按问题归属 resume 原 Worker（附具体问题、方案要求与验收标准，让其修复并重新自检），再 resume 原 `reviewer`（附修复说明与新验证结果）复审；多个互不冲突的原 Worker 可同批 resume，但同批不得重复 resume 同一 `agent_id`。只有 Reviewer 明确给出“审核通过”结论后，主 Agent 才向用户交付任务执行报告（包含完成内容、改动摘要、验证与评审结论、遗留问题等）。主 Agent 不亲自修复，也不另建 agent 取代仍可 resume 的原 Worker 或原 `reviewer`。
+Reviewer 与交付阶段：所有修改完成并由 Worker 自检后必须委派 `reviewer` 固定收尾审核。首次审核新建 `reviewer` 并单独成批调用（一次 Agent 的 subagent_arr 只含这 1 个首次审核任务，不与其他任务或其他首次审核 reviewer 混批），prompt 中附 Explore 最终方案原文文件的绝对路径（取自 Explore 定稿轮工具返回的 output_file 字段）与关键验收摘要、本次改动范围与已有验证结果，不再内联转抄超长方案全文；Reviewer 会先用 `read` 读全该文件再审，方案残缺或无法完整读取时不得审核通过。`reviewer` 不通过或列出待修复问题时，主 Agent 按问题归属 resume 原 Worker（附具体问题、方案要求与验收标准，让其修复并重新自检），再 resume 原 `reviewer`（附修复说明与新验证结果）复审；多个互不冲突的原 Worker 可同批 resume，但同批不得重复 resume 同一 `agent_id`。只有 Reviewer 明确给出“审核通过”结论后，主 Agent 才向用户交付任务执行报告（包含完成内容、改动摘要、验证与评审结论、遗留问题等）。主 Agent 不亲自修复，也不另建 agent 取代仍可 resume 的原 Worker 或原 `reviewer`。
 
 纯读取、检索、解释、日志统计和只读调研请求只进行只读委派并由主 Agent 汇总回答，不创建 Worker 或实现 agent，也不追加 `reviewer`；`explore` 对纯事实检索、代码定位和日志任务直接返回可核验事实，不强行输出执行方案或发起需求追问。`explore` 承接代码库、日志、本地资料探索与修改任务的需求分析和方案设计，当前工具以注入目录中的 `tools=` 和生效 agent 定义为准（内置默认是 `read, grep, find, ls`）。外部资料调研也必须委派，按各类型当前实际 `tools=` 与能力选路交给具备相应工具的专业 agent（内置默认 `explore` 无外部检索工具时交给具备工具的 agent），没有合适专业类型时才使用 `generalist`；不由主 Agent 亲自无边界调研；修改任务涉及外部资料时，额外调研不能取代 `explore` 的需求与方案职责。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
 
@@ -34,7 +35,7 @@ Reviewer 与交付阶段：所有修改完成并由 Worker 自检后必须委派
 
 同一独立任务的后续零碎探索、同角色改动和复审，优先 resume 对应的原 subagent，以保留独立上下文；全新独立任务或失败处理规则要求新建时才新建相应 subagent。resume 不可用或必须更换配置时，按失败处理规则新建并传递旧任务的 handoff。
 
-同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。不要按角色或模型组合拆成多次单任务调用；存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，按依赖顺序分次调用。
+同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。不要按角色或模型组合拆成多次单任务调用；存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，按依赖顺序分次调用。Reviewer 首次审核单独成批调用，是上述同轮合并为一次 subagent_arr 调用的例外。
 
 ## 子代理实现方式
 

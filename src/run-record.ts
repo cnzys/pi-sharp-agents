@@ -91,6 +91,7 @@ export function formatRunForModel(run: AgentRun): string {
 		`agent_type: ${run.agentType}`,
 		`model: ${run.requestedModel}`,
 		`thinking: ${run.requestedThinking}`,
+		...(run.outputPath ? [`output_file: ${run.outputPath}`] : []),
 	].join("\n");
 	const body = run.status === "completed" ? run.output.trim() || "(no output)" : getFailureEvidence(run);
 	const truncation = truncateHead(body, {
