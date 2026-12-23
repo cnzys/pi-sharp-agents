@@ -395,9 +395,10 @@ test("authoritative messages produce per-run usage, generation timing, latest sn
 	);
 	assert.equal(updates.at(-1), "live first");
 	assert.equal(current.run.metrics.generationMs, 100);
-	assert.equal(current.run.metrics.tokensPerSecond, 200);
+	assert.equal(current.run.metrics.tokensPerSecond, undefined);
 	clock.value += 400;
 	child.stdout.write(line({ type: "message_end", message: assistant("first", { usage: firstUsage }) }));
+	assert.equal(current.run.metrics.tokensPerSecond, 50);
 	child.stdout.write(line({ type: "turn_end", message: assistant("first", { usage: firstUsage }), toolResults: [] }));
 	child.stdout.write(line({ type: "tool_execution_start", toolCallId: "call-1", toolName: "read", args: { path: "a" } }));
 	child.stdout.write(
@@ -420,7 +421,15 @@ test("authoritative messages produce per-run usage, generation timing, latest sn
 	);
 	clock.value += 1000;
 	child.stdout.write(line({ type: "message_start", message: assistant("") }));
-	clock.value += 500;
+	clock.value += 200;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "live second" },
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, 50);
+	clock.value += 300;
 	child.stdout.write(line({ type: "message_end", message: assistant("second", { usage: secondUsage }) }));
 	child.stdout.write(line({ type: "turn_end", message: assistant("second", { usage: secondUsage }), toolResults: [] }));
 	child.stdout.write(
@@ -447,7 +456,7 @@ test("authoritative messages produce per-run usage, generation timing, latest sn
 	assert.equal(run.metrics.executionMs, 3100);
 	assert.equal(run.metrics.generationMs, 1000);
 	assert.equal(run.metrics.outputTokens, 50);
-	assert.equal(run.metrics.tokensPerSecond, 50);
+	assert.ok(Math.abs(run.metrics.tokensPerSecond! - 50_000 / 700) < 1e-9);
 	assert.equal(run.metrics.promptTokens, 200);
 	assert.equal(run.metrics.cacheRead, 0);
 	assert.equal(run.metrics.cachePercent, 0);
@@ -677,6 +686,8 @@ test("cancel waits for process close, preserves partial output and escalates a s
 	assert.equal(run.error?.kind, "aborted");
 	assert.equal(run.output, "partial");
 	assert.equal(run.metrics.generationMs, 100);
+	assert.equal(run.metrics.tokensPerSecond, undefined);
+	assert.equal(run.metrics.outputTokens, 2);
 	assert.equal(executor.activeCount(), 0);
 	assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
 });
@@ -745,7 +756,7 @@ test("an already aborted signal does not spawn a process", async () => {
 	assert.equal(executor.activeCount(), 0);
 });
 
-test("authoritative assistant duration controls generation metrics", async () => {
+test("authoritative durationMs controls generationMs but does not drive tokensPerSecond", async () => {
 	const current = fixture();
 	const clock = new Clock();
 	const { executor, children } = harness({ now: clock.now });
@@ -765,8 +776,574 @@ test("authoritative assistant duration controls generation metrics", async () =>
 	child.close();
 	const run = await pending;
 	assert.equal(run.metrics.generationMs, 250);
-	assert.equal(run.metrics.tokensPerSecond, 20);
+	assert.equal(run.metrics.tokensPerSecond, undefined);
 	assert.equal(run.metrics.executionMs, 10_000);
+});
+
+test("tokensPerSecond excludes TTFT and tool gaps, ignores streaming usage and updates only on completion", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 3000;
+	child.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } }),
+	);
+	clock.value += 1000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "thinking" },
+		}),
+	);
+	clock.value += 2000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "answer" },
+		}),
+	);
+	clock.value += 2000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("answer", {
+				usage: usage({ input: 1, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 41 }),
+			}),
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, 10);
+	assert.equal(current.run.metrics.generationMs, 8000);
+
+	clock.value += 30_000;
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 5000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "tool input" },
+		}),
+	);
+	clock.value += 1000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			usage: usage({ input: 1, output: 999, cacheRead: 0, cacheWrite: 0, totalTokens: 1000 }),
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: " more" },
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, 10);
+	clock.value += 11_000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("second", {
+				stopReason: "toolUse",
+				usage: usage({ input: 1, output: 60, cacheRead: 0, cacheWrite: 0, totalTokens: 61 }),
+			}),
+		}),
+	);
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.status, "completed");
+	assert.equal(run.metrics.tokensPerSecond, 6.25);
+	assert.equal(run.metrics.generationMs, 25_000);
+});
+
+test("tokensPerSecond starts only on a non-empty toolcall_delta", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: "" },
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, undefined);
+	clock.value += 500;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: "{}" },
+		}),
+	);
+	clock.value += 2000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("tool", {
+				stopReason: "toolUse",
+				usage: usage({ input: 1, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 11 }),
+			}),
+		}),
+	);
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.metrics.tokensPerSecond, 5);
+});
+
+test("cancel excludes an unfinished decode window from tokensPerSecond", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({
+		now: clock.now,
+		terminate: (child) => (child as unknown as FakeChild).close(0),
+	});
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "base" } }),
+	);
+	clock.value += 4000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("base", {
+				usage: usage({ input: 1, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 41 }),
+			}),
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, 10);
+
+	clock.value += 100;
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "partial" },
+		}),
+	);
+	clock.value += 10_000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			usage: usage({ input: 1, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 1 }),
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: " more" },
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, 10);
+
+	await executor.cancel(current.record.id);
+	const run = await pending;
+	assert.equal(run.status, "aborted");
+	assert.equal(run.metrics.tokensPerSecond, 10);
+	assert.equal(run.metrics.generationMs, 16_000);
+});
+
+test("a late message_end during termination neither re-adds generationMs nor changes tokensPerSecond", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({
+		now: clock.now,
+		terminate: (child, signal) => {
+			if (signal !== "SIGTERM") return;
+			// PassThrough emits data synchronously, after beginTermination has closed the window.
+			(child as unknown as FakeChild).stdout.write(
+				line({
+					type: "message_end",
+					message: assistant("late", {
+						stopReason: "stop",
+						durationMs: 50_000,
+						usage: usage({ input: 1, output: 500, cacheRead: 0, cacheWrite: 0, totalTokens: 501 }),
+					}),
+				}),
+			);
+			(child as unknown as FakeChild).close(0);
+		},
+	});
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "base" } }),
+	);
+	clock.value += 4000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("base", {
+				usage: usage({ input: 1, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 41 }),
+			}),
+		}),
+	);
+	clock.value += 100;
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "partial" },
+		}),
+	);
+	clock.value += 3000;
+
+	await executor.cancel(current.record.id);
+	const run = await pending;
+	assert.equal(run.status, "aborted");
+	assert.equal(run.metrics.generationMs, 9000);
+	assert.equal(run.metrics.tokensPerSecond, 10);
+});
+
+test("a duplicate message_end does not add generationMs or alter tokensPerSecond", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "base" } }),
+	);
+	clock.value += 1000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("base", {
+				usage: usage({ input: 1, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 21 }),
+			}),
+		}),
+	);
+	assert.equal(current.run.metrics.generationMs, 2000);
+	assert.equal(current.run.metrics.tokensPerSecond, 20);
+
+	clock.value += 5000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("duplicate", {
+				durationMs: 60_000,
+				usage: usage({ input: 1, output: 500, cacheRead: 0, cacheWrite: 0, totalTokens: 501 }),
+			}),
+		}),
+	);
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.metrics.generationMs, 2000);
+	assert.equal(run.metrics.tokensPerSecond, 20);
+});
+
+test("invalid speed samples preserve the last valid tokensPerSecond", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	const emitDelta = (delta: string, type = "text_delta") => {
+		child.stdout.write(
+			line({ type: "message_update", assistantMessageEvent: { type, contentIndex: 0, delta } }),
+		);
+	};
+	const emitEnd = (overrides: Record<string, unknown> = {}) => {
+		child.stdout.write(
+			line({
+				type: "message_end",
+				message: assistant("round", {
+					usage: usage({ input: 1, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 21 }),
+					...overrides,
+				}),
+			}),
+		);
+	};
+	const emitInvalidSamples = () => {
+		// Zero decode duration: delta and message_end share a timestamp.
+		child.stdout.write(line({ type: "message_start", message: assistant("") }));
+		clock.value += 1000;
+		emitDelta("x");
+		emitEnd();
+
+		// Incomplete usage is rejected by normalizeUsage.
+		clock.value += 100;
+		child.stdout.write(line({ type: "message_start", message: assistant("") }));
+		clock.value += 500;
+		emitDelta("x");
+		clock.value += 1000;
+		emitEnd({ usage: { input: 1, output: 50 } });
+
+		// Aborted and error responses never count even with large output usage.
+		for (const stopReason of ["aborted", "error"]) {
+			clock.value += 100;
+			child.stdout.write(line({ type: "message_start", message: assistant("") }));
+			clock.value += 500;
+			emitDelta("x");
+			clock.value += 1000;
+			emitEnd({
+				stopReason,
+				usage: usage({ input: 1, output: 500, cacheRead: 0, cacheWrite: 0, totalTokens: 501 }),
+			});
+		}
+
+		// A new message_start must discard the previous message's decode start.
+		clock.value += 100;
+		child.stdout.write(line({ type: "message_start", message: assistant("") }));
+		clock.value += 500;
+		emitDelta("draft");
+		clock.value += 1000;
+		child.stdout.write(line({ type: "message_start", message: assistant("") }));
+		clock.value += 1000;
+		emitEnd();
+
+		// Empty deltas and non-delta updates do not start decode timing.
+		clock.value += 100;
+		child.stdout.write(line({ type: "message_start", message: assistant("") }));
+		clock.value += 500;
+		emitDelta("");
+		clock.value += 500;
+		child.stdout.write(
+			line({ type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } }),
+		);
+		clock.value += 500;
+		emitEnd();
+	};
+
+	emitInvalidSamples();
+	assert.equal(current.run.metrics.tokensPerSecond, undefined);
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	emitDelta("baseline");
+	clock.value += 2000;
+	emitEnd({ usage: usage({ input: 1, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 11 }) });
+	assert.equal(current.run.metrics.tokensPerSecond, 5);
+
+	emitInvalidSamples();
+	assert.equal(current.run.metrics.tokensPerSecond, 5);
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.status, "completed");
+	assert.equal(run.metrics.tokensPerSecond, 5);
+});
+
+test("a direct message_update without message_start starts decoding at its first non-empty delta", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+
+	clock.value += 3000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "first token" },
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, undefined);
+	clock.value += 2000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("answer", {
+				usage: usage({ input: 1, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 41 }),
+			}),
+		}),
+	);
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.status, "completed");
+	assert.equal(run.metrics.tokensPerSecond, 20);
+	assert.equal(run.metrics.generationMs, 2000);
+});
+
+test("a fallback message_update after a prior decode window does not reuse its decode start", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "draft" } }),
+	);
+	clock.value += 2000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("aborted draft", {
+				stopReason: "aborted",
+				usage: usage({ input: 1, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 51 }),
+			}),
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, undefined);
+
+	// message_end closes the previous live message, so the next direct update takes the fallback branch.
+	clock.value += 5000;
+	child.stdout.write(
+		line({
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "fresh start" },
+		}),
+	);
+	clock.value += 2000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("fresh", {
+				usage: usage({ input: 1, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 11 }),
+			}),
+		}),
+	);
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.status, "completed");
+	assert.equal(run.metrics.tokensPerSecond, 5);
+});
+
+test("clock rewind and zero-output samples are skipped without corrupting tokensPerSecond", async () => {
+	const current = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	const child = children[0]!;
+	const emitInvalidRounds = () => {
+		child.stdout.write(line({ type: "message_start", message: assistant("") }));
+		clock.value += 1000;
+		child.stdout.write(
+			line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" } }),
+		);
+		clock.value -= 1500;
+		child.stdout.write(
+			line({
+				type: "message_end",
+				message: assistant("rewound", {
+					usage: usage({ input: 1, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 21 }),
+				}),
+			}),
+		);
+
+		clock.value += 10_000;
+		child.stdout.write(line({ type: "message_start", message: assistant("") }));
+		clock.value += 1000;
+		child.stdout.write(
+			line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "y" } }),
+		);
+		clock.value += 1000;
+		child.stdout.write(
+			line({
+				type: "message_end",
+				message: assistant("zero", {
+					usage: usage({ input: 1, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 1 }),
+				}),
+			}),
+		);
+	};
+
+	emitInvalidRounds();
+	assert.equal(current.run.metrics.tokensPerSecond, undefined);
+
+	child.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	child.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "base" } }),
+	);
+	clock.value += 2000;
+	child.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("base", {
+				usage: usage({ input: 1, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 11 }),
+			}),
+		}),
+	);
+	assert.equal(current.run.metrics.tokensPerSecond, 5);
+
+	emitInvalidRounds();
+	assert.equal(current.run.metrics.tokensPerSecond, 5);
+	current.writeSession();
+	child.close();
+	const run = await pending;
+	assert.equal(run.status, "completed");
+	assert.ok(Number.isFinite(run.metrics.tokensPerSecond));
+	assert.equal(run.metrics.tokensPerSecond, 5);
+});
+
+test("a reused executor computes each run's tokensPerSecond from fresh samples", async () => {
+	const first = fixture();
+	const clock = new Clock();
+	const { executor, children } = harness({ now: clock.now });
+	const firstPending = executor.execute(first.request, undefined);
+	await waitForSpawn(children);
+	const firstChild = children[0]!;
+	firstChild.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 1000;
+	firstChild.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "first" } }),
+	);
+	clock.value += 1000;
+	firstChild.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("first", {
+				usage: usage({ input: 1, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 21 }),
+			}),
+		}),
+	);
+	first.writeSession();
+	firstChild.close();
+	const firstRun = await firstPending;
+	assert.equal(firstRun.status, "completed");
+	assert.equal(firstRun.metrics.tokensPerSecond, 20);
+
+	const second = fixture();
+	const secondPending = executor.execute(second.request, undefined);
+	await waitForSpawn(children, 2);
+	const secondChild = children[1]!;
+	assert.equal(second.run.metrics.tokensPerSecond, undefined);
+	secondChild.stdout.write(line({ type: "message_start", message: assistant("") }));
+	clock.value += 5000;
+	secondChild.stdout.write(
+		line({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "second" } }),
+	);
+	assert.equal(second.run.metrics.tokensPerSecond, undefined);
+	clock.value += 1000;
+	secondChild.stdout.write(
+		line({
+			type: "message_end",
+			message: assistant("second", {
+				usage: usage({ input: 1, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 11 }),
+			}),
+		}),
+	);
+	second.writeSession();
+	secondChild.close();
+	const secondRun = await secondPending;
+	assert.equal(secondRun.status, "completed");
+	assert.equal(secondRun.metrics.tokensPerSecond, 10);
+	assert.equal(executor.activeCount(), 0);
 });
 
 test("deferred responses fail without inventing effective thinking or erasing earlier output", async () => {

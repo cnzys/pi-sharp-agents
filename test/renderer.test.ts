@@ -76,6 +76,18 @@ test("token and missing-value formatting follows the display contract", () => {
 	assert.equal(formatRunMetrics(value), "— · — · ?/? (?%) · —");
 });
 
+test("formatRunMetrics formats tokensPerSecond directly without recalculating from generationMs", () => {
+	const value = run();
+	value.startedAt = new Date(0).toISOString();
+	value.metrics = {
+		executionMs: 142_000,
+		generationMs: 999_999,
+		outputTokens: 1,
+		tokensPerSecond: 101.063,
+	};
+	assert.equal(formatRunMetrics(value), "101 tok/s · — · ?/? (?%) · 2m22s");
+});
+
 test("durations use whole-second precision without rounding up", () => {
 	assert.equal(formatDuration(90_500), "1m30s");
 	assert.equal(formatDuration(30_999), "30s");

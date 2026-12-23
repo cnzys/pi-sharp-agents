@@ -62,6 +62,10 @@ interface Collector {
 	startedAt: number;
 	generationMs: number;
 	generationStartedAt: number | undefined;
+	decodeStartedAt: number | undefined;
+	decodeElapsedMs: number;
+	decodeOutputTokens: number;
+	terminationAt: number | undefined;
 	liveText: Map<number, string>;
 	liveAssistant: boolean;
 	assistantMessages: number;
@@ -70,7 +74,6 @@ interface Collector {
 	lastNonEmptyOutput: string;
 	mismatchedModel: string | undefined;
 	agentSettledAborted: boolean;
-	hasOutputUsage: boolean;
 	emit: (at: number) => void;
 }
 
@@ -230,14 +233,10 @@ function runMetricsGeneration(collector: Collector, at: number): void {
 }
 
 function closeGeneration(collector: Collector, at: number, authoritativeDurationMs?: number): void {
-	if (authoritativeDurationMs !== undefined) {
-		collector.generationMs += authoritativeDurationMs;
-		collector.generationStartedAt = undefined;
-		collector.run.metrics.generationMs = collector.generationMs;
-		return;
-	}
 	if (collector.generationStartedAt === undefined) return;
-	collector.generationMs += Math.max(0, at - collector.generationStartedAt);
+	collector.generationMs += authoritativeDurationMs !== undefined
+		? authoritativeDurationMs
+		: Math.max(0, at - collector.generationStartedAt);
 	collector.generationStartedAt = undefined;
 	collector.run.metrics.generationMs = collector.generationMs;
 }
@@ -276,9 +275,9 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 				});
 			}
 			collector.generationStartedAt = at;
+			collector.decodeStartedAt = undefined;
 			run.output = liveText(collector.liveText);
 			run.metrics.outputTokens = run.usage?.output ?? 0;
-			collector.hasOutputUsage = run.usage !== undefined;
 			break;
 		}
 		case "message_update": {
@@ -288,7 +287,16 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 				collector.liveAssistant = true;
 				collector.liveText = new Map();
 				collector.generationStartedAt = at;
+				collector.decodeStartedAt = undefined;
 				run.output = "";
+			}
+			if (
+				collector.decodeStartedAt === undefined &&
+				(update.type === "thinking_delta" || update.type === "text_delta" || update.type === "toolcall_delta") &&
+				typeof update.delta === "string" &&
+				update.delta.length > 0
+			) {
+				collector.decodeStartedAt = at;
 			}
 			const contentIndex =
 				typeof update.contentIndex === "number" && Number.isInteger(update.contentIndex) && update.contentIndex >= 0
@@ -307,7 +315,6 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 			const streamingUsage = normalizeUsage(event.usage);
 			if (streamingUsage) {
 				run.metrics.outputTokens = (run.usage?.output ?? 0) + streamingUsage.output;
-				collector.hasOutputUsage = true;
 			}
 			break;
 		}
@@ -345,9 +352,24 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 			if (usage) {
 				run.usage = addUsage(run.usage, usage);
 				run.metrics.outputTokens = run.usage.output;
-				collector.hasOutputUsage = true;
 				updateLatestUsageMetrics(collector, message, usage);
 			}
+			const decodeMs = collector.decodeStartedAt === undefined ? undefined : at - collector.decodeStartedAt;
+			const completedForSpeed =
+				message.stopReason === "stop" || message.stopReason === "toolUse" || message.stopReason === "length";
+			if (
+				collector.terminationAt === undefined &&
+				completedForSpeed &&
+				usage !== undefined &&
+				usage.output > 0 &&
+				decodeMs !== undefined &&
+				decodeMs > 0
+			) {
+				collector.decodeElapsedMs += decodeMs;
+				collector.decodeOutputTokens += usage.output;
+				run.metrics.tokensPerSecond = (collector.decodeOutputTokens * 1000) / collector.decodeElapsedMs;
+			}
+			collector.decodeStartedAt = undefined;
 			break;
 		}
 		case "turn_end":
@@ -547,6 +569,10 @@ export class PiProcessExecutor implements ProcessExecutor {
 			startedAt,
 			generationMs: 0,
 			generationStartedAt: undefined,
+			decodeStartedAt: undefined,
+			decodeElapsedMs: 0,
+			decodeOutputTokens: 0,
+			terminationAt: undefined,
 			liveText: new Map(),
 			liveAssistant: false,
 			assistantMessages: 0,
@@ -555,15 +581,9 @@ export class PiProcessExecutor implements ProcessExecutor {
 			lastNonEmptyOutput: "",
 			mismatchedModel: undefined,
 			agentSettledAborted: false,
-			hasOutputUsage: false,
 			emit: (at: number) => {
 				run.metrics.executionMs = Math.max(0, at - startedAt);
 				runMetricsGeneration(collector, at);
-				if (collector.hasOutputUsage && run.metrics.generationMs > 0) {
-					run.metrics.tokensPerSecond = (run.metrics.outputTokens * 1000) / run.metrics.generationMs;
-				} else {
-					delete run.metrics.tokensPerSecond;
-				}
 				try {
 					request.onUpdate?.(run);
 				} catch (error) {
@@ -623,7 +643,9 @@ export class PiProcessExecutor implements ProcessExecutor {
 		const beginTermination = () => {
 			if (active.closed || active.killStarted || !active.child) return;
 			active.killStarted = true;
-			closeGeneration(collector, this.now());
+			const at = this.now();
+			collector.terminationAt = at;
+			closeGeneration(collector, at);
 			terminate(active.child, "SIGTERM");
 			active.killTimer = setTimeout(() => {
 				if (!active.closed && active.child) terminate(active.child, "SIGKILL");
@@ -633,8 +655,13 @@ export class PiProcessExecutor implements ProcessExecutor {
 		active.stop = (reason) => {
 			if (active.closed || active.terminationReason) return;
 			active.terminationReason = reason;
-			if (active.child) beginTermination();
-			else closeGeneration(collector, this.now());
+			if (active.child) {
+				beginTermination();
+			} else {
+				const at = this.now();
+				collector.terminationAt = at;
+				closeGeneration(collector, at);
+			}
 		};
 
 		if (signal) {
