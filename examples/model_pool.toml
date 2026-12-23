@@ -1,29 +1,32 @@
 # This model pool configuration contains one table per exact model + thinking
 # combination. The table key and label are the full modelId without its first
 # provider/ prefix, followed by "-" + thinking.
-# With any configured entries, new delegation accepts only these exact
-# combinations. An empty file permits only the eligible current main Agent's
-# exact model + thinking fallback; this file does not enable runtime models.
-# max_supported_task_difficulty is the single maximum task difficulty this
-# combination can undertake ("L0", "L1", "L2", or "L3").
+# With at least one executable configured combination, new delegation accepts
+# only these exact configured combinations. When there is no executable
+# configured combination (empty pool or all entries orphaned), only the eligible
+# current main Agent's exact model + thinking combination may fall back; this
+# file does not enable runtime models.
+# level is the fixed model combination grade ("M0", "M1", "M2", or "M3") of this
+# exact model + thinking pair, not a maximum task difficulty cap. Different
+# thinking levels of the same base model may have different levels.
 # modalities copy the model's complete Pi runtime input modalities.
 [models."small-model-low"]
 model = "provider-a/small-model"
 thinking = "low"
-max_supported_task_difficulty = "L0"
+level = "M0"
 label = "small-model-low"
 modalities = ["text"]
 
 [models."k3.1-pro-low"]
 model = "kimi-coding/k3.1-pro"
 thinking = "low"
-max_supported_task_difficulty = "L2"
+level = "M1"
 label = "k3.1-pro-low"
 modalities = ["text", "image"]
 
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"
 thinking = "high"
-max_supported_task_difficulty = "L2"
+level = "M2"
 label = "k3.1-pro-high"
 modalities = ["text", "image"]

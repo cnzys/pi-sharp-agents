@@ -11,7 +11,7 @@ function model(provider: string, id: string, input = ["text"]): Model<Api> {
 
 function modelPoolEntry(modelId: string, thinking: ModelPoolEntry["thinking"]): ModelPoolEntry {
 	return {
-		model: modelId, thinking, maxSupportedTaskDifficulty: "L1", label: `${modelId.slice(modelId.indexOf("/") + 1)}-${thinking}`,
+		model: modelId, thinking, level: "M1", label: `${modelId.slice(modelId.indexOf("/") + 1)}-${thinking}`,
 		modalities: ["text"], tags: [],
 	};
 }
@@ -59,7 +59,7 @@ test("diagnostics identify base runtime models, missing configuration and orphan
 	const text = formatAgentDiagnostics(ctx, state);
 	assert.match(text, /subagent extensions: npm:user-approved, \/extensions\/local\.ts/);
 	assert.match(text, /Available model \+ thinking combinations/);
-	assert.match(text, /model=p\/configured \| thinking=low \| source=configured \| max_supported_task_difficulty=L1 \| label=configured-low/);
+	assert.match(text, /model=p\/configured \| thinking=low \| source=configured \| level=M1 \| label=configured-low/);
 	assert.match(text, /missing model pool configuration[\s\S]*- p\/org\/missing/);
 	assert.doesNotMatch(text, /missing model pool configuration[\s\S]*- p\/configured/);
 	assert.match(text, /not-installed-low \| model=p\/not-installed \| thinking=low \| reason=model unregistered/);
@@ -88,11 +88,51 @@ test("diagnostics identify the main Agent fallback without reporting it as missi
 	assert.match(text, /subagent extensions: \(none; Pi built-ins are always loaded\)/);
 	assert.match(text, /model=p\/main \| thinking=high \| source=main-agent-fallback \| label=main-high/);
 	assert.match(text, /modalities=text,image/);
-	assert.doesNotMatch(text, /source=main-agent-fallback[^\n]*max_supported_task_difficulty=/);
+	assert.doesNotMatch(text, /source=main-agent-fallback[^\n]*level=/);
 	const missing = text.split("## Available models missing model pool configuration (new delegation blocked)")[1]?.split("##")[0];
 	assert.ok(missing);
 	assert.doesNotMatch(missing, /p\/main/);
 	assert.match(missing, /p\/other/);
+});
+
+test("diagnostics show main fallback for an all-orphan pool and still list every orphan reason", () => {
+	const main = model("p", "main");
+	const textOnly = model("p", "text-only");
+	const scopedOut = model("p", "scoped-out");
+	const registeredUnavailable = model("p", "registered-unavailable");
+	const available = [main, textOnly, scopedOut];
+	const all = [...available, registeredUnavailable];
+	const ctx = {
+		model: main,
+		thinkingLevel: "high",
+		modelRegistry: { getAvailable: () => available, getAll: () => all },
+		scopedModels: [{ model: main }, { model: textOnly }],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionCommandContext;
+	const state: DiagnosticsState = {
+		config: validConfig(),
+		registry: { agents: new Map(), diagnostics: [] },
+		modelPoolEntries: {
+			"not-installed-low": modelPoolEntry("p/not-installed", "low"),
+			"registered-unavailable-low": modelPoolEntry("p/registered-unavailable", "low"),
+			"scoped-out-low": modelPoolEntry("p/scoped-out", "low"),
+			"text-only-xhigh": modelPoolEntry("p/text-only", "xhigh"),
+		},
+		records: [], recordDiagnostics: [], activeCount: 0, queuedCount: 0,
+	};
+	const text = formatAgentDiagnostics(ctx, state);
+	const availableSection = text.split("## Available model + thinking combinations")[1]?.split("## Available models missing")[0];
+	assert.ok(availableSection);
+	assert.match(availableSection, /model=p\/main \| thinking=high \| source=main-agent-fallback \| label=main-high/);
+	assert.doesNotMatch(availableSection, /level=|tags=/);
+	assert.doesNotMatch(availableSection, /not-installed-low|scoped-out-low|text-only-xhigh/);
+	assert.match(text, /not-installed-low \| model=p\/not-installed \| thinking=low \| reason=model unregistered/);
+	assert.match(text, /registered-unavailable-low \| model=p\/registered-unavailable \| thinking=low \| reason=model unavailable/);
+	assert.match(text, /scoped-out-low \| model=p\/scoped-out \| thinking=low \| reason=out of scope/);
+	assert.match(text, /text-only-xhigh \| model=p\/text-only \| thinking=xhigh \| reason=thinking unsupported/);
+	const missingSection = text.split("## Available models missing model pool configuration (new delegation blocked)")[1]?.split("##")[0];
+	assert.ok(missingSection);
+	assert.doesNotMatch(missingSection, /p\/main/);
 });
 
 test("diagnostics never advertise main fallback while configuration failed or is uninitialized", () => {

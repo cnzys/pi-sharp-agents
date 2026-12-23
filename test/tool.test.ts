@@ -320,7 +320,7 @@ test("Agent tool uses the current extension whitelist for create and resume with
 			}]]), diagnostics: [] }),
 			getModelPoolEntries: () => ({
 				"runtime-model-low": {
-					model: "p/runtime-model", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "runtime-model-low",
+					model: "p/runtime-model", thinking: "low", level: "M1", label: "runtime-model-low",
 					tags: [], modalities: ["text"],
 				} satisfies ModelPoolEntry,
 			}),
@@ -444,11 +444,12 @@ test("Agent tool uses the current extension whitelist for create and resume with
 	}
 });
 
-test("Agent tool rejects an unconfigured main combination when model_pool is nonempty", async () => {
+test("Agent tool rejects an unconfigured main combination when an executable configured candidate exists", async () => {
 	const previousMarker = process.env[SUBAGENT_ENV];
 	delete process.env[SUBAGENT_ENV];
 	try {
 		const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+		const otherModel = { provider: "p", id: "other-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
 		const config = {
 			version: 1,
 			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
@@ -462,7 +463,7 @@ test("Agent tool rejects an unconfigured main combination when model_pool is non
 				name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
 			}]]), diagnostics: [] }),
 			getModelPoolEntries: () => ({ "other-model-low": {
-				model: "p/other-model", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "other-model-low",
+				model: "p/other-model", thinking: "low", level: "M1", label: "other-model-low",
 				tags: [], modalities: ["text"],
 			} satisfies ModelPoolEntry }),
 			manager: { runBatch: () => { throw new Error("must not execute"); } },
@@ -470,7 +471,7 @@ test("Agent tool rejects an unconfigured main combination when model_pool is non
 		const ctx = {
 			cwd: process.cwd(),
 			sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
-			modelRegistry: { getAvailable: () => [model] },
+			modelRegistry: { getAvailable: () => [model, otherModel] },
 			model,
 			thinkingLevel: "low",
 			scopedModels: [],
@@ -504,6 +505,58 @@ test("Agent tool rejects an unconfigured main combination when model_pool is non
 		assert.match(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /Duplicate task label: Inspect runtime model/);
 		assert.match(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /distinct title/);
 		assert.doesNotMatch(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /configuration label|same combination|split them|suffix/i);
+	} finally {
+		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
+		else process.env[SUBAGENT_ENV] = previousMarker;
+	}
+});
+
+test("Agent tool with an all-orphan pool falls back only to the exact main combination", async () => {
+	const previousMarker = process.env[SUBAGENT_ENV];
+	delete process.env[SUBAGENT_ENV];
+	try {
+		const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+		const otherAvailable = { provider: "p", id: "other-available", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+		const config = {
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
+			paths: {},
+		} as unknown as ConfigSnapshot;
+		const runtime = {
+			getConfig: () => config,
+			getConfigError: () => undefined,
+			getRegistry: () => ({ agents: new Map([["coder", {
+				name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
+			}]]), diagnostics: [] }),
+			getModelPoolEntries: () => ({ "other-model-low": {
+				model: "p/other-model", thinking: "low", level: "M1", label: "other-model-low",
+				tags: [], modalities: ["text"],
+			} satisfies ModelPoolEntry }),
+			manager: { runBatch: () => { throw new Error("must not execute"); } },
+		} as unknown as AgentToolRuntime;
+		const ctx = {
+			cwd: process.cwd(),
+			sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+			modelRegistry: { getAvailable: () => [model, otherAvailable] },
+			model,
+			thinkingLevel: "low",
+			scopedModels: [],
+			isProjectTrusted: () => false,
+		} as unknown as ExtensionToolContext;
+		const tool = createAgentTool(runtime);
+		for (const [callId, requestedModel, thinking] of [
+			["fallback-other-thinking", "p/runtime-model", "medium"],
+			["fallback-other-thinking-high", "p/runtime-model", "high"],
+			["fallback-other-model", "p/other-available", "low"],
+			["fallback-orphan-model", "p/other-model", "low"],
+		] as const) {
+			const result = await tool.execute(callId, {
+				subagent_arr: [{ mode: "create", label: "Reject non-exact fallback", agent_type: "coder", prompt: "test", model: requestedModel, thinking }],
+			}, undefined, undefined, ctx);
+			assert.equal(result.details.results[0]?.error?.kind, "model_unavailable", `${requestedModel} + ${thinking}`);
+			assert.ok(result.details.results[0]?.error?.message?.includes(`${requestedModel} + ${thinking}`));
+		}
 	} finally {
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
 		else process.env[SUBAGENT_ENV] = previousMarker;
@@ -583,7 +636,7 @@ test("Agent tool accepts distinct task titles that share one model and thinking 
 			}]]), diagnostics: [] }),
 			getModelPoolEntries: () => ({
 				"runtime-model-low": {
-					model: "p/runtime-model", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "runtime-model-low",
+					model: "p/runtime-model", thinking: "low", level: "M1", label: "runtime-model-low",
 					tags: [], modalities: ["text"],
 				} satisfies ModelPoolEntry,
 			}),
@@ -1507,7 +1560,7 @@ test("create returns unsupported_thinking only when the model is available and i
 	const beta = { provider: "p", id: "beta", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
 	const alphaLowPool = {
 		"alpha-low": {
-			model: "p/alpha", thinking: "low", maxSupportedTaskDifficulty: "L1", label: "alpha-low",
+			model: "p/alpha", thinking: "low", level: "M1", label: "alpha-low",
 			tags: [], modalities: ["text"],
 		} satisfies ModelPoolEntry,
 	};

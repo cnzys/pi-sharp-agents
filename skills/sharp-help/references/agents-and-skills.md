@@ -27,10 +27,10 @@ Pi 启动时只公布 skill 名称、描述和路径，任务匹配时才加载�
 | skill | 用途 | 自动与手动调用 |
 | --- | --- | --- |
 | `sharp-log-exploration` | 指导主 Agent 安排非格式化日志的读取、筛选与统计委派（默认委派 `explore`），汇总事实、区分已证实事实与推断并决定是否进入修复流程 | 允许自动加载；也可显式调用 `/skill:sharp-log-exploration` |
-| `sharp-write-model-pool` | 从应用 `config.toml` 的 `[model_pool]` 排除项后的完整运行时模型生成配置草稿，读取、严格校验并展示 `model-tag.toml` 的 `tags`，按三列输入生成 `max_supported_task_difficulty`；完整组合列表通过全部校验后直接展示草稿与差异，将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认，不写入 `tags` | 禁止自动调用，只能由用户显式执行 `/skill:sharp-write-model-pool`；写后校验成功后执行 `/reload` |
+| `sharp-write-model-pool` | 从应用 `config.toml` 的 `[model_pool]` 排除项后的完整运行时模型生成配置草稿，读取、严格校验并展示 `model-tag.toml` 的 `tags`，按模型简写、thinking、单个模型组合等级三列输入（如 `step-5 high M2`）生成 `level` 模型组合等级（不猜测等级）；完整组合列表通过全部校验后直接展示草稿与差异，将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认，不写入 `tags` | 禁止自动调用，只能由用户显式执行 `/skill:sharp-write-model-pool`；写后校验成功后执行 `/reload` |
 | `sharp-help` | 提供当前扩展的委派、路由、配置、agent、skill 和命令帮助 | 允许自动加载；也可显式调用 `/skill:sharp-help`，或在命令后追加具体问题 |
 
-`sharp-write-model-pool` 是全量重建流程，不是增量追加。它只写用户级 `model_pool.toml`，只读 `config.toml` 的 `[model_pool]` 排除配置和 `model-tag.toml`，不创建或修改 `config.toml` 与 `model-tag.toml`，也不修改 scopedModels 或 scopedAgents。`model-tag.toml` 同时供该 skill 和扩展运行时读取，扩展按完整 `provider/modelId` 派生内部 `tags` 用于委派目录与标签筛选；标签仍由用户手动维护。`config.toml` 的 `[model_pool]` 排除项仅供该 skill 过滤构建候选，不影响运行时模型目录或 resume。现有模型池含旧 `difficulty` 或已废弃内嵌能力字段时不再兼容忽略，须先手动迁移。模型池或 `model-tag.toml` 修改后都需要 `/reload` 才会重新加载当前扩展配置；仅修改 `model-tag.toml` 后 `/reload` 即可，无需重建模型池，修改 `[model_pool]` 排除项后则需重新全量重建模型池。
+`sharp-write-model-pool` 是全量重建流程，不是增量追加。它只写用户级 `model_pool.toml`，只读 `config.toml` 的 `[model_pool]` 排除配置和 `model-tag.toml`，不创建或修改 `config.toml` 与 `model-tag.toml`，也不修改 scopedModels 或 scopedAgents。`model-tag.toml` 同时供该 skill 和扩展运行时读取，扩展按完整 `provider/modelId` 派生内部 `tags` 用于委派目录与标签筛选；标签仍由用户手动维护。`config.toml` 的 `[model_pool]` 排除项仅供该 skill 过滤构建候选，不影响运行时模型目录或 resume。现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty`、`level` 中的旧 L 值或已废弃内嵌能力字段时不再兼容忽略（会导致运行时配置加载原子失败），须先手动迁移为 `level` 并重新按组合定级，不做自动换算。模型池或 `model-tag.toml` 修改后都需要 `/reload` 才会重新加载当前扩展配置；仅修改 `model-tag.toml` 后 `/reload` 即可，无需重建模型池，修改 `[model_pool]` 排除项后则需重新全量重建模型池。
 
 新增或修改已发现的 skill 后，执行 `/reload`；如果 Pi 没有重新扫描到新资源，重启 Pi 并检查启动诊断和对应的 `/skill:<name>` 命令。
 

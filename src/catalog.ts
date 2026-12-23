@@ -54,15 +54,11 @@ function runtimeEntry(model: Model<Api>): ModelRuntimeEntry {
 }
 
 /**
- * Configured entries are the normal candidates. Only a genuinely empty merged
- * model_pool enables the current main Agent's exact combination as a fallback.
+ * Executable configured entries are the normal candidates. Only when no
+ * configured combination is executable (empty or fully orphaned pool) is the
+ * eligible current main Agent exact combination used as a fallback.
  */
 export function buildModelCatalog(ctx: ModelCatalogContext, modelPoolEntries: Record<string, ModelPoolEntry>): CatalogEntry[] {
-	if (Object.keys(modelPoolEntries).length === 0) {
-		const fallback = buildMainAgentFallback(ctx);
-		return fallback ? [fallback] : [];
-	}
-
 	const catalog: CatalogEntry[] = [];
 	const seen = new Set<string>();
 	for (const model of ctx.modelRegistry.getAvailable()) {
@@ -77,7 +73,9 @@ export function buildModelCatalog(ctx: ModelCatalogContext, modelPoolEntries: Re
 			catalog.push({ ...runtime, source: "configured", info });
 		}
 	}
-	return catalog;
+	if (catalog.length > 0) return catalog;
+	const fallback = buildMainAgentFallback(ctx);
+	return fallback ? [fallback] : [];
 }
 
 function buildMainAgentFallback(ctx: ModelCatalogContext): MainAgentFallbackCatalogEntry | undefined {
@@ -137,7 +135,7 @@ export function formatCatalogLine(entry: CatalogEntry): string {
 		`source=${entry.source}`,
 	];
 	if (entry.source === "configured") {
-		fields.push(`max_supported_task_difficulty=${inline(entry.info.maxSupportedTaskDifficulty)}`);
+		fields.push(`level=${inline(entry.info.level)}`);
 	}
 	fields.push(
 		`label=${inline(info.label)}`,

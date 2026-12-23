@@ -23,7 +23,8 @@ export const BUILTIN_SUBAGENT_EXTENSIONS = [
 ] as const;
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export const TASK_DIFFICULTIES = ["L0", "L1", "L2", "L3"] as const;
+export const MODEL_LEVELS = ["M0", "M1", "M2", "M3"] as const;
+export const TASK_LEVELS = ["T0", "T1", "T2", "T3"] as const;
 
 export const NESTED_DELEGATION_TOOLS = [
 	"Agent",

@@ -111,7 +111,7 @@ test("new URL runtime resource literals resolve inside the package files set", (
 interface RawPoolEntry {
 	model: string;
 	thinking: string;
-	max_supported_task_difficulty: string;
+	level: string;
 	label: string;
 	modalities: string[];
 }
@@ -161,7 +161,7 @@ test("example TOML files load completely and derive model tags", (t) => {
 		assert.deepEqual(loaded.modelPoolEntries[key], {
 			model: rawEntry.model,
 			thinking: rawEntry.thinking,
-			maxSupportedTaskDifficulty: rawEntry.max_supported_task_difficulty,
+			level: rawEntry.level,
 			label: rawEntry.label,
 			tags: expectedTags,
 			modalities: rawEntry.modalities,
@@ -169,6 +169,11 @@ test("example TOML files load completely and derive model tags", (t) => {
 	}
 	assert.deepEqual(loaded.modelPoolEntries["k3.1-pro-high"]?.tags, ["图片识别"]);
 	assert.deepEqual(loaded.modelPoolEntries["small-model-low"]?.tags, []);
+	assert.deepEqual(
+		Object.fromEntries(Object.entries(loaded.modelPoolEntries).map(([key, entry]) => [key, entry.level])),
+		{ "k3.1-pro-high": "M2", "k3.1-pro-low": "M1", "small-model-low": "M0" },
+	);
+	assert.notEqual(loaded.modelPoolEntries["k3.1-pro-low"]?.level, loaded.modelPoolEntries["k3.1-pro-high"]?.level);
 });
 
 test("example subagent relative and home extensions resolve from config directory and homedir", (t) => {

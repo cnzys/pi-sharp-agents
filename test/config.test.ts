@@ -23,7 +23,7 @@ function write(filePath: string, content: string): void {
 
 function validModelPoolEntry(extra = "", entry = `model = "provider/model"
 thinking = "low"
-max_supported_task_difficulty = "L1"
+level = "M1"
 label = "model-low"`): string {
 	return `[models."model-low"]\n${entry}\n${extra}`;
 }
@@ -367,28 +367,28 @@ tags = []
 	write(paths.userModelPool, `[models."model-low"]
 model = "provider/model"
 thinking = "low"
-max_supported_task_difficulty = "L1"
+level = "M1"
 label = "model-low"
 [models."model-high"]
 model = "provider/model"
 thinking = "high"
-max_supported_task_difficulty = "L2"
+level = "M2"
 label = "model-high"
 [models."org/model-low"]
 model = "provider/org/model"
 thinking = "low"
-max_supported_task_difficulty = "L0"
+level = "M0"
 label = "org/model-low"
 `);
 	write(paths.projectModelPool, `[models."model-medium"]
 model = "provider/model"
 thinking = "medium"
-max_supported_task_difficulty = "L3"
+level = "M3"
 label = "model-medium"
 [models."project-only-low"]
 model = "provider/project-only"
 thinking = "low"
-max_supported_task_difficulty = "L1"
+level = "M1"
 label = "project-only-low"
 `);
 	const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
@@ -419,12 +419,12 @@ enabled = [" coder ", "coder", "explore"]
 	write(paths.userModelPool, `[models."model-low"]
 model = "provider/model"
 thinking = "low"
-max_supported_task_difficulty = "L0"
+level = "M1"
 label = "model-low"
 [models."model-high"]
 model = "provider/model"
 thinking = "high"
-max_supported_task_difficulty = "L2"
+level = "M2"
 label = "model-high"
 modalities = ["text", "image"]
 `);
@@ -433,8 +433,11 @@ modalities = ["text", "image"]
 	assert.ok(loaded.snapshot);
 	assert.deepEqual(loaded.snapshot.scopedAgents, ["coder", "explore"]);
 	assert.deepEqual(loaded.modelPoolEntries["model-low"], {
-		model: "provider/model", thinking: "low", maxSupportedTaskDifficulty: "L0", label: "model-low", tags: ["图片识别"], modalities: ["text"],
+		model: "provider/model", thinking: "low", level: "M1", label: "model-low", tags: ["图片识别"], modalities: ["text"],
 	});
+	assert.equal(loaded.modelPoolEntries["model-high"]?.level, "M2");
+	assert.notEqual(loaded.modelPoolEntries["model-low"].level, loaded.modelPoolEntries["model-high"]?.level);
+	assert.equal("maxSupportedTaskDifficulty" in loaded.modelPoolEntries["model-low"], false);
 	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.tags, ["图片识别"]);
 	assert.deepEqual(loaded.modelPoolEntries["model-high"]?.modalities, ["text", "image"]);
 });
@@ -480,34 +483,39 @@ test("model-tag rejects invalid TOML, fields, keys and strings atomically", asyn
 	}
 });
 
-test("model_pool max_supported_task_difficulty requires one exact scalar task difficulty", async (t) => {
+test("model_pool level requires one exact scalar model combination level and rejects legacy fields", async (t) => {
 	const cwd = tempDir(t);
 	const agentDir = path.join(cwd, "agent");
 	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
 	const valid = validModelPoolEntry();
-	const fieldPath = `${filePath}: models."model-low".max_supported_task_difficulty`;
+	const fieldPath = `${filePath}: models."model-low".level`;
 
-	for (const level of ["L0", "L1", "L2", "L3"]) {
+	for (const level of ["M0", "M1", "M2", "M3"]) {
 		await t.test(`accepts ${level}`, () => {
-			write(filePath, valid.replace('max_supported_task_difficulty = "L1"', `max_supported_task_difficulty = "${level}"`));
+			write(filePath, valid.replace('level = "M1"', `level = "${level}"`));
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.error, undefined);
-			assert.equal(loaded.modelPoolEntries["model-low"]?.maxSupportedTaskDifficulty, level);
+			assert.equal(loaded.modelPoolEntries["model-low"]?.level, level);
 		});
 	}
 
-	const expectedMessage = `${fieldPath} is required and must be one of L0, L1, L2, L3 (single string, not an array)`;
+	const expectedMessage = `${fieldPath} is required and must be one of M0, M1, M2, M3 (single string, not an array)`;
 	const invalidCases: Array<[string, string]> = [
-		["array", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = ["L1"]')],
-		["multi-element array", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = ["L1", "L2"]')],
-		["empty array", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = []')],
-		["missing", valid.replace('max_supported_task_difficulty = "L1"\n', "")],
-		["unknown level", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "L4"')],
-		["lowercase", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "l1"')],
-		["leading whitespace", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = " L1"')],
-		["trailing whitespace", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "L1 "')],
-		["newline", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "L1\\n"')],
-		["non-string", valid.replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = 1')],
+		["array", valid.replace('level = "M1"', 'level = ["M1"]')],
+		["multi-element array", valid.replace('level = "M1"', 'level = ["M1", "M2"]')],
+		["empty array", valid.replace('level = "M1"', 'level = []')],
+		["missing", valid.replace('level = "M1"\n', "")],
+		["legacy L0", valid.replace('level = "M1"', 'level = "L0"')],
+		["legacy L1", valid.replace('level = "M1"', 'level = "L1"')],
+		["legacy L2", valid.replace('level = "M1"', 'level = "L2"')],
+		["legacy L3", valid.replace('level = "M1"', 'level = "L3"')],
+		["out of range L4", valid.replace('level = "M1"', 'level = "L4"')],
+		["out of range M4", valid.replace('level = "M1"', 'level = "M4"')],
+		["lowercase m1", valid.replace('level = "M1"', 'level = "m1"')],
+		["leading whitespace", valid.replace('level = "M1"', 'level = " M1"')],
+		["trailing whitespace", valid.replace('level = "M1"', 'level = "M1 "')],
+		["newline", valid.replace('level = "M1"', 'level = "M1\\n"')],
+		["non-string number", valid.replace('level = "M1"', 'level = 1')],
 	];
 	for (const [name, document] of invalidCases) {
 		await t.test(name, () => {
@@ -519,12 +527,15 @@ test("model_pool max_supported_task_difficulty requires one exact scalar task di
 		});
 	}
 
-	await t.test("legacy difficulty field is an unknown model_pool field", () => {
-		write(filePath, valid.replace('max_supported_task_difficulty = "L1"', 'difficulty = ["L1"]'));
-		const loaded = loadConfiguration(cwd, { agentDir });
-		assert.equal(loaded.snapshot, undefined);
-		assert.equal(loaded.error, `${filePath}: models."model-low".difficulty is an unknown model_pool field`);
-	});
+	for (const legacyField of ["max_supported_task_difficulty", "difficulty"]) {
+		await t.test(`legacy ${legacyField} field is an unknown model_pool field`, () => {
+			write(filePath, `${valid}${legacyField} = "L1"\n`);
+			const loaded = loadConfiguration(cwd, { agentDir });
+			assert.equal(loaded.snapshot, undefined);
+			assert.deepEqual(loaded.modelPoolEntries, {});
+			assert.equal(loaded.error, `${filePath}: models."model-low".${legacyField} is an unknown model_pool field`);
+		});
+	}
 });
 
 test("modelId hyphens dots and slashes are preserved when deriving labels", (t) => {
@@ -532,7 +543,7 @@ test("modelId hyphens dots and slashes are preserved when deriving labels", (t) 
 	const agentDir = path.join(cwd, "agent");
 	write(getConfigPaths(cwd, agentDir).userModelPool, validModelPoolEntry("", `model = "provider/org/my-model.latest"
 thinking = "high"
-max_supported_task_difficulty = "L2"
+level = "M2"
 label = "org/my-model.latest-high"`).replace('models."model-low"', 'models."org/my-model.latest-high"'));
 	const loaded = loadConfiguration(cwd, { agentDir });
 	assert.equal(loaded.error, undefined);
@@ -546,7 +557,7 @@ test("different providers with the same modelId and thinking produce a real labe
 	const entry = (provider: string) => `[models."shared-low"]
 model = "${provider}/shared"
 thinking = "low"
-max_supported_task_difficulty = "L1"
+level = "M1"
 label = "shared-low"
 `;
 	write(paths.userModelPool, entry("provider-a"));
@@ -562,10 +573,11 @@ test("invalid model_pool entries fail atomically with explicit field errors", as
 	const agentDir = path.join(cwd, "agent");
 	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
 	const cases: Array<[string, string, RegExp]> = [
-		["illegal max_supported_task_difficulty", validModelPoolEntry().replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "L4"'), /max_supported_task_difficulty is required/],
-		["legacy difficulty field", validModelPoolEntry('difficulty = ["L1"]'), /difficulty is an unknown model_pool field/],
+		["illegal level", validModelPoolEntry().replace('level = "M1"', 'level = "L4"'), /level is required and must be one of M0, M1, M2, M3/],
+		["legacy max_supported_task_difficulty field", validModelPoolEntry('max_supported_task_difficulty = "L1"'), /max_supported_task_difficulty is an unknown model_pool field/],
+		["legacy difficulty field", validModelPoolEntry('difficulty = ["M1"]'), /difficulty is an unknown model_pool field/],
 		["retired embedded tags source", validModelPoolEntry(`${["signature", "capabilities"].join("_")} = ["图片识别"]`), /is an unknown model_pool field/],
-		["legacy scalar difficulty alias", validModelPoolEntry('difficulty = "L1"'), /difficulty is an unknown model_pool field/],
+		["legacy scalar difficulty alias", validModelPoolEntry('difficulty = "M1"'), /difficulty is an unknown model_pool field/],
 		["illegal thinking", validModelPoolEntry().replace('thinking = "low"', 'thinking = "maximum"'), /thinking must/],
 		["missing model", validModelPoolEntry().replace('model = "provider/model"\n', ""), /model is required/],
 		["bare model", validModelPoolEntry().replace('model = "provider/model"', 'model = "bare"'), /exact provider\/modelId/],
@@ -599,14 +611,14 @@ test("trusted project entries override exact labels and untrusted files are igno
 	const paths = getConfigPaths(cwd, agentDir);
 	write(paths.userConfig, "[execution]\nmax_concurrency = 2\n");
 	write(paths.projectConfig, "[execution]\nmax_concurrency = 6\n");
-	write(paths.userModelPool, validModelPoolEntry().replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "L2"'));
-	write(paths.projectModelPool, validModelPoolEntry().replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "L3"'));
+	write(paths.userModelPool, validModelPoolEntry().replace('level = "M1"', 'level = "M2"'));
+	write(paths.projectModelPool, validModelPoolEntry().replace('level = "M1"', 'level = "M3"'));
 	const untrusted = loadConfiguration(cwd, { agentDir, projectTrusted: false });
 	assert.equal(untrusted.snapshot?.execution.maxConcurrency, 2);
-	assert.equal(untrusted.modelPoolEntries["model-low"]?.maxSupportedTaskDifficulty, "L2");
+	assert.equal(untrusted.modelPoolEntries["model-low"]?.level, "M2");
 	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(trusted.snapshot?.execution.maxConcurrency, 6);
-	assert.equal(trusted.modelPoolEntries["model-low"]?.maxSupportedTaskDifficulty, "L3");
+	assert.equal(trusted.modelPoolEntries["model-low"]?.level, "M3");
 });
 
 test("project override rejects a different logical combination and permits exact override", async (t) => {
@@ -617,7 +629,7 @@ test("project override rejects a different logical combination and permits exact
 	await t.test("same label different combination", () => {
 		write(paths.projectModelPool, validModelPoolEntry("", `model = "other-provider/model"
 thinking = "low"
-max_supported_task_difficulty = "L1"
+level = "M1"
 label = "model-low"`));
 		const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 		assert.equal(loaded.snapshot, undefined);
@@ -626,11 +638,11 @@ label = "model-low"`));
 	});
 	await t.test("exact combination override is not a duplicate", () => {
 		write(paths.userModelPool, validModelPoolEntry());
-		write(paths.projectModelPool, validModelPoolEntry().replace('max_supported_task_difficulty = "L1"', 'max_supported_task_difficulty = "L2"'));
+		write(paths.projectModelPool, validModelPoolEntry().replace('level = "M1"', 'level = "M2"'));
 		const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 		assert.equal(loaded.error, undefined);
 		assert.equal(Object.keys(loaded.modelPoolEntries).length, 1);
-		assert.equal(loaded.modelPoolEntries["model-low"]?.maxSupportedTaskDifficulty, "L2");
+		assert.equal(loaded.modelPoolEntries["model-low"]?.level, "M2");
 	});
 });
 

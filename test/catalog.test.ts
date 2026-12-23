@@ -44,7 +44,7 @@ function makeContext(
 
 function modelPoolEntry(model = "p/text-only", thinking: ModelPoolEntry["thinking"] = "low", overrides: Partial<ModelPoolEntry> = {}): ModelPoolEntry {
 	return {
-		model, thinking, maxSupportedTaskDifficulty: "L1", label: `${model.slice(model.indexOf("/") + 1)}-${thinking}`,
+		model, thinking, level: "M1", label: `${model.slice(model.indexOf("/") + 1)}-${thinking}`,
 		modalities: ["text"], tags: [], ...overrides,
 	};
 }
@@ -74,7 +74,7 @@ function writeProjectModelPoolEntry(config: ConfigSnapshot, ctx: ModelCatalogCon
 	fs.writeFileSync(config.paths.projectModelPool, `[models."${label}"]
 model = "${selected.provider}/${selected.id}"
 thinking = "low"
-max_supported_task_difficulty = "L0"
+level = "M0"
 label = "${label}"
 modalities = ["text","image"]
 `);
@@ -84,7 +84,7 @@ test("catalog is one entry per exact configured model + thinking combination", (
 	const model = makeModel("p", "org/text-only");
 	const modelPoolEntries = {
 		"text-only-low": modelPoolEntry("p/org/text-only", "low"),
-		"text-only-high": modelPoolEntry("p/org/text-only", "high", { maxSupportedTaskDifficulty: "L2" }),
+		"text-only-high": modelPoolEntry("p/org/text-only", "high", { level: "M2" }),
 		"orphan-model-low": modelPoolEntry("p/orphan-model"),
 	};
 	const catalog = buildModelCatalog(makeContext([model]), modelPoolEntries);
@@ -93,7 +93,7 @@ test("catalog is one entry per exact configured model + thinking combination", (
 	assert.deepEqual(catalog.map((entry) => entry.info.thinking), ["low", "high"]);
 	const resolved = resolveModel(makeContext([model]), "p/org/text-only", "high", modelPoolEntries);
 	assert.ok(resolved.entry?.source === "configured");
-	assert.deepEqual(resolved.entry.info.maxSupportedTaskDifficulty, "L2");
+	assert.deepEqual(resolved.entry.info.level, "M2");
 	assert.match(resolveModel(makeContext([model]), "p/org/text-only", "medium", modelPoolEntries).error ?? "", /Exact model \+ thinking/);
 });
 
@@ -128,7 +128,7 @@ test("runtime-loaded tags appear in exact catalog entries", (t) => {
 	fs.writeFileSync(paths.userModelPool, `[models."text-only-low"]
 model = "p/text-only"
 thinking = "low"
-max_supported_task_difficulty = "L1"
+level = "M1"
 label = "text-only-low"
 `);
 	fs.writeFileSync(paths.userModelTags, '[models."p/text-only"]\ntags = ["图片识别"]\n');
@@ -143,7 +143,7 @@ test("catalog lines show exact configured field order and modality intersection 
 	const model = makeModel("p", "text-only", { input: ["text"], thinkingLevelMap: { xhigh: null } });
 	const entry = buildModelCatalog(makeContext([model]), {
 		"text-only-low": modelPoolEntry("p/text-only", "low", {
-			maxSupportedTaskDifficulty: "L2", modalities: ["text", "image", "audio"], tags: ["图片识别", "代码审查"],
+			level: "M2", modalities: ["text", "image", "audio"], tags: ["图片识别", "代码审查"],
 		}),
 		"text-only-xhigh": modelPoolEntry("p/text-only", "xhigh"),
 	})[0];
@@ -151,10 +151,10 @@ test("catalog lines show exact configured field order and modality intersection 
 	const line = formatCatalogLine(entry);
 	assert.equal(
 		line,
-		"model=p/text-only | thinking=low | source=configured | max_supported_task_difficulty=L2 | label=text-only-low | context=128000 | thinking_supported=off,minimal,low,medium,high | modalities=text | tags=图片识别,代码审查",
+		"model=p/text-only | thinking=low | source=configured | level=M2 | label=text-only-low | context=128000 | thinking_supported=off,minimal,low,medium,high | modalities=text | tags=图片识别,代码审查",
 	);
 	assert.deepEqual(line.split(" | ").map((field) => field.slice(0, field.indexOf("="))), [
-		"model", "thinking", "source", "max_supported_task_difficulty", "label", "context", "thinking_supported", "modalities", "tags",
+		"model", "thinking", "source", "level", "label", "context", "thinking_supported", "modalities", "tags",
 	]);
 	assert.doesNotMatch(line, /billing|size=|strengths=|excluded=|note=|thinking_levels/);
 
@@ -167,13 +167,13 @@ test("catalog lines show exact configured field order and modality intersection 
 	}).length, 0);
 });
 
-test("catalog lines render scalar max_supported_task_difficulty", () => {
-	const model = makeModel("p", "max-difficulty");
+test("catalog lines render scalar model combination level", () => {
+	const model = makeModel("p", "combo-level");
 	const entry = buildModelCatalog(makeContext([model]), {
-		"max-difficulty-high": modelPoolEntry("p/max-difficulty", "high", { maxSupportedTaskDifficulty: "L3" }),
+		"combo-level-high": modelPoolEntry("p/combo-level", "high", { level: "M2" }),
 	})[0];
 	assert.ok(entry);
-	assert.match(formatCatalogLine(entry), /max_supported_task_difficulty=L3 \| label=max-difficulty-high/);
+	assert.match(formatCatalogLine(entry), /source=configured \| level=M2 \| label=combo-level-high/);
 });
 
 test("missing user file gives current-structure skill guidance without guessed semantics", (t) => {
@@ -191,10 +191,12 @@ test("missing user file gives current-structure skill guidance without guessed s
 	assert.match(section, /p\/org\/selected/);
 	assert.match(section, /p\/ignored/);
 	assert.match(section, /完整的 Pi 运行时基础模型目录/);
-	assert.match(section, /按模型简写、thinking、单个任务难度三列提供目标组合（模型池字段为 `max_supported_task_difficulty`）/);
+	assert.ok(section.includes("按模型简写、thinking、单个模型组合等级三列提供目标组合（模型池字段为 `level`）"));
+	assert.ok(section.includes("无可执行已配置组合（空池或全孤立）"));
+	assert.match(section, /只要至少一个已配置组合可执行，就不会启用该回退/);
 	assert.match(section, /运行时直接加载同目录的 `model-tag\.toml`，按完整 `provider\/modelId` 精确匹配并将标签注入委派目录/);
 	assert.match(section, /不得把 `tags` 写入 `model_pool\.toml`/);
-	assert.match(section, /不得自行猜测难度或 tags，不得创建看似生效的配置/);
+	assert.ok(section.includes("不得自行猜测模型等级或 tags，不得创建看似生效的配置"));
 	assert.doesNotMatch(section, /自动填入/);
 	assert.doesNotMatch(section, /逐组提供完整模型、思考强度、任务难度和标志性能力/);
 	assert.doesNotMatch(section, /version\s*=|\bv1\b|\bv2\b|migrat/i);
@@ -223,15 +225,29 @@ test("routing section includes model routing and mandatory delegation workflow r
 	const entry: CatalogEntry = {
 		provider: "kimi-coding", id: "k3.1-pro", key: "kimi-coding/k3.1-pro", contextWindow: 32000,
 		input: ["text", "image"], reasoning: true, thinkingLevels: ["low", "high"],
-		info: modelPoolEntry("kimi-coding/k3.1-pro", "high", { maxSupportedTaskDifficulty: "L2", modalities: ["text", "image"], tags: ["图片识别"] }),
+		info: modelPoolEntry("kimi-coding/k3.1-pro", "high", { level: "M2", modalities: ["text", "image"], tags: ["图片识别"] }),
 		source: "configured",
 	};
 	const section = buildRoutingSection(config, registry, [entry]);
-	assert.match(section, /L0/);
-	assert.match(section, /简单信息检索与获取/);
-	assert.match(section, /日志筛选与统计/);
-	assert.match(section, /文本翻译/);
-	assert.match(section, /L0.*thinking=off|thinking=off.*L0/);
+	for (const required of [
+		"level=M2",
+		"## 按标签与模型等级选择组合",
+		"模型组合等级",
+		"选择顺序：Mn 同级优先 → 就近向上 → 就近向下",
+		"T3 任务无 M3 候选时依次尝试 M2、M1、M0",
+		"T0 -> T1 -> T2 -> T3",
+		"简单信息检索与获取",
+		"日志筛选与统计",
+		"文本翻译",
+	]) {
+		assert.ok(section.includes(required), `Missing routing contract text: ${required}`);
+	}
+	const t0Line = section.split("\n").find((line) => line.includes("T0") && line.includes("简单信息检索与获取")) ?? "";
+	assert.ok(t0Line, "Missing T0 row with simple retrieval examples");
+	for (const item of ["简单信息检索与获取", "日志筛选与统计", "文本翻译"]) {
+		assert.ok(t0Line.includes(item), `T0 row missing ${item}`);
+	}
+	assert.ok(section.split("\n").some((line) => line.includes("T0") && line.includes("thinking=off")), "T0 guidance must mention thinking=off");
 	assert.match(section, /k3.1-pro-high/);
 	assert.match(section, /任务标题/);
 	assert.match(section, /不要.*模型池.*label/);
@@ -239,10 +255,10 @@ test("routing section includes model routing and mandatory delegation workflow r
 	assert.match(section, /不要调用交互式 `\/scoped-models`/);
 	assert.match(section, /- coder \(built-in\)/);
 	assert.doesNotMatch(section, /- explore \(built-in\)/);
-	assert.ok(section.includes("max_supported_task_difficulty=L2"));
 	assert.ok(section.includes("tags=图片识别"));
-	assert.ok(section.includes("最大可承担任务难度"));
-	assert.ok(section.includes("- model=kimi-coding/k3.1-pro | thinking=high | source=configured | max_supported_task_difficulty=L2 | label=k3.1-pro-high | context=32000 | thinking_supported=low,high | modalities=text,image | tags=图片识别"));
+	assert.ok(section.includes("- model=kimi-coding/k3.1-pro | thinking=high | source=configured | level=M2 | label=k3.1-pro-high | context=32000 | thinking_supported=low,high | modalities=text,image | tags=图片识别"));
+	const candidateDirectory = section.split("## 当前可用模型（委派候选）")[1] ?? "";
+	assert.ok(!candidateDirectory.includes("max_supported_task_difficulty="), "Candidate directory must not contain legacy difficulty field");
 	assert.equal(section.includes("signature_capabilit"), false);
 	assert.equal(section.includes(["model", "capabilities"].join("-")), false);
 	assert.equal(section.includes("difficulty=L1,L2"), false);
@@ -329,7 +345,7 @@ test("routing section also accepts the live Pi context used by the extension ent
 	);
 	assert.match(section, /model=p\/live \| thinking=low \| source=configured/);
 	assert.match(section, /thinking_supported=off,minimal,low,medium,high/);
-	assert.match(section, /max_supported_task_difficulty=L1/);
+	assert.match(section, /level=M1/);
 	assert.match(section, /当前可用模型（委派候选）/);
 	const runtimeDirectory = section.split("## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）")[1];
 	assert.ok(runtimeDirectory);
@@ -338,6 +354,7 @@ test("routing section also accepts the live Pi context used by the extension ent
 	const delegationDirectory = section.split("## 当前可用模型（委派候选）")[1]?.split("## Pi 运行时基础模型目录")[0];
 	assert.ok(delegationDirectory);
 	assert.doesNotMatch(delegationDirectory, /outside-scope/);
+	assert.doesNotMatch(delegationDirectory, /max_supported_task_difficulty=/);
 });
 
 test("empty model_pool exposes only the main Agent's exact supported combination", () => {
@@ -354,6 +371,7 @@ test("empty model_pool exposes only the main Agent's exact supported combination
 	assert.equal(entry.info.label, "org/main-high");
 	assert.deepEqual(entry.info.modalities, ["text", "image"]);
 	assert.equal("difficulty" in entry.info, false);
+	assert.equal("level" in entry.info, false);
 	assert.equal("tags" in entry.info, false);
 	assert.equal(resolveModel(ctx, "p/org/main", "high", {}).entry?.source, "main-agent-fallback");
 	assert.match(resolveModel(ctx, "p/org/main", "medium", {}).error ?? "", /eligible main Agent fallback/);
@@ -363,7 +381,7 @@ test("empty model_pool exposes only the main Agent's exact supported combination
 	assert.match(line, /source=main-agent-fallback/);
 	assert.match(line, /label=org\/main-high/);
 	assert.match(line, /modalities=text,image/);
-	assert.doesNotMatch(line, /max_supported_task_difficulty=|tags=/);
+	assert.doesNotMatch(line, /level=|tags=|max_supported_task_difficulty=/);
 });
 
 test("main Agent fallback requires complete, available, scoped and thinking-compatible runtime state", () => {
@@ -382,19 +400,103 @@ test("main Agent fallback requires complete, available, scoped and thinking-comp
 	assert.equal(resolveModel(makeContext([plain], [], { model: plain, thinkingLevel: "high" }), "p/main", "high", {}).entry, undefined);
 });
 
-test("any configured model_pool entry disables main Agent fallback", () => {
+test("an executable configured candidate disables main fallback even when the main combination is unconfigured", () => {
 	const main = makeModel("p", "main");
 	const other = makeModel("p", "other");
 	const ctx = makeContext([main, other], [], { model: main, thinkingLevel: "high" });
-	const modelPoolEntries = { "other-low": modelPoolEntry("p/other", "low") };
+	const modelPoolEntries = {
+		"other-low": modelPoolEntry("p/other", "low"),
+		"orphan-low": modelPoolEntry("p/orphan", "low"),
+	};
 	const catalog = buildModelCatalog(ctx, modelPoolEntries);
 	assert.deepEqual(catalog.map((entry) => [entry.key, entry.source]), [["p/other", "configured"]]);
 	assert.equal(resolveModel(ctx, "p/main", "high", modelPoolEntries).entry, undefined);
 	assert.equal(resolveModel(ctx, "p/other", "low", modelPoolEntries).entry?.source, "configured");
+});
 
-	const orphanOnly = { "orphan-low": modelPoolEntry("p/orphan", "low") };
-	assert.equal(buildModelCatalog(ctx, orphanOnly).length, 0);
-	assert.equal(resolveModel(ctx, "p/main", "high", orphanOnly).entry, undefined);
+test("nonempty all-orphan model pools fall back only to the exact main combination for each orphan reason", async (t) => {
+	const main = makeModel("p", "main");
+	const unavailable = makeModel("p", "unavailable");
+	const scopedOut = makeModel("p", "scoped-out");
+	const plain = makeModel("p", "plain", { reasoning: false });
+	const scenarios: Array<{
+		name: string;
+		ctx: ModelCatalogContext;
+		pool: Record<string, ModelPoolEntry>;
+		orphanModel: string;
+		orphanThinking: ModelPoolEntry["thinking"];
+	}> = [
+		{
+			name: "model unregistered",
+			ctx: makeContext([main], [], { model: main, thinkingLevel: "high" }),
+			pool: { "unregistered-low": modelPoolEntry("p/unregistered", "low") },
+			orphanModel: "p/unregistered",
+			orphanThinking: "low",
+		},
+		{
+			name: "model unavailable",
+			ctx: {
+				modelRegistry: { getAvailable: () => [main], getAll: () => [main, unavailable] },
+				scopedModels: [],
+				model: main,
+				thinkingLevel: "high",
+			} as unknown as ModelCatalogContext,
+			pool: { "unavailable-low": modelPoolEntry("p/unavailable", "low") },
+			orphanModel: "p/unavailable",
+			orphanThinking: "low",
+		},
+		{
+			name: "out of scope",
+			ctx: makeContext([main, scopedOut], [{ model: main }], { model: main, thinkingLevel: "high" }),
+			pool: { "scoped-out-low": modelPoolEntry("p/scoped-out", "low") },
+			orphanModel: "p/scoped-out",
+			orphanThinking: "low",
+		},
+		{
+			name: "thinking unsupported",
+			ctx: makeContext([main, plain], [], { model: main, thinkingLevel: "high" }),
+			pool: { "plain-low": modelPoolEntry("p/plain", "low") },
+			orphanModel: "p/plain",
+			orphanThinking: "low",
+		},
+	];
+	for (const scenario of scenarios) {
+		await t.test(scenario.name, () => {
+			const catalog = buildModelCatalog(scenario.ctx, scenario.pool);
+			assert.equal(catalog.length, 1);
+			const entry = catalog[0];
+			assert.ok(entry);
+			assert.equal(entry.source, "main-agent-fallback");
+			assert.equal(entry.key, "p/main");
+			assert.equal(entry.info.thinking, "high");
+			assert.equal(formatCatalogLine(entry).includes("level="), false);
+			assert.equal(resolveModel(scenario.ctx, "p/main", "high", scenario.pool).entry?.source, "main-agent-fallback");
+			assert.equal(resolveModel(scenario.ctx, "p/main", "low", scenario.pool).entry, undefined);
+			assert.equal(resolveModel(scenario.ctx, "p/other", "high", scenario.pool).entry, undefined);
+			assert.equal(resolveModel(scenario.ctx, scenario.orphanModel, scenario.orphanThinking, scenario.pool).entry, undefined);
+		});
+	}
+});
+
+test("all-orphan pools do not fall back when the main combination fails scope, availability or thinking support", () => {
+	const main = makeModel("p", "main");
+	const other = makeModel("p", "other");
+	const plainMain = makeModel("p", "plain-main", { reasoning: false });
+	const orphanPool = { "orphan-low": modelPoolEntry("p/orphan", "low") };
+
+	const unavailableCtx = makeContext([], [], { model: main, thinkingLevel: "high" });
+	assert.deepEqual(buildModelCatalog(unavailableCtx, orphanPool), []);
+	assert.equal(resolveModel(unavailableCtx, "p/main", "high", orphanPool).entry, undefined);
+
+	const outOfScopeCtx = makeContext([main, other], [{ model: other }], { model: main, thinkingLevel: "high" });
+	const outOfScopePool = { "other-xhigh": modelPoolEntry("p/other", "xhigh") };
+	assert.deepEqual(buildModelCatalog(outOfScopeCtx, outOfScopePool), []);
+	assert.equal(resolveModel(outOfScopeCtx, "p/main", "high", outOfScopePool).entry, undefined);
+
+	const unsupportedCtx = makeContext([plainMain], [], { model: plainMain, thinkingLevel: "high" });
+	const unsupportedPool = { "plain-main-low": modelPoolEntry("p/plain-main", "low") };
+	assert.deepEqual(buildModelCatalog(unsupportedCtx, unsupportedPool), []);
+	assert.equal(resolveModel(unsupportedCtx, "p/plain-main", "high", unsupportedPool).entry, undefined);
 });
 
 test("live routing marks the empty-configuration fallback without inventing routing metadata", (t) => {
@@ -410,12 +512,19 @@ test("live routing marks the empty-configuration fallback without inventing rout
 	);
 	assert.match(section, /source=main-agent-fallback/);
 	assert.match(section, /label=main-low/);
-	assert.match(section, /模型池配置为空时，唯一可能的新建候选/);
-	assert.match(section, /不参与已配置组合/);
-	assert.match(section, /不能扩大模型能力/);
 	const candidateDirectory = section.split("## 当前可用模型（委派候选）")[1]?.split("## Pi 运行时基础模型目录")[0];
 	assert.ok(candidateDirectory);
-	assert.doesNotMatch(candidateDirectory, /max_supported_task_difficulty=|tags=/);
+	assert.doesNotMatch(candidateDirectory, /level=|max_supported_task_difficulty=|tags=/);
+	assert.match(candidateDirectory, /source=main-agent-fallback \| label=main-low/);
+	const orphanSection = buildRoutingSection(
+		configAt(cwd),
+		registry,
+		makeContext([main, makeModel("p", "other")], [], { model: main, thinkingLevel: "low" }),
+		{ "orphan-xhigh": modelPoolEntry("p/missing", "xhigh") },
+	);
+	const orphanCandidateDirectory = orphanSection.split("## 当前可用模型（委派候选）")[1]?.split("## Pi 运行时基础模型目录")[0];
+	assert.ok(orphanCandidateDirectory?.includes("source=main-agent-fallback"));
+	assert.ok(!orphanCandidateDirectory?.includes("level="));
 });
 
 test("configuration error section preserves the full runtime directory without delegation candidates", () => {

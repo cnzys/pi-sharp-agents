@@ -58,7 +58,8 @@ test("sharp-help references cover configuration and every built-in agent and pac
 	assert.match(configuration, /<agent-dir>\/sharp-agents\/model-tag\.toml/);
 	assert.match(configuration, /项目条目使用不同 label 时，作为新条目加入/);
 	assert.match(configuration, /空 `scopedModels` 表示不限制基础模型/);
-	assert.match(configuration, /目标组合输入只接受模型简写、thinking、单个任务难度三列/);
+	assert.ok(configuration.includes("目标组合输入只接受模型简写、thinking、单个模型组合等级三列"));
+	assert.ok(configuration.includes('level = "M2"'));
 
 	const agentsAndSkills = fs.readFileSync(new URL("../skills/sharp-help/references/agents-and-skills.md", import.meta.url), "utf8");
 	assert.match(agentsAndSkills, /## 恰好五个内置 agent_type/);
@@ -83,20 +84,16 @@ test("sharp-help exposes reload cancellation and draining requirements through a
 	));
 });
 
-test("sharp-write-model-pool accepts only three input columns with scalar task difficulty and tag source", () => {
+test("sharp-write-model-pool accepts only three input columns with scalar model level and tag source", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-pool/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /^name: sharp-write-model-pool$/m);
 	assert.match(skill, /^disable-model-invocation: true$/m);
-	assert.match(skill, /三列依次是模型简写、单值思考强度和单个任务难度，不接受第四列或手动标签列表/);
-	const hasScalarDifficultyContract = skill.split(/\n\s*\n/).some((paragraph) =>
-		paragraph.includes("第三列使用 `L1` 这样的单个等级")
-		&& paragraph.includes('max_supported_task_difficulty = "L2"')
-		&& paragraph.includes("旧字段 `difficulty` 不再有效。"),
-	);
-	assert.ok(hasScalarDifficultyContract, "Missing same-paragraph scalar difficulty rules and TOML example");
+	assert.ok(skill.includes("三列依次是模型简写、单值思考强度和单个模型组合等级，不接受第四列或手动标签列表"));
+	assert.ok(skill.includes("第三列使用 `M2` 这样的单个模型组合等级"));
+	assert.ok(skill.includes('level = "M2"'));
+	assert.ok(skill.includes("只接受 `M0`、`M1`、`M2`、`M3` 之一"));
 	assert.match(skill, /输入必须恰好有三列/);
-	assert.match(skill, /目标组合输入只接受模型简写、thinking、单个任务难度三列/);
-	assert.match(skill, /第三列必须解析为单个任务难度，只接受 `L0`、`L1`、`L2`、`L3` 之一，拒绝逗号/);
+	assert.ok(skill.includes("目标组合输入只接受模型简写、thinking、单个模型组合等级三列"));
 
 	assert.match(skill, /模型排除配置位于 `<agent-dir>\/sharp-agents\/config\.toml` 的 `\[model_pool\]` 表/);
 	assert.match(skill, /本 skill 只读取 `config\.toml`，不创建或修改它/);
@@ -121,7 +118,7 @@ test("sharp-write-model-pool displays tags without writing them into the model p
 	assert.match(skill, /不得输出 `tags`/);
 	assert.match(skill, /只写这个文件，不创建或修改 `config\.toml`、`model-tag\.toml`/);
 	assert.match(skill, /全量重建时不得创建、改写或删除它/);
-	assert.match(skill, /现有模型池含旧 `difficulty` 或已废弃内嵌能力字段时不符合当前结构，必须停止并提示用户先手动迁移/);
+	assert.ok(skill.includes("现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty` 或旧 `L0`–`L3` 值时不符合当前结构，必须停止并提示用户先手动迁移"));
 });
 
 const legacyModelPoolWriteFlow = /确认之?后(?:才|再)?(?:执行)?写入|确认前[^。\n]*(?:不写入|不得写入|不备份)|备份并原子写入|恢复备份|从备份(?:原子)?恢复/;
@@ -169,11 +166,12 @@ test("sharp-write-model-pool verifies every written field and reports direct-ove
 	const comparison = skill.match(/逐字段语义比对：([^\n]+)/);
 	assert.ok(comparison, "Missing the post-write semantic comparison instruction");
 	const comparedFields = comparison[1]!;
-	for (const field of ["`model`", "`thinking`", "`max_supported_task_difficulty`", "`label`", "`modalities`", "表键", "组合唯一性", "label 唯一性"]) {
+	for (const field of ["`model`", "`thinking`", "`level`", "`label`", "`modalities`", "表键", "组合唯一性", "label 唯一性"]) {
 		assert.ok(comparedFields.includes(field), `Post-write comparison must cover ${field}`);
 	}
 	assert.ok(!comparedFields.includes("`difficulty`"), "Post-write comparison must not use the retired difficulty field");
-	assert.match(comparedFields, /`max_supported_task_difficulty` 是单值字符串，必须精确相等/);
+	assert.ok(!comparedFields.includes("max_supported_task_difficulty"), "Post-write comparison must not use the retired level field");
+	assert.ok(comparedFields.includes("`level` 是单值字符串，必须精确相等"));
 	assert.match(comparedFields, /每个模型池条目不含 `tags` 或其他额外字段/);
 	assert.doesNotMatch(skill, /必须比对整个数组/);
 	assert.match(comparedFields, /任何不一致都[^\n]*报告失败/);
@@ -268,11 +266,11 @@ test("model-tag example parses with the project TOML parser and has exact tags",
 	assert.deepEqual(entry.tags, ["图片识别"]);
 });
 
-test("model_pool example has valid exact combinations and scalar maximum difficulties without tags", () => {
+test("model_pool example has valid exact combinations and scalar model levels without tags", () => {
 	type ModelPoolExampleEntry = {
 		model: string;
 		thinking: string;
-		max_supported_task_difficulty: string;
+		level: string;
 		label: string;
 		modalities: string[];
 	};
@@ -284,13 +282,13 @@ test("model_pool example has valid exact combinations and scalar maximum difficu
 	assert.ok(example.models);
 	assert.deepEqual(Object.keys(example.models).sort(), ["k3.1-pro-high", "k3.1-pro-low", "small-model-low"]);
 
-	const sortedFields = ["label", "max_supported_task_difficulty", "modalities", "model", "thinking"];
+	const sortedFields = ["label", "level", "modalities", "model", "thinking"];
 	for (const [key, entry] of Object.entries(example.models)) {
 		assert.deepEqual(Object.keys(entry).sort(), sortedFields, key);
 		assert.equal(typeof entry.model, "string", key);
 		assert.match(entry.model, /^[^/]+\/.+/, key);
 		assert.ok(["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(entry.thinking), key);
-		assert.ok(["L0", "L1", "L2", "L3"].includes(entry.max_supported_task_difficulty), key);
+		assert.ok(["M0", "M1", "M2", "M3"].includes(entry.level), key);
 		assert.equal(entry.label, key);
 		assert.equal(key, `${entry.model.slice(entry.model.indexOf("/") + 1)}-${entry.thinking}`);
 		assert.ok(Array.isArray(entry.modalities), key);
@@ -298,8 +296,8 @@ test("model_pool example has valid exact combinations and scalar maximum difficu
 		assert.equal(Object.prototype.hasOwnProperty.call(entry, "tags"), false, key);
 	}
 	assert.deepEqual(
-		Object.fromEntries(Object.entries(example.models).map(([key, entry]) => [key, entry.max_supported_task_difficulty])),
-		{ "k3.1-pro-high": "L2", "k3.1-pro-low": "L2", "small-model-low": "L0" },
+		Object.fromEntries(Object.entries(example.models).map(([key, entry]) => [key, entry.level])),
+		{ "k3.1-pro-high": "M2", "k3.1-pro-low": "M1", "small-model-low": "M0" },
 	);
 	const combinations = Object.values(example.models).map((entry) => `${entry.model}\0${entry.thinking}`);
 	assert.equal(new Set(combinations).size, combinations.length);
@@ -312,6 +310,7 @@ test("model_pool example has valid exact combinations and scalar maximum difficu
 	assert.equal(low.thinking, "low");
 	assert.equal(high.model, low.model);
 	assert.equal(high.thinking, "high");
+	assert.notEqual(low.level, high.level);
 
 	const tags = parse(
 		fs.readFileSync(new URL("../examples/model-tag.toml", import.meta.url), "utf8"),

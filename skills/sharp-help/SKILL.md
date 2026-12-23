@@ -35,36 +35,50 @@ disable-model-invocation: false
 
 ## 新建委派的模型候选
 
-合并后的 `model_pool.toml` 含任何有效配置条目时，新建候选必须同时满足三个条件：
+合并后的 `model_pool.toml` 含配置条目时，已配置新建候选必须同时满足三个条件：
 
 1. 基础模型位于 Pi 当前运行时可用列表；
 2. 基础模型被当前 `scopedModels` 允许；
 3. 精确的 `model + thinking` 已配置，且 Pi 运行时支持该 thinking。
 
-空 scope 表示不限制基础模型。非空 scope 也只限制基础模型，scope 条目附带的 `thinkingLevel` 不是委派的 thinking 白名单。只要模型池含配置条目，即使其中暂时没有可执行候选，也不会启用主 Agent 回退。
+空 scope 表示不限制基础模型。非空 scope 也只限制基础模型，scope 条目附带的 `thinkingLevel` 不是委派的 thinking 白名单。只要按上述硬限制过滤后存在至少一个可执行已配置组合，就只在这些组合中按模型等级与标签规则选择，不启用主 Agent 回退（即使当前主 Agent 的组合没有配置）。
 
-合并后的模型池确实为空时，才可能使用主 Agent 回退。唯一候选是当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel`，并且该模型仍须运行时可用、位于 scope 内、支持该强度。目录以 `source=main-agent-fallback` 标记它；它没有配置的 `max_supported_task_difficulty`，也没有从标签文件派生的 `tags`，不参与已配置组合的难度上限与标签筛选，不能改用主 Agent 的其他强度。
+过滤后可执行已配置组合为空时（合并后的模型池为空，或非空池中的条目全部超出 scope、模型运行时不可用或 thinking 不受支持而成为孤立配置），才可能使用主 Agent 回退。唯一候选是当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel`，并且 `ctx.model` 与 `ctx.thinkingLevel` 均须存在，模型仍须运行时可用、位于 scope 内、支持该强度。目录以 `source=main-agent-fallback` 标记它；它没有 `level`，也没有从标签文件派生的 `tags`，不参与已配置组合的等级与标签筛选，不能改用其他模型或主 Agent 的其他强度，也不会被自动改派。配置解析失败（原子失败）时没有候选，也不启用主 Agent 回退。resume 忽略模型池与主 Agent 回退，沿用 runtime-only 规则。
 
 扩展另注入“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”。该目录不受 scope 和模型池限制，只用于配置候选展示，不是可执行委派目录。
 
-## 难度上限、标签与硬限制
+## 模型等级、标签与硬限制
 
-模型池中的 `max_supported_task_difficulty` 必须写为单值字符串，例如 `max_supported_task_difficulty = "L2"`，只接受精确大写 `L0`、`L1`、`L2`、`L3` 之一，表示最大可承担任务难度。旧 `difficulty` 字段（含难度数组和旧标量写法）与已废弃的内嵌能力字段均已无效，出现会使配置加载失败，须手动迁移。任务难度不描述模型规模，也不等于 thinking：
+模型池中的 `level` 是固定 `model + thinking` 组合的“模型组合等级”（简称模型等级），必须写为精确单值字符串，例如 `level = "M2"`，只接受精确 `M0`、`M1`、`M2`、`M3` 之一；同一模型不同 thinking 可以配置不同 `level`。旧 `max_supported_task_difficulty`、旧 `difficulty`（含难度数组和旧标量写法）、已废弃的内嵌能力字段以及 `level` 中的旧 L 值（如 `"L2"`）均被严格拒绝，出现会使配置加载原子失败；须手动迁移并重新按组合定级，不做自动换算。
 
-| 值 | 含义 |
+模型等级 `Mn`（ModelLevel N）描述模型组合能力，任务难度 `Tn`（TaskLevel N）只描述任务本身，两者不等同于 thinking：
+
+| 模型等级 | 含义 |
 | --- | --- |
-| `L0` | 简单信息检索、日志筛选与统计、文本翻译等不太依赖思考能力的任务 |
-| `L1` | 风险低、规则明确或实现路径清晰的工程任务 |
-| `L2` | 需要较强推理、综合分析或架构判断的任务 |
-| `L3` | 极高难度或极高风险的任务 |
+| `M0` | 几乎无思考能力的小模型 |
+| `M1` | 有一定思考能力，但参数量不大、长任务表现欠缺 |
+| `M2` | 主流中高档模型，bench 表现不错，长任务优于 `M1`，可胜任大多数困难任务，是模型池绝对主力 |
+| `M3` | 旗舰顶级模型，因资费/额度限制一般不轻易使用，用于拔高整个模型池的能力上限 |
 
-`max_supported_task_difficulty` 是连续上限语义：上限 `L1` 承接 `L0`、`L1`，上限 `L2` 承接 `L0`、`L1`、`L2`（承接所有不高于上限的难度）。目录展示为 `max_supported_task_difficulty=L2`。
+| 任务难度 | 含义 |
+| --- | --- |
+| `T0` | 简单信息检索、日志筛选与统计、文本翻译等不太依赖思考能力的任务 |
+| `T1` | 风险低、规则明确或实现路径清晰的工程任务 |
+| `T2` | 需要较强推理、综合分析或架构判断的任务 |
+| `T3` | 极高难度或极高风险的任务 |
 
-普通路由只选 `max_supported_task_difficulty` 大于或等于任务难度的组合；多个组合满足时，优先选上限最接近任务难度的组合（不小于任务难度的最小上限），再按模态、thinking 与任务适配度选择。上限低于任务难度的组合不能承接更高难度任务。
+目录中的已配置组合展示为 `level=M2`（标签展示为 `tags=图片识别`）。普通路由在硬限制过滤后的可执行已配置组合中按以下顺序选择：`Tn` 优先 `Mn`，无同级就近向上 `M(n+1)..M3`，同级和更高都没有时允许就近向下 `M(n-1)..M0` 兜底。完整偏好顺序为：
+
+- `T0`：`M0` → `M1` → `M2` → `M3`
+- `T1`：`M1` → `M2` → `M3` → `M0`
+- `T2`：`M2` → `M3` → `M1` → `M0`
+- `T3`：`M3` → `M2` → `M1` → `M0`
+
+因此 `T3` 任务在没有可用 `M3` 时允许降级选 `M2`、`M1`、`M0`；模型等级只决定偏好顺序，不构成承接准入限制，`T3` 也不限定只能使用 `M3`。“只有任务本身就是 `T3` 时，首次任务定级才能直接定为 `T3`”是任务定级约束，不是模型选择限制。同一等级内多个候选再按模态、thinking 与任务适配度选择。
 
 目录中的 `tags` 来自用户级 `<agent-dir>/sharp-agents/model-tag.toml` 的 `tags` 字段。扩展按完整 `provider/modelId` 精确派生内部 `tags`，同一模型的所有 thinking 组合继承同一个数组；`tags` 不写入 `model_pool.toml`。标签文件非法会使运行时配置加载原子失败。
 
-`tags` 只记录图片识别等确有区分度的标签，普通任务类型不作标签，没有标签时为 `[]`。任务有标签需求时，先筛选 `tags` 覆盖该需求的组合，再要求上限 `>=` 任务难度。上限更高的标签组合可以直接承接低难度标签任务，例如 `max_supported_task_difficulty=L2` 且 `tags` 含“图片识别”（目录显示 `tags=图片识别`）的组合可以承接 `L0` 图片任务；上限低于任务难度的组合不能凭标签越级。没有标签匹配时回退普通难度上限筛选。标签与难度选路都不能绕过 scope、运行时模态、`thinking_supported`、配置存在性或 `agent_type` 等硬限制。目录中的 `modalities` 是模型池配置与 Pi 运行时输入模态的交集。
+`tags` 只记录图片识别等确有区分度的标签，普通任务类型不作标签，没有标签时为 `[]`。标签路由先应用硬限制并筛选标签匹配组合：任务有标签需求时，若 `tags` 覆盖该需求的可执行已配置组合集合非空，只在标签集合内按上述等级顺序选择（允许低等级标签组合兜底，例如 `level=M1` 且 `tags` 含“图片识别”的组合可承接 `T2` 图片任务）；只有标签匹配集合为空时，才回退普通可执行已配置候选按同一顺序选择。任务无标签需求时直接在普通可执行已配置候选中按上述顺序选择。主 Agent 回退项没有 `level` 和 `tags`，不参与上述筛选。等级选择、降级与标签路由都不能绕过 scope、运行时可用性、运行时模态、`thinking_supported`、配置存在性或 `agent_type` 等硬限制。目录中的 `modalities` 是模型池配置与 Pi 运行时输入模态的交集。
 
 修改 `model-tag.toml` 后无需重建模型池，但修改 `model-tag.toml` 或 `model_pool.toml` 后都须先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。修改 `config.toml` 的 `[model_pool]` 排除项后，需要重新调用配置助手全量重建模型池再 `/reload`。`model-tag.toml` 与 `[model_pool]` 排除项由用户手动维护，配置助手只读取，不创建或修改 `config.toml` 与 `model-tag.toml`。
 
@@ -126,7 +140,7 @@ resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建�
 
 同一批次中，不同 agent 的 resume 可以并行；同一 agent 的多轮 resume 必须串行，不能为了合并同时提交。
 
-resume 忽略模型池条目和空池回退，准入要求 records 中存在该 `agent_id`、当前不在排队/运行中（否则 `resume_busy`）、存在持久化子会话文件（否则 `resume_unavailable`），未知 ID 返回 `unknown_resume`，不要求上一轮 `status` 为 `completed`；同时重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照（上述早期快照安全归一化除外），但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
+resume 忽略模型池条目和主 Agent 回退，准入要求 records 中存在该 `agent_id`、当前不在排队/运行中（否则 `resume_busy`）、存在持久化子会话文件（否则 `resume_unavailable`），未知 ID 返回 `unknown_resume`，不要求上一轮 `status` 为 `completed`；同时重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照（上述早期快照安全归一化除外），但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
 
 ## 子进程扩展白名单
 
@@ -171,6 +185,6 @@ extensions = [
 | `/skill:sharp-write-model-pool` | 全量重建用户级模型池；不能在自动选路中代替用户触发 |
 | `/skill:sharp-help` | 显式加载本帮助 |
 
-需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从应用了 `config.toml` 的 `[model_pool]` 排除项后的完整运行时候选中全量重建；它不是增量追加命令。助手读取、严格校验并展示 `model-tag.toml` 的 `tags`，但生成模型池时不写入 `tags`，排除配置本身也不写入 `model_pool.toml`。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。单独修改 `model-tag.toml` 后只需 `/reload`，无需重建模型池；修改 `[model_pool]` 排除项后需重新全量重建模型池。
+需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从应用了 `config.toml` 的 `[model_pool]` 排除项后的完整运行时候选中全量重建；它不是增量追加命令。助手读取、严格校验并展示 `model-tag.toml` 的 `tags`，按模型简写、thinking、单个模型组合等级三列输入生成 `level`（如 `step-5 high M2`），不猜测等级，生成模型池时不写入 `tags`，排除配置本身也不写入 `model_pool.toml`。若现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty` 或旧 L 值，须先手动迁移并重新按组合定级（不自动换算），再执行全量重建。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。单独修改 `model-tag.toml` 后只需 `/reload`，无需重建模型池；修改 `[model_pool]` 排除项后需重新全量重建模型池。
 
 所有路径、运行配置字段、子进程扩展白名单、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及三个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。

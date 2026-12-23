@@ -1,6 +1,6 @@
 ---
 name: sharp-write-model-pool
-description: 全量重建 pi-sharp-agents 的用户级模型池配置 model_pool.toml，从全部 Pi 运行时模型中应用 config.toml 的 [model_pool] 模型排除配置，只读校验并展示 model-tag.toml 中按完整模型精确匹配的标签（tags），按单个最大可承担任务难度生成 max_supported_task_difficulty 标量字段且不写入 tags；用户手动调用 /skill:sharp-write-model-pool 要求整理或写入模型池配置时使用。
+description: 全量重建 pi-sharp-agents 的用户级模型池配置 model_pool.toml，从全部 Pi 运行时模型中应用 config.toml 的 [model_pool] 模型排除配置，只读校验并展示 model-tag.toml 中按完整模型精确匹配的标签（tags），按单个模型组合等级生成 level 标量字段且不写入 tags；用户手动调用 /skill:sharp-write-model-pool 要求整理或写入模型池配置时使用。
 disable-model-invocation: true
 ---
 
@@ -17,13 +17,13 @@ disable-model-invocation: true
 每行一个完整目标组合，字段用空格分隔，不使用 `|`：
 
 ```text
-step-5 high L1
-k3.1-pro high L2
+step-5 high M2
+k3.1-pro low M1
 ```
 
-三列依次是模型简写、单值思考强度和单个任务难度，不接受第四列或手动标签列表。目标组合输入只接受模型简写、thinking、单个任务难度三列。第三列使用 `L1` 这样的单个等级，逗号分隔多值不再有效，写盘时转换为 `max_supported_task_difficulty = "L2"` 这样的 TOML 标量。旧字段 `difficulty` 不再有效。模型简写是从完整 `provider/modelId` 中仅去掉首个 `provider/` 前缀后得到的 modelId，例如 `stepfun-plan/step-5` 的简写是 `step-5`，`kimi-coding/k3.1-pro` 的简写是 `k3.1-pro`；modelId 内其余的斜杠、大小写、点和连字符都要保留。
+三列依次是模型简写、单值思考强度和单个模型组合等级，不接受第四列或手动标签列表。目标组合输入只接受模型简写、thinking、单个模型组合等级三列。第三列使用 `M2` 这样的单个模型组合等级，逗号分隔多值不再有效，写盘时转换为 `level = "M2"` 这样的 TOML 标量。旧字段 `max_supported_task_difficulty`、旧 `difficulty` 与旧 `L0`–`L3` 值不再有效。模型简写是从完整 `provider/modelId` 中仅去掉首个 `provider/` 前缀后得到的 modelId，例如 `stepfun-plan/step-5` 的简写是 `step-5`，`kimi-coding/k3.1-pro` 的简写是 `k3.1-pro`；modelId 内其余的斜杠、大小写、点和连字符都要保留。
 
-输入必须覆盖拟保留的全部组合；不要根据旧文件自动补写用户未提交的难度上限。每个组合的标签只从 `model-tag.toml` 按完整 `provider/modelId` 精确读取，用于候选展示和扩展运行时的标签路由筛选，不能由用户在目标组合中临时填写，也不能从旧 `model_pool.toml` 继承。它不写入 `model_pool.toml`。需要调整标签时，让用户先手动修改该文件；仅修改 `model-tag.toml` 后 `/reload` 即可生效，无需重建模型池。修改 `config.toml` 的 `[model_pool]` 排除项会影响后续重建候选，需重新全量重建模型池后再 `/reload`。执行 `/reload` 前必须先等待所有排队和运行中的任务结束，因为 `/reload` 会取消这些任务。
+输入必须覆盖拟保留的全部组合；不要根据旧文件自动补写用户未提交的模型组合等级。每个组合的标签只从 `model-tag.toml` 按完整 `provider/modelId` 精确读取，用于候选展示和扩展运行时的标签路由筛选，不能由用户在目标组合中临时填写，也不能从旧 `model_pool.toml` 继承。它不写入 `model_pool.toml`。需要调整标签时，让用户先手动修改该文件；仅修改 `model-tag.toml` 后 `/reload` 即可生效，无需重建模型池。修改 `config.toml` 的 `[model_pool]` 排除项会影响后续重建候选，需重新全量重建模型池后再 `/reload`。执行 `/reload` 前必须先等待所有排队和运行中的任务结束，因为 `/reload` 会取消这些任务。
 
 输入不接受 modalities：每个组合的 `modalities` 自动使用 Pi 运行时报告的该模型完整输入模态，不按模型名称或用户标签描述猜测，也不超过运行时能力。
 
@@ -51,7 +51,7 @@ k3.1-pro high L2
 
 读取现有 `model_pool.toml`、完整 Pi 运行时可用模型、`thinking_supported` 和输入模态。运行时模型必须来自当前会话注入的“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”，该目录对应 Pi `modelRegistry.getAvailable()` 的全部结果；不得使用 `ctx.scopedModels` 过滤，不得只列当前模型池配置已包含的组合。不要调用交互式 `/scoped-models`。
 
-现有文件无法读取、不是合法 TOML、模型条目不符合当前结构，或运行时模型数据不足时，停止写入，明确说明需要先手动修正的问题。现有模型池含旧 `difficulty` 或已废弃内嵌能力字段时不符合当前结构，必须停止并提示用户先手动迁移。旧条目中出现 `tags` 或其他未知字段、结构错误同样须先手动修正，不得自动兼容或转换，也不得从无效条目继承难度上限。
+现有文件无法读取、不是合法 TOML、模型条目不符合当前结构，或运行时模型数据不足时，停止写入，明确说明需要先手动修正的问题。现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty` 或旧 `L0`–`L3` 值时不符合当前结构，必须停止并提示用户先手动迁移，由用户按模型组合重新定级；不把旧上限自动换算成新的 `M` 等级，也不从无效旧条目继承。旧条目中出现 `tags` 或其他未知字段、结构错误同样须先手动修正，不得自动兼容或转换。
 
 ### 2. 展示候选
 
@@ -61,7 +61,7 @@ k3.1-pro high L2
 
 用户点名被排除模型时，不得接受该输入或写入配置。说明它不在当前候选范围，要求用户先手动修改 `<agent-dir>/sharp-agents/config.toml` 的 `[model_pool]` 表排除项，再重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有任务全部结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）；本 skill 不代为创建或修改 `config.toml`，重新读取前仍按原范围拒绝。
 
-收到用户的完整目标组合后，先完成第 3 节全部校验；任何失败都停止并让用户修正。全部校验通过后，展示已读取的现有配置；若现有文件含待迁移旧字段，只如实展示并提示先迁移。再展示完整目标组合及相对旧配置的新增、保留和删除差异，逐项列出每个组合的完整 `model`、`thinking`、`max_supported_task_difficulty`、派生 `label`、模态和标签。每项标签都必须标明来自 `model-tag.toml` 的精确模型条目，或说明因文件不存在、无对应条目或空数组而得到 `[]`，并说明标签不写入模型池。这些展示与第 4 节的完整 TOML 草稿均为执行过程中的信息展示，不构成等待确认的分支。
+收到用户的完整目标组合后，先完成第 3 节全部校验；任何失败都停止并让用户修正。全部校验通过后，展示已读取的现有配置；若现有文件含待迁移旧字段，只如实展示并提示先迁移。再展示完整目标组合及相对旧配置的新增、保留和删除差异，逐项列出每个组合的完整 `model`、`thinking`、`level`、派生 `label`、模态和标签。每项标签都必须标明来自 `model-tag.toml` 的精确模型条目，或说明因文件不存在、无对应条目或空数组而得到 `[]`，并说明标签不写入模型池。这些展示与第 4 节的完整 TOML 草稿均为执行过程中的信息展示，不构成等待确认的分支。
 
 ### 3. 校验
 
@@ -70,8 +70,8 @@ k3.1-pro high L2
 - 输入必须恰好有三列。收到第四列、第三列中的逗号多值或非法格式，或其他手动标签输入时停止，说明标签只能在 `model-tag.toml` 中维护；不得把额外文本解释成标签。
 - 将输入的模型简写与应用排除规则后的候选 modelId 做精确匹配，再转换为完整 `provider/modelId`。简写必须唯一匹配一个候选；无匹配或匹配多个候选时都停止并说明具体输入，不得猜测或默认选择。仅存在于完整运行时目录但被排除的模型也不能接受。
 - `thinking` 是单值，且属于该模型的 `thinking_supported`。不得假定 `off`、`xhigh` 或 `max` 一定支持。
-- 第三列必须解析为单个任务难度，只接受 `L0`、`L1`、`L2`、`L3` 之一，拒绝逗号、空列、空白和大小写变体；生成 TOML 时写为标量。`L0` 表示简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务；`L1` 是低风险、规则明确的工程任务；`L2` 需要较强推理、综合分析或架构判断；`L3` 是极高难度或风险。难度描述任务，不等于思考强度。
-- `max_supported_task_difficulty` 声明最大可承担任务难度上限，承接所有不高于该上限的任务难度：上限 `L1` 承接 `L0`、`L1`，上限 `L2` 承接 `L0`、`L1`、`L2`。上限低于任务难度的组合不能承接更高难度任务，也不能凭标签越级。
+- 第三列必须解析为单个模型组合等级，只接受 `M0`、`M1`、`M2`、`M3` 之一，拒绝逗号、多值、空列、空白、小写和旧 `L0`–`L3` 值；生成 TOML 时写为标量。`M0` 是几乎无思考能力的小模型；`M1` 有一定思考但参数量不大，长任务执行有所欠缺；`M2` 是主流中高档，bench 表现不错，长任务优于 `M1`，可胜任大多数困难任务，是模型池绝对主力；`M3` 是旗舰顶级，因资费或额度限制一般不轻易使用，用于拔高能力上限。模型等级只能由用户输入，不得根据价格、参数量或 bench 表现自行猜测或编造；模型等级不是 thinking 强度，也不是任务难度 T0..T3。
+- `level` 固定描述单个 `model + thinking` 组合的模型组合等级，不随标签或任务类型变化；同一基础模型的不同 `thinking` 组合可以配置不同的 `level`。
 - 同一文件内规范化 `model + thinking` 必须唯一；同一基础模型可以有多个思考强度。`label` 全文件唯一。
 - 派生规则：从完整 `model` 仅去掉首个 `provider/` 前缀，得到 modelId，再拼接 `-` 和 `thinking`。表键与 `label` 必须等于该派生值。禁止从表键反向拆分模型或强度。
 - 不同 provider 若派生 label 冲突，明确报错，由用户调整目标组合；不得静默改名或覆盖。
@@ -86,13 +86,13 @@ k3.1-pro high L2
 | --- | --- | --- |
 | `model` | 是 | 完整 `provider/modelId` |
 | `thinking` | 是 | 单值，Pi 支持 |
-| `max_supported_task_difficulty` | 是 | 单值字符串；只接受精确大写 `L0`/`L1`/`L2`/`L3` 之一，表示最大可承担任务难度 |
+| `level` | 是 | 单值字符串；只接受精确大写 `M0`/`M1`/`M2`/`M3` 之一，表示该 `model + thinking` 组合的模型组合等级 |
 | `label` | 是 | 与表键、派生 label 完全一致 |
 | `modalities` | 否 | 字符串数组；自动使用 Pi 运行时报告的该模型完整输入模态，不是可选用户输入 |
 
 生成条目只允许上表五个字段，不得输出 `tags`；每个模型池条目均不包含 `tags` 或其他额外字段。标签由扩展运行时从 `model-tag.toml` 按完整 `provider/modelId` 派生，不保存在模型池中。
 
-不得输出或沿用 `billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels`。不要联网查询参数量，不根据价格或规模推断难度，不编造能力、基准成绩或速度。
+不得输出或沿用 `billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels`、`max_supported_task_difficulty`、`difficulty`。不要联网查询参数量，不得根据价格、参数量或 bench 表现自行猜测或编造模型等级，模型等级只能由用户输入；不编造能力、基准成绩或速度。
 
 完整示例（假设 Pi 对该模型报告 `modalities = ["text", "image"]`；本 skill 只展示 `model-tag.toml` 中的标签，不写入模型池）：
 
@@ -100,14 +100,14 @@ k3.1-pro high L2
 [models."k3.1-pro-low"]
 model = "kimi-coding/k3.1-pro"
 thinking = "low"
-max_supported_task_difficulty = "L1"
+level = "M1"
 label = "k3.1-pro-low"
 modalities = ["text", "image"]
 
 [models."k3.1-pro-high"]
 model = "kimi-coding/k3.1-pro"
 thinking = "high"
-max_supported_task_difficulty = "L2"
+level = "M2"
 label = "k3.1-pro-high"
 modalities = ["text", "image"]
 ```
@@ -120,7 +120,7 @@ modalities = ["text", "image"]
 
 1. 将完整 TOML 草稿直接覆盖写入目标 `model_pool.toml`。不得创建备份（包括时间戳备份），不得创建任何临时文件，不得执行原子重命名。
 2. 写入完成后重新读取目标文件，并使用 TOML 解析器解析完整内容；读取或解析失败时按第 6 节报告失败，不得报告成功。
-3. 逐字段语义比对：每个表键、`model`、`thinking`、`max_supported_task_difficulty`、`label`、`modalities`、组合唯一性和 label 唯一性，并确认每个模型池条目不含 `tags` 或其他额外字段。`max_supported_task_difficulty` 是单值字符串，必须精确相等；`modalities` 必须与当前 Pi 运行时报告的该模型完整输入模态完全一致。任何不一致都按第 6 节报告失败，不得报告成功。
+3. 逐字段语义比对：每个表键、`model`、`thinking`、`level`、`label`、`modalities`、组合唯一性和 label 唯一性，并确认每个模型池条目不含 `tags` 或其他额外字段。`level` 是单值字符串，必须精确相等；`modalities` 必须与当前 Pi 运行时报告的该模型完整输入模态完全一致。任何不一致都按第 6 节报告失败，不得报告成功。
 4. 仅在写后校验成功后，告知用户先等待所有排队和运行中的任务结束，再执行 `/reload`。明确说明磁盘保存不等于运行时已生效；修改 `model_pool.toml` 后需要 `/reload`（仅修改 `model-tag.toml` 后同样只需 `/reload`，无需重建模型池），且 `/reload` 会取消所有排队和运行中的任务。
 
 ### 6. 失败处理

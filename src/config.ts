@@ -11,7 +11,7 @@ import {
 	DEFAULT_TASK_TIMEOUT_SEC,
 	MAX_CONCURRENCY,
 	MAX_TASKS_PER_CALL,
-	TASK_DIFFICULTIES,
+	MODEL_LEVELS,
 	THINKING_LEVELS,
 } from "./constants.ts";
 import type {
@@ -19,9 +19,9 @@ import type {
 	ConfigSnapshot,
 	ExecutionConfig,
 	LoadedConfiguration,
+	ModelLevel,
 	ModelPoolEntry,
 	ModelPoolExclusions,
-	TaskDifficulty,
 	ThinkingLevel,
 } from "./types.ts";
 
@@ -32,7 +32,7 @@ export interface LoadConfigurationOptions {
 
 const AGENT_SCOPES = ["user", "project", "both"] as const;
 const MODEL_POOL_FIELDS = new Set([
-	"model", "thinking", "max_supported_task_difficulty", "label", "modalities",
+	"model", "thinking", "level", "label", "modalities",
 ]);
 const MODEL_TAG_FIELDS = new Set(["tags"]);
 const MODEL_POOL_CONFIG_FIELDS = new Set(["excluded_models", "excluded_prefixes"]);
@@ -305,11 +305,11 @@ function stringArray(table: Record<string, unknown>, key: string, fallback: stri
 	return [...value] as string[];
 }
 
-function parseMaxSupportedTaskDifficulty(value: unknown, modelKey: string, filePath: string): TaskDifficulty {
-	if (typeof value !== "string" || !TASK_DIFFICULTIES.includes(value as TaskDifficulty)) {
-		throw new Error(`${filePath}: models."${modelKey}".max_supported_task_difficulty is required and must be one of ${TASK_DIFFICULTIES.join(", ")} (single string, not an array)`);
+function parseLevel(value: unknown, modelKey: string, filePath: string): ModelLevel {
+	if (typeof value !== "string" || !MODEL_LEVELS.includes(value as ModelLevel)) {
+		throw new Error(`${filePath}: models."${modelKey}".level is required and must be one of M0, M1, M2, M3 (single string, not an array)`);
 	}
-	return value as TaskDifficulty;
+	return value as ModelLevel;
 }
 
 function isExactModelKey(modelKey: string): boolean {
@@ -382,7 +382,7 @@ function parseModelPoolFile(
 		if (!THINKING_LEVELS.includes(thinking as ThinkingLevel)) {
 			throw new Error(`${filePath}: models."${label}".thinking must be one of ${THINKING_LEVELS.join(", ")}`);
 		}
-		const maxSupportedTaskDifficulty = parseMaxSupportedTaskDifficulty(rawEntry.max_supported_task_difficulty, label, filePath);
+		const level = parseLevel(rawEntry.level, label, filePath);
 		const entryLabel = requireNonEmptyString(rawEntry, "label", label, filePath);
 		const expectedLabel = modelPoolLabel(model, thinking as ThinkingLevel);
 		if (label !== entryLabel || label !== expectedLabel) {
@@ -391,7 +391,7 @@ function parseModelPoolFile(
 		models[label] = {
 			model,
 			thinking: thinking as ThinkingLevel,
-			maxSupportedTaskDifficulty,
+			level,
 			label,
 			tags: [...(tagsByModel.get(model) ?? [])],
 			modalities: stringArray(rawEntry, "modalities", ["text"], label, filePath),

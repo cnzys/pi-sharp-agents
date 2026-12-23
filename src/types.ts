@@ -1,5 +1,5 @@
 import type { Usage } from "@earendil-works/pi-ai";
-import type { THINKING_LEVELS } from "./constants.ts";
+import type { MODEL_LEVELS, TASK_LEVELS, THINKING_LEVELS } from "./constants.ts";
 
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 export type AgentSource = "built-in" | "user" | "project";
@@ -61,13 +61,15 @@ export interface ConfigSnapshot {
 	paths: ConfigPaths;
 }
 
-export type TaskDifficulty = "L0" | "L1" | "L2" | "L3";
+export type ModelLevel = (typeof MODEL_LEVELS)[number];
+export type TaskLevel = (typeof TASK_LEVELS)[number];
 
 /** One exact, routable model + thinking combination. The map key equals label. */
 export interface ModelPoolEntry {
 	model: string;
 	thinking: ThinkingLevel;
-	maxSupportedTaskDifficulty: TaskDifficulty;
+	/** Fixed model-level grade of this model + thinking combination, not a task difficulty cap. */
+	level: ModelLevel;
 	label: string;
 	/** Derived internally from model-tag.toml, never model_pool.toml. */
 	tags: string[];
