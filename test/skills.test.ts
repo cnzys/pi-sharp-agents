@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import test from "node:test";
 import { loadSkillsFromDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { parse } from "smol-toml";
+
+const execFileAsync = promisify(execFile);
 
 test("sharp-help has matching identity and allows model invocation", () => {
 	const skill = fs.readFileSync(new URL("../skills/sharp-help/SKILL.md", import.meta.url), "utf8");
@@ -66,8 +72,8 @@ test("sharp-help references cover configuration and every built-in agent and pac
 	for (const name of ["coder", "explore", "reviewer", "documentalist", "generalist"]) {
 		assert.ok(agentsAndSkills.includes("| `" + name + "` |"), name);
 	}
-	assert.match(agentsAndSkills, /## 三个随包 skill/);
-	for (const name of ["sharp-log-exploration", "sharp-write-model-pool", "sharp-help"]) {
+	assert.match(agentsAndSkills, /## 四个随包 skill/);
+	for (const name of ["sharp-log-exploration", "sharp-write-model-pool", "sharp-help", "sharp-write-model-calibrate"]) {
 		assert.ok(agentsAndSkills.includes("| `" + name + "` |"), name);
 	}
 });
@@ -329,7 +335,7 @@ test("all packaged skill directories follow sharp-* naming and frontmatter ident
 		.filter((entry) => entry.isDirectory())
 		.map((entry) => entry.name)
 		.sort();
-	for (const expected of ["sharp-help", "sharp-log-exploration", "sharp-write-model-pool"]) {
+	for (const expected of ["sharp-help", "sharp-log-exploration", "sharp-write-model-pool", "sharp-write-model-calibrate"]) {
 		assert.ok(directoryNames.includes(expected), `Missing packaged skill directory ${expected}`);
 	}
 
@@ -361,6 +367,7 @@ test("Pi loads packaged skills without diagnostics and preserves model invocatio
 	assert.equal(byName.get("sharp-write-model-pool")?.disableModelInvocation, true);
 	assert.equal(byName.get("sharp-help")?.disableModelInvocation, false);
 	assert.equal(byName.get("sharp-log-exploration")?.disableModelInvocation, false);
+	assert.equal(byName.get("sharp-write-model-calibrate")?.disableModelInvocation, false);
 });
 
 test("sharp-log-exploration declares explicit frontmatter identity and model invocation", () => {
@@ -371,4 +378,63 @@ test("sharp-log-exploration declares explicit frontmatter identity and model inv
 	assert.equal(frontmatter["disable-model-invocation"], false);
 	assert.equal(typeof frontmatter.description, "string");
 	assert.ok((frontmatter.description as string).trim().length > 0);
+});
+
+test("sharp-write-model-calibrate calibration-path script resolves TOML paths with exact encoding", async (t) => {
+	const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-calibrate-path-"));
+	t.after(() => fs.rmSync(agentDir, { recursive: true, force: true }));
+	const scriptPath = fileURLToPath(new URL("../skills/sharp-write-model-calibrate/scripts/calibration-path.mjs", import.meta.url));
+	const vectors: Array<[string, string]> = [
+		["k3.1-pro", "k3.1-pro.toml"],
+		["Foo", "%46oo.toml"],
+		["foo", "foo.toml"],
+		["con", "%63on.toml"],
+		["vendor/Model:A", "vendor%2F%4Dodel%3A%41.toml"],
+		["../outside", "..%2Foutside.toml"],
+		['<>:"/\\|?*', "%3C%3E%3A%22%2F%5C%7C%3F%2A.toml"],
+	];
+	for (const [modelId, expectedFileName] of vectors) {
+		const { stdout } = await execFileAsync(process.execPath, [
+			scriptPath, "--model-id", modelId, "--agent-dir", agentDir,
+		]);
+		assert.equal(stdout.trim(), path.join(path.resolve(agentDir), "sharp-agents", "calibrate", expectedFileName));
+	}
+
+	const envAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-calibrate-env-"));
+	t.after(() => fs.rmSync(envAgentDir, { recursive: true, force: true }));
+	const { stdout: envStdout } = await execFileAsync(
+		process.execPath,
+		[scriptPath, "--model-id", "k3.1-pro"],
+		{ env: { ...process.env, PI_CODING_AGENT_DIR: envAgentDir } },
+	);
+	assert.equal(envStdout.trim(), path.join(path.resolve(envAgentDir), "sharp-agents", "calibrate", "k3.1-pro.toml"));
+
+	await assert.rejects(
+		execFileAsync(process.execPath, [scriptPath, "--agent-dir", agentDir]),
+		(error: unknown) => {
+			const code = (error as { code?: number | string }).code;
+			return typeof code === "number" && code !== 0;
+		},
+	);
+});
+
+test("sharp-write-model-calibrate SKILL.md documents TOML three-key contract and reload-free updates", () => {
+	const skill = fs.readFileSync(new URL("../skills/sharp-write-model-calibrate/SKILL.md", import.meta.url), "utf8");
+	const { frontmatter } = parseFrontmatter(skill);
+	assert.equal(frontmatter.name, "sharp-write-model-calibrate");
+	assert.equal(frontmatter["disable-model-invocation"], false);
+	assert.equal(typeof frontmatter.description, "string");
+	assert.ok((frontmatter.description as string).includes("pi-sharp-agents"));
+
+	for (const key of ["`common`", "`main`", "`subagent`"]) {
+		assert.ok(skill.includes(key), `Missing key ${key}`);
+	}
+	assert.ok(skill.includes("sharp-agents/calibrate"));
+	assert.ok(skill.includes("无需 `/reload`"));
+	assert.match(skill, /`\/reload`[^\n]*会取消所有排队和运行中的任务/);
+	assert.match(skill, /先等待所有排队和运行中的任务结束/);
+	assert.doesNotMatch(skill, /征得[^。\n]*确认/);
+	assert.ok(skill.includes("k3.1-pro.toml"));
+	assert.ok(skill.includes("%46oo.toml"));
+	assert.ok(!/写入\s*<agentDir>\/model-calibrate/.test(skill));
 });

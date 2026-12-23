@@ -43,8 +43,7 @@ test(
 			fs.mkdirSync(cwd, { recursive: true });
 			fs.mkdirSync(agentDir, { recursive: true });
 			const fixturePath = fileURLToPath(new URL("./fixtures/faux-provider.ts", import.meta.url));
-			const calibratePath = fileURLToPath(new URL("./fixtures/model-calibrate.ts", import.meta.url));
-			const extensions = [fixturePath, calibratePath];
+			const extensions = [fixturePath];
 			fs.writeFileSync(path.join(agentDir, "settings.json"), `${JSON.stringify({ extensions }, null, 2)}\n`);
 			const paths = getConfigPaths(cwd, agentDir);
 			fs.mkdirSync(path.dirname(paths.userConfig), { recursive: true });
@@ -57,10 +56,12 @@ test(
 				path.join(agentDir, "agents", "marker.md"),
 				"---\nname: marker\ndescription: marker test agent\ntools: read\n---\n\nUNIQUE_AGENT_ADDENDUM\n",
 			);
-			const calibrationFile = path.join(agentDir, "model-calibrate", "model-a.md");
+			const calibrationFile = path.join(agentDir, "sharp-agents", "calibrate", "model-a.toml");
 			fs.mkdirSync(path.dirname(calibrationFile), { recursive: true });
-			fs.writeFileSync(calibrationFile, "SUBAGENT_CALIBRATION_V1\n");
-			fs.writeFileSync(path.join(agentDir, "model-calibrate", "main-model.md"), "MAIN_CALIBRATION\n");
+			fs.writeFileSync(
+				calibrationFile,
+				"common = \"SUBAGENT_COMMON_V1\"\nsubagent = '''SUBAGENT_CALIBRATION_V1'''\nmain = '''MAIN_CALIBRATION'''\n",
+			);
 			process.env.PI_CODING_AGENT_DIR = agentDir;
 			delete process.env.PI_SHARP_AGENTS_SUBAGENT;
 			const packageEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
@@ -144,14 +145,17 @@ test(
 			assert.match(textOf(created), /UNIQUE_AGENT_ADDENDUM/);
 			assert.doesNotMatch(textOf(created), /MAIN_CALIBRATION/);
 			assert.match(textOf(created), /SUBAGENT_CALIBRATION_V1/);
+			assert.match(textOf(created), /SUBAGENT_COMMON_V1/);
 			const agentId = created.details.results[0]?.agentId;
 			assert.ok(agentId);
 			const persistedRecord = records.get(agentId);
 			assert.equal(persistedRecord?.label, "Remember ALPHA");
 			assert.ok(persistedRecord?.sessionFile && fs.existsSync(persistedRecord.sessionFile));
 
-			fs.writeFileSync(calibrationFile, "SUBAGENT_CALIBRATION_V2\n");
-			writeSubagentConfig([fixturePath]);
+			fs.writeFileSync(
+				calibrationFile,
+				'common = "SUBAGENT_COMMON_V2"\nsubagent = ""\nmain = "MAIN_CALIBRATION"\n',
+			);
 			config = loadConfiguration(cwd, { agentDir }).snapshot;
 			assert.ok(config);
 			assert.deepEqual(config.subagentExtensions, [fixturePath]);
@@ -198,14 +202,12 @@ test(
 			assert.match(resumeRun?.output ?? "", /users=2/);
 			assert.doesNotMatch(resumeRun?.output ?? "", /users=1/);
 			assert.match(resumeRun?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
+			assert.match(resumeRun?.output ?? "", /SUBAGENT_COMMON_V2/);
 			assert.doesNotMatch(resumeRun?.output ?? "", /MAIN_CALIBRATION/);
 			assert.doesNotMatch(resumeRun?.output ?? "", /SUBAGENT_CALIBRATION/);
 			assert.ok(resumed.usage && resumed.usage.output > 0);
 
-			writeSubagentConfig(extensions);
-			config = loadConfiguration(cwd, { agentDir }).snapshot;
-			assert.ok(config);
-			fs.writeFileSync(calibrationFile, "  \n");
+			fs.writeFileSync(calibrationFile, 'subagent = "  "\ncommon = "  "\n');
 			const third = await resumedTool.execute(
 				"third-resume-call",
 				{ subagent_arr: [{ mode: "resume", resume: agentId, prompt: "Continue once more after the calibration change.", label: "Verify calibration reset" }] },
@@ -227,6 +229,7 @@ test(
 			assert.match(third.details.results[0]?.output ?? "", /UNIQUE_AGENT_ADDENDUM/);
 			assert.doesNotMatch(third.details.results[0]?.output ?? "", /SUBAGENT_CALIBRATION/);
 			assert.doesNotMatch(third.details.results[0]?.output ?? "", /MAIN_CALIBRATION/);
+			assert.doesNotMatch(third.details.results[0]?.output ?? "", /SUBAGENT_COMMON_V2/);
 
 			const originalSessionFile = reopenedRecords.get(agentId)?.sessionFile;
 			assert.ok(originalSessionFile);

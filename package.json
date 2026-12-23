@@ -22,7 +22,8 @@
   ],
   "pi": {
     "extensions": [
-      "./src/index.ts"
+      "./src/index.ts",
+      "./src/calibrate-extension.ts"
     ],
     "skills": [
       "./skills"

@@ -20,7 +20,7 @@
 
 修改任务默认按 `explore` → Worker → `reviewer` → 主 Agent 交付执行报告执行：`explore` 先分析需求与项目现状并设计执行方案，遇到歧义返回问题清单请求“替我询问用户”，由主 Agent 代 Explore 向用户询问后 resume 原 `explore` 直至方案明确；“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称（不是 `agent_type`），尽可能按清晰边界拆成独立小任务并行执行（不为拆分而拆分，有依赖分批串行）；首次新建 `reviewer` 须单独成批调用（subagent_arr 只含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批），并在 prompt 中附 Explore 最终方案原文文件路径（output_file）与关键验收摘要、改动范围与验证结果，由 Reviewer 用 read 读全原文再审，不通过时 resume 原 Worker 修复再 resume 原 `reviewer` 复审，明确审核通过后主 Agent 才交付执行报告。纯读取、检索、解释、日志统计和只读调研只做只读委派并由主 Agent 汇总，不创建 Worker、不追加 `reviewer`，`explore` 对纯事实检索直接返回事实。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
 
-## 三个随包 skill
+## 四个随包 skill
 
 Pi 启动时只公布 skill 名称、描述和路径，任务匹配时才加载正文。`disable-model-invocation: false` 表示允许模型自动选择，并不表示每次都加载；显式 `/skill:<name>` 可以强制调用。
 
@@ -29,6 +29,7 @@ Pi 启动时只公布 skill 名称、描述和路径，任务匹配时才加载�
 | `sharp-log-exploration` | 指导主 Agent 安排非格式化日志的读取、筛选与统计委派（默认委派 `explore`），汇总事实、区分已证实事实与推断并决定是否进入修复流程 | 允许自动加载；也可显式调用 `/skill:sharp-log-exploration` |
 | `sharp-write-model-pool` | 从应用 `config.toml` 的 `[model_pool]` 排除项后的完整运行时模型生成配置草稿，读取、严格校验并展示 `model-tag.toml` 的 `tags`，按模型简写、thinking、单个模型组合等级三列输入（如 `step-5 high M2`）生成 `level` 模型组合等级（不猜测等级）；完整组合列表通过全部校验后直接展示草稿与差异，将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认，不写入 `tags` | 禁止自动调用，只能由用户显式执行 `/skill:sharp-write-model-pool`；写后校验成功后执行 `/reload` |
 | `sharp-help` | 提供当前扩展的委派、路由、配置、agent、skill 和命令帮助 | 允许自动加载；也可显式调用 `/skill:sharp-help`，或在命令后追加具体问题 |
+| `sharp-write-model-calibrate` | 创建、查看、修改、禁用或删除内置模型校准文件 `<agent-dir>/sharp-agents/calibrate/<编码后的 model.id>.toml` 的 `common`（主子共有）、`main`（仅主 Agent）、`subagent`（仅子 Agent）三个可选 string 键；通过脚本获取编码后的 `.toml` 路径，使用 `'''` 多行字面串（不可含 `'''`），局部修改保留其他键；保存后下一次运行自动生效，无需 `/reload` | 允许自动加载，也可显式执行 `/skill:sharp-write-model-calibrate` |
 
 `sharp-write-model-pool` 是全量重建流程，不是增量追加。它只写用户级 `model_pool.toml`，只读 `config.toml` 的 `[model_pool]` 排除配置和 `model-tag.toml`，不创建或修改 `config.toml` 与 `model-tag.toml`，也不修改 scopedModels 或 scopedAgents。`model-tag.toml` 同时供该 skill 和扩展运行时读取，扩展按完整 `provider/modelId` 派生内部 `tags` 用于委派目录与标签筛选；标签仍由用户手动维护。`config.toml` 的 `[model_pool]` 排除项仅供该 skill 过滤构建候选，不影响运行时模型目录或 resume。现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty`、`level` 中的旧 L 值或已废弃内嵌能力字段时不再兼容忽略（会导致运行时配置加载原子失败），须先手动迁移为 `level` 并重新按组合定级，不做自动换算。模型池或 `model-tag.toml` 修改后都需要 `/reload` 才会重新加载当前扩展配置；仅修改 `model-tag.toml` 后 `/reload` 即可，无需重建模型池，修改 `[model_pool]` 排除项后则需重新全量重建模型池。
 

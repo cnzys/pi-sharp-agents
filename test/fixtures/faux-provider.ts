@@ -102,6 +102,8 @@ const respond: FauxResponseFactory = async (context, options, state) => {
 			"MAIN_CALIBRATION",
 			"UNIQUE_AGENT_ADDENDUM",
 			"CHANGED_AGENT_DEFINITION",
+			"SUBAGENT_COMMON_V1",
+			"SUBAGENT_COMMON_V2",
 		].filter((marker) => system.includes(marker));
 		return {
 			...fauxAssistantMessage(

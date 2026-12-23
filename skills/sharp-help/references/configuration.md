@@ -12,6 +12,7 @@
 <agent-dir>/sharp-agents/config.toml
 <agent-dir>/sharp-agents/model_pool.toml
 <agent-dir>/sharp-agents/model-tag.toml
+<agent-dir>/sharp-agents/calibrate/<编码后的 model.id>.toml
 ```
 
 受信任项目可以提供：
@@ -23,13 +24,15 @@
 
 项目级文件只在项目受信任时读取。标签文件 `model-tag.toml` 只有用户级形式，不支持项目级覆盖。`[subagent]`、`[scoped_agents]` 和 `[model_pool]` 只能出现在用户级 `config.toml`；项目级文件只要出现其中任一表，即使表为空，也会使配置加载失败。
 
-手动修改运行配置、模型池、标签文件、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。
+手动修改运行配置、模型池、标签文件、子进程扩展白名单或自定义 agent 后，先等待所有排队和运行中的任务结束，再执行 `/reload`。保存文件本身不会取消任务，也不等于当前会话已经重新加载；`/reload` 会取消所有排队和运行中的任务。例外：内置模型校准文件 `calibrate/*.toml` 每次运行前都会重新读取，保存后下一次运行即生效，无需 `/reload`（见第 10 节）。
 
 ## 2. 运行配置与辅助文件的边界
 
 扩展运行时直接读取用户级和受信任项目级的 `config.toml`（含用户级 `[model_pool]`）、`model_pool.toml`，用户级的 `model-tag.toml`，以及内置、用户级和受信任项目级的 agent Markdown；其中 `[subagent]`、`[scoped_agents]` 和 `[model_pool]` 表仅允许用户级配置。运行时按完整 `provider/modelId` 从 `model-tag.toml` 精确派生内部 `tags`，用于委派目录和标签筛选路由。
 
 `[model_pool]` 的排除项虽然由运行时 `loadConfiguration` 读取和校验，但运行时不用排除项过滤候选：它们不影响 `buildModelCatalog`、`resolveModel`、resume 或 scope，仅供 `sharp-write-model-pool` 构建候选时过滤。`model-tag.toml` 同时供扩展运行时和 `sharp-write-model-pool` 读取。
+
+内置模型校准文件 `sharp-agents/calibrate/*.toml` 由独立的内置校准入口读取（主进程经 `package.json` `pi.extensions` 加载 `./src/calibrate-extension.ts`，子进程由 `src/process-executor.ts` 自动追加 `-e`），不经过 `config.toml` 或 `model_pool.toml` 的快照加载流程；它只向系统提示词写入或删除 `model_calibrate` section。
 
 辅助配置的变化不会自动改写模型池。修改 `config.toml` 的 `[model_pool]` 排除项后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有任务结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）。仅修改 `model-tag.toml` 后只需执行 `/reload`，不需要为此重建模型池；运行时和配置助手都会读取新标签。
 
@@ -81,7 +84,7 @@ confirm_project_agents = true
 
 [subagent]
 # 可省略，默认 []；只允许用户级配置。
-# extensions = ["npm:pi-model-calibrate", "./extensions/local.ts"]
+# extensions = ["npm:pi-rewind", "./extensions/local.ts"]
 
 [model_pool]
 # 可省略，默认不排除任何模型；只允许用户级配置。
@@ -106,7 +109,7 @@ confirm_project_agents = true
 - `builtin:tool-search`
 - `builtin:mcp`
 
-这些内置扩展始终自动加载，无需写入白名单；`builtin:` 条目会被拒绝。
+这些内置扩展始终自动加载，无需写入白名单；`builtin:` 条目会被拒绝。四个内置扩展之后，子进程还会自动用 `-e` 加载内置模型校准入口 `src/calibrate-extension.ts`（绝对路径），然后才加载用户白名单项，顺序由 `Set` 去重；内置校准默认在主、子 Agent 都生效，无需也不能只靠把校准入口写进白名单来启用。校准入口是轻量独立文件，只注册 `session_start`（创建校准目录）和 `before_agent_start`（写 `model_calibrate` section），不注册 `Agent` 工具或 `/agents`、`/scoped-agents` 命令，不存在委派工具冲突。
 
 | 来源 | 示例 | 路径或解析规则 |
 | --- | --- | --- |
@@ -122,7 +125,7 @@ confirm_project_agents = true
 ```toml
 [subagent]
 extensions = [
-  "npm:pi-model-calibrate",
+  "npm:pi-rewind",
   "git:github.com/example/pi-tools@v1",
   "https://github.com/example/pi-tools",
   "file:///absolute/path/to/extension.ts",
@@ -153,7 +156,7 @@ extensions = [
 
 新建和 resume 都使用当前已加载的白名单，扩展名单不会冻结到旧 agent record。修改文件本身不会改变当前运行时；先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单只影响后续任务，`/reload` 会取消所有排队和运行中的任务。删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。
 
-未配置白名单时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会在子进程加载。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，且子进程 `--exclude-tools` 对所有子进程生效、只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用，由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）。省略 `tools` 的 `generalist` 或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。加载扩展或注册工具不等于绕过工具 allowlist；权限与只读边界主要靠 `tools` 配置，工具 allowlist 也不是操作系统沙箱。`pi-rewind` 即使显式加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
+未配置白名单时，自定义 provider、`pi-rewind` 等第三方扩展不会在子进程加载（内置模型校准除外，它默认在主、子进程加载）。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，且子进程 `--exclude-tools` 对所有子进程生效、只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用，由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）。省略 `tools` 的 `generalist` 或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。加载扩展或注册工具不等于绕过工具 allowlist；权限与只读边界主要靠 `tools` 配置，工具 allowlist 也不是操作系统沙箱。`pi-rewind` 即使显式加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
 
 白名单扩展会在子进程中执行代码，拥有当前用户的操作系统权限。只添加审查过的来源；白名单不是沙箱。该行为以 Pi 1.10.0 为基线，升级 Pi 后应检查四个内置扩展名称以及 `--no-extensions`、`-e` 的加载语义是否仍然兼容。
 
@@ -347,3 +350,75 @@ tools: read, grep, find, ls
 - 权限与只读边界主要靠 `tools` 配置而非全局排除全部 MCP；工具 allowlist 不是操作系统沙箱，也不要依赖 skill frontmatter `allowed-tools` 做权限限制。
 
 项目级 agent 默认在每次执行前请求确认。`confirm_project_agents = true` 时，如果当前模式无法显示确认界面，项目 agent 不能执行；设为 `false` 只跳过这次确认，不绕过其他限制。
+
+## 10. 内置模型校准
+
+模型校准已内置在 pi-sharp-agents 中，默认在主 Agent 和子 Agent 同时生效，不需要单独安装旧 `pi-model-calibrate` 包，也不需要把校准入口加入 `[subagent].extensions` 白名单。`src/index.ts` 在 `PI_SHARP_AGENTS_SUBAGENT === "1"` 时早退的逻辑保持不变；校准由独立入口 `src/calibrate-extension.ts` 承担。
+
+### 加载位置与开发模式
+
+- **主进程**：通过 `package.json` 的 `pi.extensions`（`["./src/index.ts", "./src/calibrate-extension.ts"]`）加载校准入口。
+- **子进程**：子进程以 `--no-extensions` 启动，由 `src/process-executor.ts` 自动追加 `-e <calibrate-extension.ts 绝对路径>`，位置在 4 个内置扩展之后、用户 `[subagent].extensions` 白名单之前，并用 `Set` 去重。
+- **开发模式**：直接运行 `pi -e ./src/index.ts` 不会自动加载包清单 `pi.extensions` 中的第二个入口。若要在开发主进程同时联调校准，需追加 `-e ./src/calibrate-extension.ts`（即 `pi -e ./src/index.ts -e ./src/calibrate-extension.ts`）；子进程的校准 `-e` 始终自动带上，不受影响。
+
+### 文件路径与编码规则
+
+校准文件固定放在 `<agent-dir>/sharp-agents/calibrate/<编码后的 model.id>.toml`（`<agent-dir>` 即 `getAgentDir()`）。文件名只使用当前模型的 `model.id`，不含 provider。
+
+编码规则（逐字符处理）：
+
+1. 若文件名整体匹配 Windows 保留名（`con`、`prn`、`aux`、`nul`、`conin$`、`conout$`、`com1`–`com9` 或带上标变体、`lpt1`–`lpt9` 或带上标变体，忽略大小写，后可跟 `.` 及后续字符）且当前字符是首字符，或当前字符是大写字母 `A-Z`、星号 `*`：编码为 `%` 加两位大写十六进制 ASCII 码（如 `F` → `%46`）。
+2. 其余字符：使用 `encodeURIComponent(character)`。
+3. 拼接结果末尾加 `.toml`。
+
+常见编码示例：
+
+| model.id | 校准文件名 |
+| --- | --- |
+| `k3.1-pro` | `k3.1-pro.toml` |
+| `Foo` | `%46oo.toml` |
+| `foo` | `foo.toml` |
+| `con` | `%63on.toml` |
+| `vendor/Model:A` | `vendor%2F%4Dodel%3A%41.toml` |
+
+### TOML 格式与主/子拼接
+
+主/子判别仅看 `process.env.PI_SHARP_AGENTS_SUBAGENT === "1"`：等于 `"1"` 视为子 Agent，其余情况（未设置或为其他值）视为主 Agent。主 Agent 注入 `common` + `main`，子 Agent 注入 `common` + `subagent`。各键的值先 `.trim()`，非空部分用 `\n\n` 拼接后写入系统提示词的 `model_calibrate` section；拼接结果为空或校准文件不存在时删除该 section。
+
+顶层仅允许以下三个可选键：
+
+| 键 | 类型 | 必填 | 默认值 | 取值约束与作用 |
+| --- | --- | --- | --- | --- |
+| `common` | string | 否 | 未设置（按空处理） | 主、子 Agent 都注入；推荐 `'''` 多行字面串，串内不可含连续三个单引号 `'''` |
+| `main` | string | 否 | 未设置（按空处理） | 仅主 Agent 注入；约束同上 |
+| `subagent` | string | 否 | 未设置（按空处理） | 仅子 Agent 注入；约束同上 |
+
+完整三键示例：
+
+```toml
+common = '''
+通用要求：用中文回复，结论前置。
+引用代码位置写到文件与函数名。
+'''
+
+main = '''
+主 Agent 要求：拆分任务时保证各 Worker 文件边界不重叠。
+'''
+
+subagent = '''
+子 Agent 要求：只改动分派给你的文件，遇到越界依赖时报告主 Agent。
+'''
+```
+
+`'''` 多行字面串规则：开头 `'''` 后的第一个换行不计入内容；内部缩进与反斜杠原样保留，不做转义；结尾 `'''` 单独放在最后一行；内容中不得出现连续三个单引号 `'''`。只需调整某一键时保留其他键原值，不要覆盖掉其他键。
+
+### 热更新与容错
+
+- **免 `/reload`**：每次 Agent 运行前（`before_agent_start`）都会重新读取当前模型对应的校准文件。修改保存后下一次运行（含 resume）立即生效，无需 `/reload`；文件不存在或三键全为空/空白时会删除残留的 `model_calibrate` section。
+- **错误容错**：出现 TOML 语法错误、未知顶层键、非 string 值（数字、布尔、数组、日期等）或根不是 table 时，扩展不会 throw 中断 Agent 运行，而是先删除 `model_calibrate` section、跳过本次校准，再通过 UI `ctx.ui.notify(..., "error")`（无 UI 时写 stderr）报告错误；相同错误消息连续出现只通知一次，文件修复后恢复正常注入。
+
+### 旧版文件与配置工具
+
+旧 `<agentDir>/model-calibrate/*.md` 不再被读取，旧目录仅作历史备份保留；如果仍在使用旧 `pi-model-calibrate` 包，应将其移除并避免把旧包源或旧包入口路径加入 `[subagent].extensions`，以免新旧扩展同时写 `model_calibrate` section 互相覆盖。
+
+管理校准文件可使用随包 skill `sharp-write-model-calibrate`（frontmatter `disable-model-invocation: false`）：允许模型自动加载，也可显式执行 `/skill:sharp-write-model-calibrate`。它通过自带脚本按相同编码规则计算 `.toml` 路径。

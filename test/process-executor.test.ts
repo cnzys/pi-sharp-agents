@@ -5,6 +5,7 @@ import * as os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Usage } from "@earendil-works/pi-ai";
 import { REWIND_DISABLED_ENV } from "../src/constants.ts";
 import {
@@ -209,6 +210,7 @@ const EXPECTED_BUILTIN_EXTENSIONS = [
 	"builtin:tool-search",
 	"builtin:mcp",
 ];
+const EXPECTED_CALIBRATE_EXTENSION = fileURLToPath(new URL("../src/calibrate-extension.ts", import.meta.url));
 const EXPECTED_EXCLUDED_TOOLS = "Agent,subagent,SubagentWorkflow,steer_subagent,send_subagent_message";
 
 async function waitForSpawn(children: FakeChild[], count = 1): Promise<void> {
@@ -243,7 +245,7 @@ test("create uses the persistent snapshot and exact invocation, with prompt on s
 	assert.equal(flagValue(call.args, "--model"), "provider/model");
 	assert.equal(flagValue(call.args, "--thinking"), "low");
 	assert.equal(flagValue(call.args, "--tools"), "read,grep");
-	assert.deepEqual(extensionFlags(call.args), EXPECTED_BUILTIN_EXTENSIONS);
+	assert.deepEqual(extensionFlags(call.args), [...EXPECTED_BUILTIN_EXTENSIONS, EXPECTED_CALIBRATE_EXTENSION]);
 	assert.equal(call.args.includes("--fork"), false);
 	assert.equal(call.args.includes("--approve"), false);
 	assert.equal(call.args.includes("--agent-dir"), false);
@@ -280,6 +282,7 @@ test("explicit extension whitelist entries follow built-ins and duplicates are r
 	const args = calls[0]!.args;
 	assert.deepEqual(extensionFlags(args), [
 		...EXPECTED_BUILTIN_EXTENSIONS,
+		EXPECTED_CALIBRATE_EXTENSION,
 		localExtension,
 		"npm:@scope/pi-extension",
 	]);
@@ -287,6 +290,22 @@ test("explicit extension whitelist entries follow built-ins and duplicates are r
 	const excludedTools = flagValue(args, "--exclude-tools");
 	assert.equal(excludedTools, EXPECTED_EXCLUDED_TOOLS);
 	assert.doesNotMatch(excludedTools, /mcp__/);
+});
+
+test("the built-in calibrate extension is deduplicated when also listed in the whitelist", async () => {
+	const current = fixture({ extensions: [EXPECTED_CALIBRATE_EXTENSION, "npm:@scope/pi-extension"] });
+	const { executor, children, calls } = harness();
+	const pending = executor.execute(current.request, undefined);
+	await waitForSpawn(children);
+	complete(children[0]!, [{ type: "message_end", message: assistant("done") }]);
+	await pending;
+	const extensions = extensionFlags(calls[0]!.args);
+	assert.deepEqual(extensions, [
+		...EXPECTED_BUILTIN_EXTENSIONS,
+		EXPECTED_CALIBRATE_EXTENSION,
+		"npm:@scope/pi-extension",
+	]);
+	assert.equal(extensions.filter((entry) => entry === EXPECTED_CALIBRATE_EXTENSION).length, 1);
 });
 
 test("a trusted project snapshot adds approve while keeping the extension allowlist", async () => {

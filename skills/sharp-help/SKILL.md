@@ -146,12 +146,12 @@ resume 忽略模型池条目和主 Agent 回退，准入要求 records 中存在
 
 白名单只配置在用户级 `getAgentDir()/sharp-agents/config.toml` 的 `[subagent].extensions`，可省略，默认 `[]`；扩展不新增 `settings.toml`。项目级 `.pi/sharp-agents/config.toml` 只要出现 `[subagent]` 表，即使为空也会报错，避免项目扩大子进程扩展权限。
 
-默认禁用第三方和自动发现的扩展，但 Pi 1.10.0 的 `builtin:llama.cpp`、`builtin:codemode`、`builtin:tool-search`、`builtin:mcp` 始终自动加载，无需写入白名单。子进程先传 `--no-extensions`，再显式用 `-e` 加载这些内置扩展和白名单项。
+默认禁用第三方和自动发现的扩展，但 Pi 1.10.0 的 `builtin:llama.cpp`、`builtin:codemode`、`builtin:tool-search`、`builtin:mcp` 始终自动加载，无需写入白名单。子进程先传 `--no-extensions`，再显式用 `-e` 依次加载这些内置扩展、内置模型校准入口（`src/calibrate-extension.ts` 绝对路径，位于 4 个内置扩展之后、白名单之前，自动去重）和白名单项。
 
 ```toml
 [subagent]
 extensions = [
-  "npm:pi-model-calibrate",
+  "npm:pi-rewind",
   "git:github.com/example/pi-tools@v1",
   "https://github.com/example/pi-tools",
   "file:///absolute/path/to/extension.ts",
@@ -162,9 +162,17 @@ extensions = [
 
 白名单项支持 5 类来源：`npm:` 包源、`git:` 仓库源、`https://` 源（必须精确小写 `https://` 开头）、`file://` 本地文件 URL 和本地路径（相对路径以 `config.toml` 所在目录为 base，`~` 扩展到用户 home，支持绝对路径与 Windows `C:\`/`C:/` 盘符路径）。`file://` 来源必须以小写 `file://` 开头且能转换为绝对本地路径，用 `fileURLToPath` 转为本地绝对路径（支持 `file://localhost/` 和 `%20` 等编码解码），并与 `./`、`~/`、绝对路径按最终解析出的路径字符串一起规范化去重（保留首次出现顺序，不做 realpath，不要求文件在磁盘存在）。`builtin:` 条目仍最先专属拒绝；`http:`/`http://`/`ssh:`/`github:` 等其他协议、大小写或拼写变体（如 `HTTPS://`、`NPM:foo`、缺 `//` 的 `https:github.com/...`、单斜杠 `https:/...`、缺冒号的 `https//...`）、SCP `git@...`（如 `git@github.com:org/repo.git`、`git@host:path`）以及 `file:` 非 `file://` 形式或畸形 URL（如 `file:./relative.ts`、`file:/single.ts`、带端口 `file://localhost:99/x`、非法百分号编码 `file://%zz`、编码斜杠 `%2F` 等）都在配置加载阶段直接拒绝。含 scheme/SCP 歧义的裸相对路径（如 `foo:bar.ts` 或含 `@` 的路径）用 `./` 或 `dir/` 前缀规避（如 `./foo:bar.ts`、`dir/foo:bar.ts`、`./a@b:c.ts`）。字符串必须已 trim，解析时去重；空值、首尾空白、换行或 NUL 同样使配置校验失败。任何条目错误都在配置加载阶段使整份配置原子失败：`snapshot` 不生成，新建与 resume 在 `execute` 前直接返回 `configuration_error`，而非子进程启动后失败。
 
-未配置时，自定义 provider、`model-calibrate`、`pi-rewind` 等第三方扩展不会加载；模型、provider 或工具依赖扩展时必须显式加入白名单。内置 MCP 仍保留，且 `--exclude-tools` 对所有子进程生效，只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录，并非不会加载或不进注册表）。`generalist`（省略 `tools`）或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。权限与只读边界主要靠 `tools` 配置而非全局排除全部 MCP；工具 allowlist 不是操作系统沙箱，不要依赖 skill frontmatter `allowed-tools` 做权限限制。`pi-rewind` 即使加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
+未配置时，自定义 provider、`pi-rewind` 等第三方扩展不会加载（内置模型校准除外，它默认在主、子进程加载）；模型、provider 或工具依赖扩展时必须显式加入白名单。内置 MCP 仍保留，且 `--exclude-tools` 对所有子进程生效，只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录，并非不会加载或不进注册表）。`generalist`（省略 `tools`）或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。权限与只读边界主要靠 `tools` 配置而非全局排除全部 MCP；工具 allowlist 不是操作系统沙箱，不要依赖 skill frontmatter `allowed-tools` 做权限限制。`pi-rewind` 即使加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
 
 修改白名单后，先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单影响后续新建和 resume，不会冻结到旧 agent record；`/reload` 会取消排队和运行中的任务。该行为以 Pi 1.10.0 为基线，升级 Pi 后需核对内置扩展名称和 `--no-extensions`、`-e` 语义。
+
+### 内置模型校准
+
+模型校准已内置，主、子 Agent 默认都加载，无需写入 `[subagent].extensions` 白名单，也无需单独安装旧 `pi-model-calibrate` 包：主进程经 `package.json` `pi.extensions` 的 `./src/calibrate-extension.ts` 加载，子进程由执行器自动追加 `-e`。该入口只注册 `session_start` 与 `before_agent_start`，不注册 `Agent` 工具或 `/agents`、`/scoped-agents` 命令，无委派工具冲突。
+
+校准文件位于 `<agentDir>/sharp-agents/calibrate/<编码后的 model.id>.toml`（只用 `model.id` 不含 provider，如 `k3.1-pro.toml`、`Foo` → `%46oo.toml`、`vendor/Model:A` → `vendor%2F%4Dodel%3A%41.toml`）。TOML 顶层仅允许可选 string 键 `common`（主子共有）、`main`（仅主 Agent）、`subagent`（仅子 Agent），推荐 `'''` 多行字面串（不可含 `'''`）。主注入 `common + main`、子注入 `common + subagent`（trim 后非空部分用 `\n\n` 拼接）写入 `model_calibrate` section；全空或文件不存在则删除该 section。主/子仅按 `PI_SHARP_AGENTS_SUBAGENT === "1"` 判别。
+
+每次运行前重读文件，保存后下一次运行生效，免 `/reload`。TOML 语法错误、未知键或非 string 值会报错（UI notify 或 stderr）并删除 section、跳过本次校准，不中断运行。旧 `<agentDir>/model-calibrate/*.md` 不再读取。路径编码、开发模式加载与字段细节见 `references/configuration.md`；也可自动加载或显式执行 `/skill:sharp-write-model-calibrate` 管理校准文件。
 
 ### 子进程的 skill 与 context 文件
 
@@ -183,8 +191,9 @@ extensions = [
 | `/scoped-models` | Pi 内置命令，交互调整当前模型 scope；扩展在生成候选和执行校验时使用该 scope |
 | `/reload` | 重新加载扩展、运行配置、模型池、标签文件 `model-tag.toml` 和子进程扩展白名单；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |
 | `/skill:sharp-write-model-pool` | 全量重建用户级模型池；不能在自动选路中代替用户触发 |
+| `/skill:sharp-write-model-calibrate` | 管理内置模型校准 TOML 三键（`common`/`main`/`subagent`）；该 skill 也允许模型自动加载，保存校准文件后下一次运行即生效、免 `/reload` |
 | `/skill:sharp-help` | 显式加载本帮助 |
 
 需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从应用了 `config.toml` 的 `[model_pool]` 排除项后的完整运行时候选中全量重建；它不是增量追加命令。助手读取、严格校验并展示 `model-tag.toml` 的 `tags`，按模型简写、thinking、单个模型组合等级三列输入生成 `level`（如 `step-5 high M2`），不猜测等级，生成模型池时不写入 `tags`，排除配置本身也不写入 `model_pool.toml`。若现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty` 或旧 L 值，须先手动迁移并重新按组合定级（不自动换算），再执行全量重建。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。单独修改 `model-tag.toml` 后只需 `/reload`，无需重建模型池；修改 `[model_pool]` 排除项后需重新全量重建模型池。
 
-所有路径、运行配置字段、子进程扩展白名单、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及三个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。
+所有路径、运行配置字段、子进程扩展白名单、辅助文件、合并规则、自定义 agent Markdown 和 scope 细节见 `references/configuration.md`；需要回答这些内容时必须先读取该文件。恰好五个内置 agent_type 的默认定义，以及四个随包 skill 的调用方式见 `references/agents-and-skills.md`；需要回答这些内容时必须先读取该文件。

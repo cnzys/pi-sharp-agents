@@ -3,6 +3,7 @@ import { createWriteStream, existsSync, type WriteStream } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { calculateContextTokens, estimateTokens, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -409,6 +410,8 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 	collector.emit(at);
 }
 
+const calibrateExtensionPath = fileURLToPath(new URL("./calibrate-extension.ts", import.meta.url));
+
 function buildArguments(request: ExecutionRequest): string[] {
 	const { record } = request;
 	const args = [
@@ -426,7 +429,7 @@ function buildArguments(request: ExecutionRequest): string[] {
 		record.requestedThinking,
 	];
 	// Pi's --no-extensions also disables built-ins, so restore only the fixed set and approved sources.
-	const extensions = new Set([...BUILTIN_SUBAGENT_EXTENSIONS, ...request.extensions]);
+	const extensions = new Set([...BUILTIN_SUBAGENT_EXTENSIONS, calibrateExtensionPath, ...request.extensions]);
 	for (const extension of extensions) args.push("-e", extension);
 	if (record.projectTrusted === true) args.push("--approve");
 	if (request.forkFromSessionFile) args.push("--fork", request.forkFromSessionFile);
