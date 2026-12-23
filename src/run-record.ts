@@ -94,15 +94,21 @@ export function formatRunForModel(run: AgentRun): string {
 		...(run.outputPath ? [`output_file: ${run.outputPath}`] : []),
 	].join("\n");
 	const body = run.status === "completed" ? run.output.trim() || "(no output)" : getFailureEvidence(run);
+	const location = run.diagnosticPath ?? run.error?.diagnosticPath;
+	const noticeTarget = run.outputPath
+		? ` Full output file: ${run.outputPath}${location ? `; Diagnostics: ${location}` : ""}`
+		: location
+			? ` Diagnostics: ${location}`
+			: " Full output is preserved in the run record.";
+	const omittedDigits = String(Buffer.byteLength(body, "utf8")).length;
+	const maxNoticeBytes = Buffer.byteLength(`\n\n[Output truncated. ${"9".repeat(omittedDigits)} bytes omitted.${noticeTarget}]`, "utf8");
 	const truncation = truncateHead(body, {
-		maxBytes: OUTPUT_MAX_BYTES - Buffer.byteLength(header, "utf8") - 512,
+		maxBytes: Math.max(0, OUTPUT_MAX_BYTES - Buffer.byteLength(header, "utf8") - 2 - maxNoticeBytes),
 		maxLines: OUTPUT_MAX_LINES - 12,
 	});
-	let notice = "";
-	if (truncation.truncated) {
-		const location = run.diagnosticPath ?? run.error?.diagnosticPath;
-		notice = `\n\n[Output truncated. ${truncation.totalBytes - truncation.outputBytes} bytes omitted.${location ? ` Diagnostics: ${location}` : " Full output is preserved in the run record."}]`;
-	}
+	const notice = truncation.truncated
+		? `\n\n[Output truncated. ${truncation.totalBytes - truncation.outputBytes} bytes omitted.${noticeTarget}]`
+		: "";
 	return `${header}\n\n${truncation.content}${notice}`;
 }
 

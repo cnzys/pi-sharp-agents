@@ -222,7 +222,21 @@ export class SessionStore {
 			throw new Error("Agent record is outside the sharp-agents storage root");
 		}
 		const parsed: unknown = JSON.parse(fs.readFileSync(resolved, "utf8"));
-		return validateAgentRecord(parsed, resolved);
+		const record = validateAgentRecord(parsed, resolved);
+		for (const run of record.runs) {
+			if (typeof run.output !== "string") {
+				if (typeof run.outputPath === "string" && run.outputPath.length > 0) {
+					try {
+						run.output = fs.readFileSync(run.outputPath, "utf8");
+					} catch {
+						run.output = "";
+					}
+				} else {
+					run.output = "";
+				}
+			}
+		}
+		return record;
 	}
 
 	saveRecord(record: AgentRecord): void {
@@ -231,13 +245,27 @@ export class SessionStore {
 			if (typeof run.output === "string" && run.output.length > 0) {
 				const safeRunIndex = String(run.runIndex).replace(/[^A-Za-z0-9._-]/g, "_");
 				const outputPath = path.join(record.sessionDir, "runs", `run-${safeRunIndex}-output.md`);
-				atomicWriteText(outputPath, run.output);
+				let existingOutput: string | undefined;
+				try {
+					existingOutput = fs.readFileSync(outputPath, "utf8");
+				} catch {
+					// Missing or unreadable output files are rewritten below.
+				}
+				if (existingOutput !== run.output) atomicWriteText(outputPath, run.output);
 				run.outputPath = outputPath;
 			} else {
 				delete run.outputPath;
 			}
 		}
-		atomicWrite(record.recordPath, `${JSON.stringify(record, null, 2)}\n`);
+		const persistable = {
+			...record,
+			runs: record.runs.map((run) => {
+				const copy: Record<string, unknown> = { ...run };
+				delete copy.output;
+				return copy;
+			}),
+		};
+		atomicWrite(record.recordPath, `${JSON.stringify(persistable, null, 2)}\n`);
 	}
 
 	cloneForParent(source: AgentRecord, parentSessionId: string, parentSessionFile?: string): AgentRecord {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { OUTPUT_MAX_BYTES } from "../src/constants.ts";
 import { aggregateUsage, createFailureRun, createRun, formatRunForModel } from "../src/run-record.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentRecord } from "../src/types.ts";
@@ -64,9 +65,44 @@ test("formatRunForModel includes output_file only when persisted output exists",
 	assert.match(formatRunForModel(run), /output_file: \/tmp\/agent\/runs\/run-1-output\.md/);
 
 	run.output = "x".repeat(60 * 1024);
-	const truncated = formatRunForModel(run);
-	assert.match(truncated, /\[Output truncated\./);
-	assert.match(truncated, /output_file: \/tmp\/agent\/runs\/run-1-output\.md/);
+	const outputPath = "/tmp/agent/runs/run-1-output.md";
+	const diagnosticPath = "/tmp/agent/diagnostics/run-1.log";
+
+	run.diagnosticPath = diagnosticPath;
+	const both = formatRunForModel(run);
+	assert.match(both, /\[Output truncated\./);
+	assert.match(both, /output_file: \/tmp\/agent\/runs\/run-1-output\.md/);
+	assert.ok(both.includes(`Full output file: ${outputPath}`));
+	assert.ok(both.includes(`Diagnostics: ${diagnosticPath}`));
+	assert.doesNotMatch(both, /Full output is preserved in the run record/);
+	assert.ok(Buffer.byteLength(both, "utf8") <= OUTPUT_MAX_BYTES);
+
+	delete run.diagnosticPath;
+	const onlyOutput = formatRunForModel(run);
+	assert.match(onlyOutput, /\[Output truncated\./);
+	assert.ok(onlyOutput.includes(`Full output file: ${outputPath}`));
+	assert.doesNotMatch(onlyOutput, /Diagnostics:/);
+	assert.doesNotMatch(onlyOutput, /Full output is preserved in the run record/);
+	assert.ok(Buffer.byteLength(onlyOutput, "utf8") <= OUTPUT_MAX_BYTES);
+
+	delete run.outputPath;
+	run.diagnosticPath = diagnosticPath;
+	const onlyDiagnostic = formatRunForModel(run);
+	assert.match(onlyDiagnostic, /\[Output truncated\./);
+	assert.doesNotMatch(onlyDiagnostic, /output_file:/);
+	assert.doesNotMatch(onlyDiagnostic, /Full output file:/);
+	assert.ok(onlyDiagnostic.includes(`Diagnostics: ${diagnosticPath}`));
+	assert.doesNotMatch(onlyDiagnostic, /Full output is preserved in the run record/);
+	assert.ok(Buffer.byteLength(onlyDiagnostic, "utf8") <= OUTPUT_MAX_BYTES);
+
+	delete run.diagnosticPath;
+	const neither = formatRunForModel(run);
+	assert.match(neither, /\[Output truncated\./);
+	assert.doesNotMatch(neither, /output_file:/);
+	assert.doesNotMatch(neither, /Full output file:/);
+	assert.doesNotMatch(neither, /Diagnostics:/);
+	assert.match(neither, /Full output is preserved in the run record\./);
+	assert.ok(Buffer.byteLength(neither, "utf8") <= OUTPUT_MAX_BYTES);
 });
 
 test("failure formatting keeps the error before partial output", () => {

@@ -10,7 +10,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
 - 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。新建委派候选来自已配置的精确 `model + thinking` 组合中满足运行时可用、scope 与 thinking 支持等硬限制的部分；过滤后可执行已配置组合为空时（空池或非空池全部孤立），才允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示模型组合等级和从用户级标签文件 `model-tag.toml` 派生的标签，显示为 `level=M2` 和 `tags=图片识别`。
 - 为每个 agent 保存提示词、工具、模型和推理强度快照。新建与跨分支克隆时已写入禁止继续委派提示并剔除 5 个委派工具；resume 对早期缺少这些限制的历史快照，先核对快照一致性，再补齐提示与工具限制并写回 `prompt.md` 与 `record.json`，模型、thinking、agent 类型、`AgentRecord.label` 和历史 run 均不改。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
-- 为每个 `run.output` 非空的 run 在 `record.sessionDir/runs/run-<runIndex>-output.md` 保存完整纯文本输出，并在工具返回头部以 `output_file` 给出绝对路径；即使返回正文因超过输出限制而截断，该文件仍保存完整原文，历史 run 未落盘 `outputPath` 时不带该字段。
+- 每个 `run.output` 非空的 run 将完整纯文本输出原子写入 `record.sessionDir/runs/run-<runIndex>-output.md`，内容未变化时跳过重写；`record.json` 的 `runs[i]` 只保存指向该文件的 `outputPath`，不重复存 `output` 全文。扩展加载记录时自动从 `outputPath` 读取正文并还原到内存的 `run.output`，文件缺失时按空字符串处理；旧版含 `output` 字段的记录仍可读取，并在下次保存时转为只存引用，记录 `version` 保持为 1。`Agent` 工具返回头部以 `output_file` 给出该 `.md` 文件的绝对路径，便于直接用 `read` 读取完整方案；返回正文超过 50KB 而截断时，正文与截断提示都指向该全文文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
 - 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-write-model-pool` 模型池配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。

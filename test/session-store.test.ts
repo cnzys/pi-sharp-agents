@@ -193,7 +193,7 @@ test("saveRecord persists raw run output and clones write independent output fil
 		cwd: process.cwd(),
 		projectTrusted: false,
 	});
-	const output = "# 方案标题\n\n- `code` 与 \"quoted\" 文本\n末行无换行";
+	const output = "# 方案标题 UNIQUE_MARKDOWN_BODY_7F3A\n\n- `code` 与 \"quoted\" 文本\n末行无换行";
 	const run = createRun(record, "create", "plan");
 	run.runIndex = 1;
 	run.status = "completed";
@@ -205,8 +205,16 @@ test("saveRecord persists raw run output and clones write independent output fil
 
 	const expectedPath = path.join(record.sessionDir, "runs", "run-1-output.md");
 	assert.equal(run.outputPath, expectedPath);
+	assert.equal(run.output, output);
 	assert.deepEqual(fs.readFileSync(expectedPath), Buffer.from(output, "utf8"));
-	assert.equal(store.loadRecord(record.recordPath).runs[0]?.outputPath, expectedPath);
+	const rawRecord = fs.readFileSync(record.recordPath, "utf8");
+	assert.equal(rawRecord.includes("UNIQUE_MARKDOWN_BODY_7F3A"), false);
+	const persistedRun = (JSON.parse(rawRecord) as { runs: Array<Record<string, unknown>> }).runs[0]!;
+	assert.equal("output" in persistedRun, false);
+	assert.equal(persistedRun.outputPath, expectedPath);
+	const loaded = store.loadRecord(record.recordPath).runs[0]!;
+	assert.equal(loaded.outputPath, expectedPath);
+	assert.equal(loaded.output, output);
 
 	const clone = store.cloneForParent(record, "parent-two");
 	const cloneOutputPath = path.join(clone.sessionDir, "runs", "run-1-output.md");
@@ -237,7 +245,69 @@ test("saveRecord omits outputPath and file for empty run output", () => {
 	assert.equal("outputPath" in run, false);
 	const outputPath = path.join(record.sessionDir, "runs", "run-1-output.md");
 	assert.equal(fs.existsSync(outputPath), false);
-	assert.equal(store.loadRecord(record.recordPath).runs[0]?.outputPath, undefined);
+	const loaded = store.loadRecord(record.recordPath).runs[0]!;
+	assert.equal(loaded.outputPath, undefined);
+	assert.equal(loaded.output, "");
+});
+
+test("saveRecord skips unchanged output files, updates changed output, and tolerates missing files on load", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "reuse-output-file",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	const run = createRun(record, "create", "plan");
+	run.output = "initial output body";
+	record.runs.push(run);
+	record.runCount = 1;
+	store.saveRecord(record);
+
+	const outputPath = path.join(record.sessionDir, "runs", "run-1-output.md");
+	const past = new Date(1_700_000_000_000);
+	fs.utimesSync(outputPath, past, past);
+	const unchangedMtime = fs.statSync(outputPath).mtimeMs;
+	store.saveRecord(record);
+	assert.equal(fs.statSync(outputPath).mtimeMs, unchangedMtime);
+
+	run.output = "updated output body";
+	store.saveRecord(record);
+	assert.equal(fs.readFileSync(outputPath, "utf8"), "updated output body");
+	assert.notEqual(fs.statSync(outputPath).mtimeMs, unchangedMtime);
+
+	fs.unlinkSync(outputPath);
+	const loaded = store.loadRecord(record.recordPath);
+	assert.equal(loaded.runs[0]?.output, "");
+});
+
+test("loadRecord preserves inline output from legacy records", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "legacy-inline-output",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	const run = createRun(record, "create", "legacy");
+	run.output = "legacy output";
+	record.runs.push(run);
+	store.saveRecord(record);
+
+	const legacyOutput = "legacy 全文\n`inline` content";
+	const persisted = JSON.parse(fs.readFileSync(record.recordPath, "utf8")) as { runs: Array<Record<string, unknown>> };
+	const persistedRun = persisted.runs[0]!;
+	delete persistedRun.outputPath;
+	persistedRun.output = legacyOutput;
+	fs.writeFileSync(record.recordPath, `${JSON.stringify(persisted, null, 2)}\n`);
+
+	assert.equal(store.loadRecord(record.recordPath).runs[0]?.output, legacyOutput);
 });
 
 test("record loading rejects paths outside the private storage root", () => {
