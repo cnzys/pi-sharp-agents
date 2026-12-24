@@ -21,6 +21,7 @@ import {
 	RUN_SERVICE_DEFAULT_TAIL_LINES,
 	RUN_SERVICE_MAX_TAIL_BYTES,
 	RUN_SERVICE_MAX_TAIL_LINES,
+	RunServiceParams,
 	validateRunServiceArguments,
 	type RunServiceStartInput,
 } from "../src/run-service-tool.ts";
@@ -114,6 +115,27 @@ async function waitForStatus(manager: RunServiceManager, service: string, status
 		return "taskId" in result && result.status === status;
 	});
 }
+
+test("run_service parameters serialize as a flat object schema", () => {
+	const schema = JSON.parse(JSON.stringify(RunServiceParams)) as Record<string, unknown>;
+	assert.equal(schema.type, "object");
+	assert.ok(Array.isArray(schema.required));
+	assert.ok(schema.required.includes("action"));
+	assert.equal("anyOf" in schema, false);
+	assert.equal("oneOf" in schema, false);
+	assert.equal("allOf" in schema, false);
+	assert.equal("$ref" in schema, false);
+	assert.deepEqual(Object.keys(schema.properties as Record<string, unknown>), [
+		"action",
+		"service",
+		"command",
+		"cwd",
+		"env",
+		"port",
+		"tail_lines",
+		"tail_bytes",
+	]);
+});
 
 test("run_service validates action-specific arguments and applies log defaults", () => {
 	const invalidInputs: Array<{ value: unknown; path: string }> = [

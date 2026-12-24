@@ -19,33 +19,19 @@ const RunServiceEnvironment = Type.Record(Type.String(), Type.String(), {
 	description: "Optional environment variables for the service process",
 });
 
-export const RunServiceParams = Type.Union([
-	Type.Object({
-		action: Type.Literal("start"),
-		service: RunServiceName,
-		command: RunServiceCommand,
-		cwd: Type.String({ description: "Required service working directory within the project root" }),
-		env: Type.Optional(RunServiceEnvironment),
-		port: Type.Optional(Type.Integer({ minimum: 0, maximum: 65535, description: "Optional advertised service port" })),
-	}, { additionalProperties: false }),
-	Type.Object({
-		action: Type.Literal("status"),
-		service: RunServiceName,
-	}, { additionalProperties: false }),
-	Type.Object({
-		action: Type.Literal("logs"),
-		service: RunServiceName,
-		tail_lines: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_LINES })),
-		tail_bytes: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_BYTES })),
-	}, { additionalProperties: false }),
-	Type.Object({
-		action: Type.Literal("stop"),
-		service: RunServiceName,
-	}, { additionalProperties: false }),
-	Type.Object({
-		action: Type.Literal("list"),
-	}, { additionalProperties: false }),
-]);
+export const RunServiceParams = Type.Object({
+	action: Type.String({
+		enum: [...RUN_SERVICE_ACTIONS],
+		description: "Required action: start, status, logs, stop, or list",
+	}),
+	service: Type.Optional(RunServiceName),
+	command: Type.Optional(RunServiceCommand),
+	cwd: Type.Optional(Type.String({ description: "Required for start: service working directory within the project root" })),
+	env: Type.Optional(RunServiceEnvironment),
+	port: Type.Optional(Type.Integer({ minimum: 0, maximum: 65535, description: "Optional advertised service port for start" })),
+	tail_lines: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_LINES, description: "Optional logs line limit; defaults to 200" })),
+	tail_bytes: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_BYTES, description: "Optional logs byte limit; defaults to 51200" })),
+}, { additionalProperties: false });
 
 const SERVICE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const LAUNCH_FIELDS = ["command", "cwd", "env", "port"] as const;

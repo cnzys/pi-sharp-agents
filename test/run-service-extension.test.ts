@@ -17,6 +17,7 @@ type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 
 interface RegisteredTool {
 	name: string;
+	parameters: unknown;
 	execute: (
 		toolCallId: string,
 		params: unknown,
@@ -32,6 +33,17 @@ interface RegisteredTool {
 
 function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
 	return result.content.map((part) => part.type === "text" ? part.text ?? "" : "").join("\n");
+}
+
+function assertFlatObjectSchema(parameters: unknown): void {
+	const schema = JSON.parse(JSON.stringify(parameters)) as Record<string, unknown>;
+	assert.equal(schema.type, "object");
+	assert.ok(Array.isArray(schema.required));
+	assert.ok(schema.required.includes("action"));
+	assert.equal("anyOf" in schema, false);
+	assert.equal("oneOf" in schema, false);
+	assert.equal("allOf" in schema, false);
+	assert.equal("$ref" in schema, false);
 }
 
 function tempDir(t: TestContext, prefix: string): string {
@@ -139,6 +151,11 @@ const LONG_RUNNING_SERVICE = `
 fs.writeFileSync(require("node:path").join(process.cwd(), "service.pid"), String(process.pid));
 setInterval(() => {}, 1000);
 `;
+
+test("main run_service registers a flat object parameter schema", (t) => {
+	const harness = createIndexHarness(t);
+	assertFlatObjectSchema(harness.tool("run_service").parameters);
+});
 
 test("session_shutdown bounds cleanup and clears credentials for every lifecycle reason", { timeout: 30_000 }, async (t) => {
 	const harness = createIndexHarness(t);
@@ -251,6 +268,11 @@ function createCompanionHarness(t: TestContext) {
 	assert.equal(tools.length, 1);
 	return { root, tool: tools[0]! };
 }
+
+test("companion run_service registers a flat object parameter schema", (t) => {
+	const harness = createCompanionHarness(t);
+	assertFlatObjectSchema(harness.tool.parameters);
+});
 
 test("companion reports main_unavailable without spawning when credentials are incomplete", { timeout: 15_000 }, async (t) => {
 	for (const scenario of ["neither", "endpoint-only", "token-only"] as const) {
