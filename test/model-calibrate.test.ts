@@ -143,6 +143,67 @@ test("main mode uses common+main and subagent mode uses common+subagent read liv
 	assert.equal(sections[MODEL_CALIBRATE_SECTION], "COMMON\n\nMAIN");
 });
 
+test("empty main with non-empty common injects exactly trimmed common without subagent", async (t) => {
+	const dir = makeTempDir(t);
+	const filePath = getCalibrationFilePath(dir, "model-a");
+	fs.writeFileSync(
+		filePath,
+		"common = '''\n  共用规则 \n  line2  \n'''\nmain = \"\"\nsubagent = \"SUB RULE\"\n",
+		"utf8",
+	);
+	const harness = createHarness(dir);
+	const sections: Record<string, string> = {};
+
+	withSubagentEnv(t, undefined);
+	await harness.emit("before_agent_start", createPromptEvent("model-a", sections));
+	assert.equal(sections[MODEL_CALIBRATE_SECTION], "共用规则 \n  line2");
+
+	process.env[SUBAGENT_ENV] = "0";
+	await harness.emit("before_agent_start", createPromptEvent("model-a", sections));
+	assert.equal(sections[MODEL_CALIBRATE_SECTION], "共用规则 \n  line2");
+	assert.equal(harness.notifications.length, 0);
+});
+
+test("empty common with non-empty role key injects exactly that key without leading separator", async (t) => {
+	const dir = makeTempDir(t);
+	const filePath = getCalibrationFilePath(dir, "model-a");
+	fs.writeFileSync(
+		filePath,
+		'common = ""\nmain = "MAIN ONLY"\nsubagent = "  SUB ONLY  "\n',
+		"utf8",
+	);
+	const harness = createHarness(dir);
+	const sections: Record<string, string> = {};
+
+	withSubagentEnv(t, undefined);
+	await harness.emit("before_agent_start", createPromptEvent("model-a", sections));
+	assert.equal(sections[MODEL_CALIBRATE_SECTION], "MAIN ONLY");
+
+	process.env[SUBAGENT_ENV] = "1";
+	await harness.emit("before_agent_start", createPromptEvent("model-a", sections));
+	assert.equal(sections[MODEL_CALIBRATE_SECTION], "SUB ONLY");
+	assert.equal(harness.notifications.length, 0);
+});
+
+test("empty or whitespace effective keys delete existing section without notifications", async (t) => {
+	const dir = makeTempDir(t);
+	const filePath = getCalibrationFilePath(dir, "model-a");
+	const harness = createHarness(dir);
+	const sections = { [MODEL_CALIBRATE_SECTION]: "stale" };
+
+	withSubagentEnv(t, undefined);
+	fs.writeFileSync(filePath, 'common = ""\nmain = "  "\nsubagent = "SUB"\n', "utf8");
+	await harness.emit("before_agent_start", createPromptEvent("model-a", sections));
+	assert.equal(MODEL_CALIBRATE_SECTION in sections, false);
+
+	sections[MODEL_CALIBRATE_SECTION] = "stale again";
+	fs.writeFileSync(filePath, 'common = "\\t\\n"\nmain = ""\nsubagent = ""\n', "utf8");
+	process.env[SUBAGENT_ENV] = "1";
+	await harness.emit("before_agent_start", createPromptEvent("model-a", sections));
+	assert.equal(MODEL_CALIBRATE_SECTION in sections, false);
+	assert.equal(harness.notifications.length, 0);
+});
+
 test("subagent deletes section when only main is present, and empty values clear section", async (t) => {
 	withSubagentEnv(t, "1");
 	const dir = makeTempDir(t);
