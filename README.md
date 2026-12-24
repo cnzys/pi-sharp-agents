@@ -14,6 +14,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
 - 内置按模型提示词校准（模型校准），默认在主 Agent 和子 Agent 同时生效，无需单独安装校准包或配置白名单；通过 `<agentDir>/sharp-agents/calibrate/*.toml` 的 `common`、`main`、`subagent` 三键分别注入共有、仅主 Agent、仅子 Agent 的提示词片段。
+- 提供 `run_service` 服务运行工具，在受信任项目中启动、查询、读取尾部和停止开发测试服务；主 Agent 与全部 subagent 共用主会话的服务管理器，服务不随 subagent 结束而清理。
 - 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-write-model-pool` 模型池配置 skill、`sharp-write-model-calibrate` 模型校准配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。
 - 子进程默认禁用第三方和自动发现的扩展，Pi 1.10.0 的四个内置扩展与内置模型校准入口始终自动加载；可通过用户级 `[subagent].extensions` 白名单按需补充本地路径或包源。新建和 resume 都使用当前白名单，修改后执行 `/reload` 才会影响后续任务。
 - 自定义 provider、`pi-rewind` 等第三方扩展不会默认继承（内置模型校准除外，它默认在主、子进程加载）；模型、provider 或工具依赖扩展时，必须显式加入白名单。
@@ -34,7 +35,7 @@ Reviewer 与交付阶段：所有修改完成并由 Worker 自检后，必须委
 
 `reviewer` 不通过或列出待修复问题时，主 Agent 按问题归属 resume 原 Worker（附具体问题、对应方案或任务契约与验收标准，让其修复并重新自检），再 resume 原 `reviewer`（附修复说明与新验证结果）复审；多个互不冲突的原 Worker 可同批 resume，但同批不得重复 resume 同一 `agent_id`。只有 Reviewer 明确给出“审核通过”结论后，主 Agent 才向用户交付任务执行报告（包含完成内容、改动摘要、验证与评审结论、遗留问题等）。主 Agent 不亲自修复，也不另建 agent 取代仍可 resume 的原 Worker 或原 `reviewer`。
 
-纯读取、检索、解释、日志统计和只读调研请求只进行只读委派并由主 Agent 汇总回答，不创建 Worker 或实现 agent，也不追加 `reviewer`；`explore` 对纯事实检索、代码定位和日志任务直接返回可核验事实，不强行输出执行方案或发起需求追问。`explore` 承接代码库、日志、本地资料探索与需要时的修改方案分析，当前工具以注入目录中的 `tools=` 和生效 agent 定义为准（内置默认是 `read, grep, find, ls`）。外部资料调研也必须委派，按各类型当前实际 `tools=` 与能力选路交给具备相应工具的专业 agent（内置默认 `explore` 无外部检索工具时交给具备工具的 agent），没有合适专业类型时才使用 `generalist`；不由主 Agent 亲自无边界调研；修改任务涉及外部资料时，额外调研不能取代条件 Explore 的需求与方案职责。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
+纯读取、检索、解释、日志统计和只读调研请求只进行只读委派并由主 Agent 汇总回答，不创建 Worker 或实现 agent，也不追加 `reviewer`；`explore` 对纯事实检索、代码定位和日志任务直接返回可核验事实，不强行输出执行方案或发起需求追问。`explore` 承接代码库、日志、本地资料探索与需要时的修改方案分析，当前工具以注入目录中的 `tools=` 和生效 agent 定义为准（内置默认是 `read, grep, find, ls, run_service`）。外部资料调研也必须委派，按各类型当前实际 `tools=` 与能力选路交给具备相应工具的专业 agent（内置默认 `explore` 无外部检索工具时交给具备工具的 agent），没有合适专业类型时才使用 `generalist`；不由主 Agent 亲自无边界调研；修改任务涉及外部资料时，额外调研不能取代条件 Explore 的需求与方案职责。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
 
 `SKILL.md`、`.doc/` 下的 Markdown 文档、`README.md`，以及其他以文档内容为交付物的撰写、修改、重构或审校任务，都必须委派 `documentalist`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。`coder` 只负责源代码、测试和运行配置；混合任务拆分给 `coder` 与 `documentalist`，纯文档任务不创建 `coder`。只读文档审校仍使用 `documentalist`，但没有文件修改时不进入修改和评审环节。
 
@@ -82,6 +83,31 @@ pi -e ./src/index.ts -e ./src/calibrate-extension.ts
 ```
 
 `Agent` 工具名与 pi-subagents 冲突。本扩展以替换 pi-subagents 为目标，不要同时启用两者；安装后可以通过 `pi config` 禁用另一个扩展。
+
+## 开发服务运行
+
+`run_service` 用于软件开发场景的长驻服务，例如 Web 前端、API 或本地依赖服务，不是通用后台任务工具。主 Agent 和全部 subagent（含 `explore`、`documentalist`）都可调用；请求统一由主会话执行，服务归主会话所有，subagent 完成、失败、超时或中止不影响服务。
+
+启动前先读取项目根目录的 `.pi/run-services.toml`，再把 `command`、`cwd` 和实际需要的 `env`、`port` 传给 `start`。仓库中的该 TOML 是最小示例，只声明 `command`/`cwd`，`env`/`port` 可按需补充；文件只供 Agent 阅读，runtime 不会自动加载。以下示例假定项目 `package.json` 的 `dev` 脚本启动 Web 服务，并补充 `env`/`port`：
+
+```json
+{
+  "action": "start",
+  "service": "web",
+  "command": ["npm", "run", "dev"],
+  "cwd": ".",
+  "env": { "NODE_ENV": "development" },
+  "port": 5173
+}
+```
+
+使用 `status` 查询、`logs` 读取日志尾部、`stop` 停止、`list` 列出当前会话服务。同一活动服务的 launch spec 相同则幂等返回，不同则返回 `service_conflict`，不会自动替换。日志只读尾部，不提供实时流或持续 TUI 推送。
+
+仅受信任项目可以启动服务，`cwd` 经 realpath 校验，必须留在项目根目录内。运行态位于 `.tmp/run-services/<sessionId>/<service>/<taskId>/`；`meta.json` 持久化完整 `command` 数组、POSIX `processGroupId` 和可选 `error`，环境变量仍只保存 `envKeys`。`quit`、`new`、`resume`、`fork`、`reload` 会自动 `stopAll`，工具不自动重启服务。`stopAll` 默认等待 3000 ms，外层 `session_shutdown` 总预算为 4000 ms，两者并行而非累加。Pi 崩溃或强杀不保证自动清理，需按使用说明核对 `meta.json` 与实际命令行后手工恢复。
+
+工具失败时，模型可见文本明确包含 `code` 和 `message`；`logs` 失败不会显示 `(no output)`，只有成功读取且日志为空时才显示。`reviewer` 和 `documentalist` 可用 `run_service` 运行与当前任务直接相关的开发/测试服务，但仍遵守只读评审和文档文件边界。
+
+完整参数、生命周期与 Windows/POSIX 恢复步骤见 [run_service 使用说明](.pi/README-run-services.md)；也可通过 `/skill:sharp-help` 查询随包参考 [run_service 服务运行参考](skills/sharp-help/references/run-services.md)。
 
 ## 已适配扩展
 

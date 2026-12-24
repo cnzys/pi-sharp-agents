@@ -12,6 +12,7 @@ import {
 	CHILD_EXCLUDED_TOOLS,
 	REWIND_DISABLED_ENV,
 	PROCESS_KILL_GRACE_MS,
+	RUN_SERVICE_TOOL_NAME,
 	STREAM_UPDATE_INTERVAL_MS,
 	SUBAGENT_ENV,
 } from "./constants.ts";
@@ -411,6 +412,16 @@ function processEvent(collector: Collector, event: EventRecord, at: number): voi
 }
 
 const calibrateExtensionPath = fileURLToPath(new URL("./calibrate-extension.ts", import.meta.url));
+const runServiceExtensionPath = fileURLToPath(new URL("./run-service-extension.ts", import.meta.url));
+
+function childEnvironment(): NodeJS.ProcessEnv {
+	// Spreading process.env preserves run-service credentials only when the main Agent set them.
+	return {
+		...process.env,
+		[SUBAGENT_ENV]: "1",
+		[REWIND_DISABLED_ENV]: "1",
+	};
+}
 
 function buildArguments(request: ExecutionRequest): string[] {
 	const { record } = request;
@@ -429,11 +440,19 @@ function buildArguments(request: ExecutionRequest): string[] {
 		record.requestedThinking,
 	];
 	// Pi's --no-extensions also disables built-ins, so restore only the fixed set and approved sources.
-	const extensions = new Set([...BUILTIN_SUBAGENT_EXTENSIONS, calibrateExtensionPath, ...request.extensions]);
+	const extensions = new Set([
+		...BUILTIN_SUBAGENT_EXTENSIONS,
+		calibrateExtensionPath,
+		runServiceExtensionPath,
+		...request.extensions,
+	]);
 	for (const extension of extensions) args.push("-e", extension);
 	if (record.projectTrusted === true) args.push("--approve");
 	if (request.forkFromSessionFile) args.push("--fork", request.forkFromSessionFile);
-	if (record.agentSnapshot.tools !== undefined) args.push("--tools", record.agentSnapshot.tools.join(","));
+	const tools = record.agentSnapshot.tools === undefined
+		? undefined
+		: [...new Set([...record.agentSnapshot.tools, RUN_SERVICE_TOOL_NAME])];
+	if (tools !== undefined) args.push("--tools", tools.join(","));
 	args.push(
 		"--exclude-tools",
 		CHILD_EXCLUDED_TOOLS.join(","),
@@ -705,7 +724,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 				setupErrorKind = "spawn_failed";
 				const child = this.spawnProcess(invocation.command, invocation.args, {
 					cwd: request.record.cwd,
-					env: { ...process.env, [SUBAGENT_ENV]: "1", [REWIND_DISABLED_ENV]: "1" },
+					env: childEnvironment(),
 					shell: false,
 					detached: this.platform !== "win32",
 					windowsHide: true,

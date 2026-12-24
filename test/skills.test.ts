@@ -31,6 +31,7 @@ test("sharp-help retains core delegation guidance and links real references", ()
 	assert.deepEqual([...new Set(references)].sort(), [
 		"references/agents-and-skills.md",
 		"references/configuration.md",
+		"references/run-services.md",
 	]);
 	for (const reference of new Set(references)) {
 		assert.equal(fs.existsSync(new URL(`../skills/sharp-help/${reference}`, import.meta.url)), true, reference);
@@ -45,10 +46,14 @@ test("sharp-help delegation examples and boundary guidance match the array-only 
 	assert.match(skill, /绝不自动新建/);
 	assert.doesNotMatch(skill, /旧式顶层/);
 	const examples = [...skill.matchAll(/```json\n([\s\S]*?)```/g)].map((match) =>
-		JSON.parse(match[1]!) as { subagent_arr: Array<Record<string, unknown>> },
+		JSON.parse(match[1]!) as Record<string, unknown>,
 	);
-	assert.equal(examples.length, 2);
-	for (const example of examples) {
+	assert.equal(examples.length, 3);
+	const delegationExamples = examples.filter(
+		(example): example is { subagent_arr: Array<Record<string, unknown>> } => Array.isArray(example.subagent_arr),
+	);
+	assert.equal(delegationExamples.length, 2);
+	for (const example of delegationExamples) {
 		assert.deepEqual(Object.keys(example), ["subagent_arr"]);
 		assert.equal(example.subagent_arr.length, 1);
 		const task = example.subagent_arr[0]!;
@@ -56,6 +61,16 @@ test("sharp-help delegation examples and boundary guidance match the array-only 
 			? ["mode", "label", "resume", "prompt"]
 			: ["mode", "label", "agent_type", "prompt", "model", "thinking"]).sort());
 	}
+	const serviceExamples = examples.filter((example) => example.action === "start");
+	assert.equal(serviceExamples.length, 1);
+	assert.deepEqual(serviceExamples[0], {
+		action: "start",
+		service: "web",
+		command: ["npm", "run", "dev"],
+		cwd: ".",
+		env: { "NODE_ENV": "development" },
+		port: 5173,
+	});
 });
 
 test("sharp-help references cover configuration and every built-in agent and packaged skill", () => {

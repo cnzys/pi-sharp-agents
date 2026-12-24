@@ -7,7 +7,12 @@ import { PassThrough } from "node:stream";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Usage } from "@earendil-works/pi-ai";
-import { REWIND_DISABLED_ENV } from "../src/constants.ts";
+import {
+	REWIND_DISABLED_ENV,
+	RUN_SERVICE_ENDPOINT_ENV,
+	RUN_SERVICE_TOOL_NAME,
+	RUN_SERVICE_TOKEN_ENV,
+} from "../src/constants.ts";
 import {
 	PiProcessExecutor,
 	type PiProcessExecutorOptions,
@@ -58,7 +63,7 @@ interface Fixture {
 	writeSession: () => string;
 }
 
-function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: string[]; prompt?: string; extensions?: string[] } = {}): Fixture {
+function fixture(options: { kind?: "create" | "resume"; id?: string; agentType?: string; tools?: string[]; prompt?: string; extensions?: string[] } = {}): Fixture {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-agents-executor-"));
 	directories.push(root);
 	const id = options.id ?? "agent-1";
@@ -71,7 +76,7 @@ function fixture(options: { kind?: "create" | "resume"; id?: string; tools?: str
 		id,
 		ownerParentSessionId: "parent",
 		label: "task",
-		agentType: "coder",
+		agentType: options.agentType ?? "coder",
 		requestedModel: "provider/model",
 		requestedThinking: "low",
 		contextWindow: 1000,
@@ -211,6 +216,7 @@ const EXPECTED_BUILTIN_EXTENSIONS = [
 	"builtin:mcp",
 ];
 const EXPECTED_CALIBRATE_EXTENSION = fileURLToPath(new URL("../src/calibrate-extension.ts", import.meta.url));
+const EXPECTED_RUN_SERVICE_EXTENSION = fileURLToPath(new URL("../src/run-service-extension.ts", import.meta.url));
 const EXPECTED_EXCLUDED_TOOLS = "Agent,subagent,SubagentWorkflow,steer_subagent,send_subagent_message";
 
 async function waitForSpawn(children: FakeChild[], count = 1): Promise<void> {
@@ -221,7 +227,17 @@ async function waitForSpawn(children: FakeChild[], count = 1): Promise<void> {
 	assert.ok(children.length >= count, `expected ${count} spawned subprocesses, got ${children.length}`);
 }
 
-test("create uses the persistent snapshot and exact invocation, with prompt on stdin", async () => {
+test("create uses the persistent snapshot and exact invocation, with prompt on stdin", async (t) => {
+	const previousEndpoint = process.env[RUN_SERVICE_ENDPOINT_ENV];
+	const previousToken = process.env[RUN_SERVICE_TOKEN_ENV];
+	process.env[RUN_SERVICE_ENDPOINT_ENV] = "http://127.0.0.1:0";
+	process.env[RUN_SERVICE_TOKEN_ENV] = "main-process-token";
+	t.after(() => {
+		if (previousEndpoint === undefined) delete process.env[RUN_SERVICE_ENDPOINT_ENV];
+		else process.env[RUN_SERVICE_ENDPOINT_ENV] = previousEndpoint;
+		if (previousToken === undefined) delete process.env[RUN_SERVICE_TOKEN_ENV];
+		else process.env[RUN_SERVICE_TOKEN_ENV] = previousToken;
+	});
 	const current = fixture({ tools: ["read", "grep"], prompt: "  @not-a-file\n-do-not-parse  " });
 	const { executor, children, calls } = harness();
 	const pending = executor.execute(current.request, undefined);
@@ -244,8 +260,12 @@ test("create uses the persistent snapshot and exact invocation, with prompt on s
 	assert.equal(flagValue(call.args, "--session-id"), current.record.id);
 	assert.equal(flagValue(call.args, "--model"), "provider/model");
 	assert.equal(flagValue(call.args, "--thinking"), "low");
-	assert.equal(flagValue(call.args, "--tools"), "read,grep");
-	assert.deepEqual(extensionFlags(call.args), [...EXPECTED_BUILTIN_EXTENSIONS, EXPECTED_CALIBRATE_EXTENSION]);
+	assert.equal(flagValue(call.args, "--tools"), "read,grep,run_service");
+	assert.deepEqual(extensionFlags(call.args), [
+		...EXPECTED_BUILTIN_EXTENSIONS,
+		EXPECTED_CALIBRATE_EXTENSION,
+		EXPECTED_RUN_SERVICE_EXTENSION,
+	]);
 	assert.equal(call.args.includes("--fork"), false);
 	assert.equal(call.args.includes("--approve"), false);
 	assert.equal(call.args.includes("--agent-dir"), false);
@@ -257,6 +277,8 @@ test("create uses the persistent snapshot and exact invocation, with prompt on s
 	assert.doesNotMatch(excludedTools, /mcp__/);
 	assert.equal((call.options.env as NodeJS.ProcessEnv).PI_SHARP_AGENTS_SUBAGENT, "1");
 	assert.equal((call.options.env as NodeJS.ProcessEnv)[REWIND_DISABLED_ENV], "1");
+	assert.equal((call.options.env as NodeJS.ProcessEnv)[RUN_SERVICE_ENDPOINT_ENV], "http://127.0.0.1:0");
+	assert.equal((call.options.env as NodeJS.ProcessEnv)[RUN_SERVICE_TOKEN_ENV], "main-process-token");
 	assert.deepEqual(call.options.stdio, ["pipe", "pipe", "pipe"]);
 	assert.equal(call.options.detached, true);
 	assert.equal(child.input, "@not-a-file\n-do-not-parse");
@@ -283,6 +305,7 @@ test("explicit extension whitelist entries follow built-ins and duplicates are r
 	assert.deepEqual(extensionFlags(args), [
 		...EXPECTED_BUILTIN_EXTENSIONS,
 		EXPECTED_CALIBRATE_EXTENSION,
+		EXPECTED_RUN_SERVICE_EXTENSION,
 		localExtension,
 		"npm:@scope/pi-extension",
 	]);
@@ -292,8 +315,8 @@ test("explicit extension whitelist entries follow built-ins and duplicates are r
 	assert.doesNotMatch(excludedTools, /mcp__/);
 });
 
-test("the built-in calibrate extension is deduplicated when also listed in the whitelist", async () => {
-	const current = fixture({ extensions: [EXPECTED_CALIBRATE_EXTENSION, "npm:@scope/pi-extension"] });
+test("built-in extensions are deduplicated when also listed in the whitelist", async () => {
+	const current = fixture({ extensions: [EXPECTED_CALIBRATE_EXTENSION, EXPECTED_RUN_SERVICE_EXTENSION, "npm:@scope/pi-extension"] });
 	const { executor, children, calls } = harness();
 	const pending = executor.execute(current.request, undefined);
 	await waitForSpawn(children);
@@ -303,9 +326,35 @@ test("the built-in calibrate extension is deduplicated when also listed in the w
 	assert.deepEqual(extensions, [
 		...EXPECTED_BUILTIN_EXTENSIONS,
 		EXPECTED_CALIBRATE_EXTENSION,
+		EXPECTED_RUN_SERVICE_EXTENSION,
 		"npm:@scope/pi-extension",
 	]);
 	assert.equal(extensions.filter((entry) => entry === EXPECTED_CALIBRATE_EXTENSION).length, 1);
+	assert.equal(extensions.filter((entry) => entry === EXPECTED_RUN_SERVICE_EXTENSION).length, 1);
+});
+
+test("generalist leaves tool selection implicit while explicit tools are deduplicated with run_service", async (t) => {
+	await t.test("generalist does not pass --tools", async () => {
+		const current = fixture({ agentType: "generalist" });
+		const { executor, children, calls } = harness();
+		const pending = executor.execute(current.request, undefined);
+		await waitForSpawn(children);
+		complete(children[0]!, [{ type: "message_end", message: assistant("done") }]);
+		current.writeSession();
+		await pending;
+		assert.equal(calls[0]!.args.includes("--tools"), false);
+	});
+
+	await t.test("explicit tools are deduplicated and run_service is present once", async () => {
+		const current = fixture({ tools: ["read", RUN_SERVICE_TOOL_NAME, "read", "grep"] });
+		const { executor, children, calls } = harness();
+		const pending = executor.execute(current.request, undefined);
+		await waitForSpawn(children);
+		complete(children[0]!, [{ type: "message_end", message: assistant("done") }]);
+		current.writeSession();
+		await pending;
+		assert.equal(flagValue(calls[0]!.args, "--tools"), "read,run_service,grep");
+	});
 });
 
 test("a trusted project snapshot adds approve while keeping the extension allowlist", async () => {

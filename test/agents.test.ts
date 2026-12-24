@@ -45,9 +45,10 @@ test("all five built-in agents have the documented default tool boundaries", (t)
 	]);
 	assert.ok(registry.agents.get("coder")?.tools?.includes("bash"));
 	assert.ok(registry.agents.get("coder")?.tools?.includes("write"));
-	assert.deepEqual(registry.agents.get("explore")?.tools, ["read", "grep", "find", "ls"]);
-	assert.deepEqual(registry.agents.get("reviewer")?.tools, ["read", "grep", "find", "ls", "bash"]);
-	assert.deepEqual(registry.agents.get("documentalist")?.tools, ["read", "edit", "write", "grep", "find", "ls"]);
+	assert.deepEqual(registry.agents.get("explore")?.tools, ["read", "grep", "find", "ls", "run_service"]);
+	assert.deepEqual(registry.agents.get("reviewer")?.tools, ["read", "grep", "find", "ls", "bash", "run_service"]);
+	assert.deepEqual(registry.agents.get("documentalist")?.tools, ["read", "edit", "write", "grep", "find", "ls", "run_service"]);
+	assert.ok(registry.agents.get("coder")?.tools?.includes("run_service"));
 	assert.equal(registry.agents.get("documentalist")?.tools?.includes("bash"), false);
 	assert.equal(registry.agents.get("generalist")?.tools, undefined);
 	for (const agent of registry.agents.values()) {
@@ -131,7 +132,12 @@ test("explore excludes external research from its local read-only scope", (t) =>
 	assert.match(prompt, /调查调用方指定的代码库、日志和本地资料/);
 	assert.match(prompt, /你不具备外部资料调研工具/);
 	assert.match(prompt, /不承担需要网络或其他外部工具的资料核实/);
-	assert.match(prompt, /只能读取和检索，不得修改文件、执行命令/);
+	assert.match(prompt, /只能通过只读工具读取和检索/);
+	assert.match(prompt, /不得修改文件、执行 shell 命令/);
+	assert.match(prompt, /可通过 `run_service` 完成/);
+	assert.match(prompt, /当前项目的软件开发\/测试服务/);
+	assert.match(prompt, /不得借其执行无关写操作/);
+	assert.doesNotMatch(prompt, /不得修改文件、执行命令、启动或停止服务/);
 	assert.match(prompt, /遇到不明确、模糊、冲突或存在关键取舍的问题时，不要自行假设或强行替用户定案/);
 	assert.match(prompt, /明确请求主 Agent“替我询问用户”/);
 	assert.match(prompt, /用户答复会由主 Agent 在后续 resume 轮次中带回给你/);
@@ -258,7 +264,7 @@ test("project overrides cannot expand the tools of a less privileged definition"
 
 	const registry = discoverAgents(config, { projectTrusted: true });
 	assert.equal(registry.agents.get("explore")?.source, "built-in");
-	assert.deepEqual(registry.agents.get("explore")?.tools, ["read", "grep", "find", "ls"]);
+	assert.deepEqual(registry.agents.get("explore")?.tools, ["read", "grep", "find", "ls", "run_service"]);
 	assert.equal(registry.agents.get("reviewer")?.source, "built-in");
 	assert.equal(registry.agents.get("coder")?.source, "project");
 	assert.deepEqual(registry.agents.get("coder")?.tools, ["read"]);

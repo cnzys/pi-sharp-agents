@@ -134,7 +134,7 @@ confirm_project_agents = true
 - `builtin:tool-search`
 - `builtin:mcp`
 
-这些内置扩展始终自动加载，无需写入白名单；`builtin:` 条目会被拒绝。四个内置扩展之后，子进程还会自动用 `-e` 加载内置模型校准入口 `src/calibrate-extension.ts`（绝对路径），然后才加载用户白名单项，顺序由 `Set` 去重；内置校准默认在主、子 Agent 都生效，无需也不能只靠把校准入口写进白名单来启用。校准入口是轻量独立文件，只注册 `session_start`（创建校准目录）和 `before_agent_start`（写 `model_calibrate` section），不注册 `Agent` 工具或 `/agents`、`/scoped-agents` 命令，不存在委派工具冲突。
+这些内置扩展始终自动加载，无需写入白名单；`builtin:` 条目会被拒绝。四个内置扩展之后，子进程还会自动用 `-e` 加载内置模型校准入口 `src/calibrate-extension.ts`（绝对路径），再加载服务运行 companion 入口 `src/run-service-extension.ts`（绝对路径），然后才加载用户白名单项，顺序由 `Set` 去重。内置校准默认在主、子 Agent 都生效，无需也不能只靠把校准入口写进白名单来启用。校准入口是轻量独立文件，只注册 `session_start`（创建校准目录）和 `before_agent_start`（写 `model_calibrate` section），不注册 `Agent` 工具或 `/agents`、`/scoped-agents` 命令，不存在委派工具冲突。服务 companion 只注册 `run_service`，把请求转发给主会话，不启动本地服务进程，也不提供继续委派能力；它无需写入白名单。
 
 | 来源 | 示例 | 路径或解析规则 |
 | --- | --- | --- |
@@ -181,7 +181,7 @@ extensions = [
 
 新建和 resume 都使用当前已加载的白名单，扩展名单不会冻结到旧 agent record。修改文件本身不会改变当前运行时；先等待所有排队和运行中的任务结束，再执行 `/reload`。新名单只影响后续任务，`/reload` 会取消所有排队和运行中的任务。删除某个扩展后，resume 可能因原 provider 或工具不可用而失败。
 
-未配置白名单时，自定义 provider、`pi-rewind` 等第三方扩展不会在子进程加载（内置模型校准除外，它默认在主、子进程加载）。如果模型、provider 或工具依赖某个扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，且子进程 `--exclude-tools` 对所有子进程生效、只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用，由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）。省略 `tools` 的 `generalist` 或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。加载扩展或注册工具不等于绕过工具 allowlist；权限与只读边界主要靠 `tools` 配置，工具 allowlist 也不是操作系统沙箱。`pi-rewind` 即使显式加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
+未配置白名单时，自定义 provider、`pi-rewind` 等第三方扩展不会在子进程加载。内置模型校准入口和服务运行 companion 不受白名单控制：主进程通过 `src/index.ts` 注册 `run_service`，子进程由执行器自动加载 `src/run-service-extension.ts` 提供同名工具。`run_service` 是开发服务运行工具，不是通用后台任务；其完整参数、主会话所有权和生命周期见 `run-services.md`。如果模型、provider 或工具依赖某个第三方扩展，必须显式加入白名单。内置 MCP 扩展仍会加载，且子进程 `--exclude-tools` 对所有子进程生效、只排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具，不再排除 `mcp__*`。MCP 工具是否注册、激活声明与可调用，由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。内置 `explore`、`coder`、`reviewer`、`documentalist` 的默认 `tools` 不含 MCP 工具、`codemode`、`tool_search`，因此默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）。省略 `tools` 的 `generalist` 或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。加载扩展或注册工具不等于绕过工具 allowlist；权限与只读边界主要靠 `tools` 配置，工具 allowlist 也不是操作系统沙箱。`pi-rewind` 即使显式加入白名单，子进程仍会注入 `PI_REWIND_DISABLED=1` 信号；源码只保证注入，实际是否禁用检查点取决于 `pi-rewind` 是否识别该变量。
 
 白名单扩展会在子进程中执行代码，拥有当前用户的操作系统权限。只添加审查过的来源；白名单不是沙箱。该行为以 Pi 1.10.0 为基线，升级 Pi 后应检查四个内置扩展名称以及 `--no-extensions`、`-e` 的加载语义是否仍然兼容。
 

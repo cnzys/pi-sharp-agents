@@ -1,6 +1,6 @@
 ---
 name: sharp-help
-description: 提供 pi-sharp-agents 的当前用户帮助，解释 Agent 委派、模型与 agent 选路、resume、配置文件、子进程扩展白名单、内置 agent、随包 skill 和斜杠命令；用户询问如何使用、配置、排查或恢复 pi-sharp-agents 时使用。
+description: 提供 pi-sharp-agents 的当前用户帮助，解释 Agent 委派、模型与 agent 选路、resume、run_service 开发服务运行、配置文件、子进程扩展白名单、内置 agent、随包 skill 和斜杠命令；用户询问如何使用、配置、排查或恢复 pi-sharp-agents 时使用。
 disable-model-invocation: false
 ---
 
@@ -13,7 +13,7 @@ disable-model-invocation: false
 /skill:sharp-help 如何配置项目级模型池？
 ```
 
-回答配置路径、字段、合并规则、scope 或自定义 agent 文件的问题前，先阅读 `references/configuration.md`。回答内置 agent 默认职责、默认工具或随包 skill 的问题前，先阅读 `references/agents-and-skills.md`。问题同时涉及两类内容时，阅读对应的两份文件。
+回答配置路径、字段、合并规则、scope 或自定义 agent 文件的问题前，先阅读 `references/configuration.md`。回答内置 agent 默认职责、默认工具或随包 skill 的问题前，先阅读 `references/agents-and-skills.md`。回答 `run_service` 的定位、参数、服务生命周期、日志或崩溃恢复问题前，先阅读 `references/run-services.md`。问题同时涉及多类内容时，阅读对应的多份文件。
 
 ## 委派由谁决策、由谁执行
 
@@ -185,7 +185,7 @@ resume 忽略模型池条目和主 Agent 回退，准入要求 records 中存在
 
 白名单只配置在用户级 `getAgentDir()/sharp-agents/config.toml` 的 `[subagent].extensions`，可省略，默认 `[]`；扩展不新增 `settings.toml`。项目级 `.pi/sharp-agents/config.toml` 只要出现 `[subagent]` 表，即使为空也会报错，避免项目扩大子进程扩展权限。
 
-默认禁用第三方和自动发现的扩展，但 Pi 1.10.0 的 `builtin:llama.cpp`、`builtin:codemode`、`builtin:tool-search`、`builtin:mcp` 始终自动加载，无需写入白名单。子进程先传 `--no-extensions`，再显式用 `-e` 依次加载这些内置扩展、内置模型校准入口（`src/calibrate-extension.ts` 绝对路径，位于 4 个内置扩展之后、白名单之前，自动去重）和白名单项。
+默认禁用第三方和自动发现的扩展，但 Pi 1.10.0 的 `builtin:llama.cpp`、`builtin:codemode`、`builtin:tool-search`、`builtin:mcp` 始终自动加载，无需写入白名单。子进程先传 `--no-extensions`，再显式用 `-e` 依次加载这些内置扩展、内置模型校准入口（`src/calibrate-extension.ts` 绝对路径，位于 4 个内置扩展之后、白名单之前，自动去重）、服务运行 companion 入口（`src/run-service-extension.ts` 绝对路径）和白名单项。服务 companion 内置注册 `run_service`，无需用户白名单。
 
 ```toml
 [subagent]
@@ -220,6 +220,27 @@ extensions = [
 - skills：用户级 skills、包通过 `pi.skills` 声明的 skills（含 `-e` 包源附带的 skills），以及符合 Pi 项目信任规则的项目级 skills，仍按 Pi 规则加载。Pi 把 skill 名称、描述和路径放入系统提示，子代理有 `read` 工具时可按需读取 `SKILL.md`。`disable-model-invocation: false` 允许模型自动选择该 skill，`true` 只能由显式 `/skill:` 调用。
 - context 文件：`AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 等按 Pi 规则从 agentDir 与 cwd 向上的祖先目录加载；context 加载不额外检查 `projectTrusted`（项目信任约束针对项目级 skills 等资源，不要把 context 加载写成仅限受信任项目）。
 - 权限边界：skill 是指令引导而非权限沙箱，不授予也不收回工具权限。硬边界由 agent `tools` 和 `--exclude-tools`（5 个委派工具）决定；不希望子代理使用某工具时，在该 agent 的 `tools` 中限制，不要依赖 skill frontmatter `allowed-tools`。
+
+## 软件开发服务 run_service
+
+`run_service` 用于运行、查询、读取日志和停止当前项目的开发测试服务，例如 Web 前端、API 或本地依赖服务。它不是通用后台任务工具，不执行一次性脚本，也不代替 `Agent` 委派。主 Agent 和全部 subagent（含 `explore`、`documentalist`）都可调用；subagent 的请求转发到主会话，服务不归 subagent 所有。`reviewer`、`documentalist` 仅在任务确需时运行与当前任务直接相关的服务，仍遵守只读评审和文档文件边界，不得借此执行无关写操作。
+
+启动前先读取项目根目录的 `.pi/run-services.toml`，再把 `command`、`cwd` 和实际需要的 `env`、`port` 传给 `start`。仓库中的 TOML 是最小示例，只声明 `command`/`cwd`，`env`/`port` 可按需补充；文件只供 Agent 阅读，runtime 不会自动加载。仅受信任项目可以启动，`cwd` 经 realpath 校验，不能逃逸项目根目录。子进程的 companion 入口由执行器自动 `-e` 加载，无需加入 `[subagent].extensions`。以下示例在最小定义上补充 `env`/`port`：
+
+```json
+{
+  "action": "start",
+  "service": "web",
+  "command": ["npm", "run", "dev"],
+  "cwd": ".",
+  "env": { "NODE_ENV": "development" },
+  "port": 5173
+}
+```
+
+`status` 查询状态，`logs` 只读日志尾部（不实时、不持续推送 TUI），`stop` 请求停止，`list` 列出当前会话服务。同名活动服务的 launch spec 相同则幂等返回，不同则返回 `service_conflict`，不会自动替换或重启。
+
+服务归主会话，subagent 完成、失败、超时或中止不影响服务。`quit`、`new`、`resume`、`fork`、`reload` 会自动 `stopAll`；其默认等待预算为 3000 ms，外层 `session_shutdown` 总预算为 4000 ms，两者并行而非累加。运行态位于 `.tmp/run-services/<sessionId>/<service>/<taskId>/`；`meta.json` 保存完整 `command` 数组、POSIX `processGroupId` 和可选 `error`，环境变量只保存 `envKeys`。工具失败时模型可见文本包含 `code` 和 `message`，`logs` 失败不会显示 `(no output)`。Pi 崩溃或强杀不保证自动清理，必须核对 `meta.json` 与实际命令行后再手工终止。完整参数、错误码、清理边界及 Windows `taskkill`/POSIX `kill` 恢复步骤见 `references/run-services.md`。
 
 ## 命令与配置入口
 

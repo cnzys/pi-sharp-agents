@@ -5,4 +5,5 @@ coverage/
 .DS_Store
 .pi/tasks/
 test/.tmp/
+.tmp/
 .doc/

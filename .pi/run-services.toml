@@ -1,0 +1,10 @@
+# Static examples for Agents to read. The run_service manager does not load this file.
+version = 1
+
+[services.web]
+command = ["npm", "run", "dev"]
+cwd = "."
+
+[services.api]
+command = ["node", "src/server.js"]
+cwd = "."

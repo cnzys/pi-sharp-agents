@@ -1,5 +1,8 @@
 export const EXTENSION_NAME = "pi-sharp-agents";
 export const SUBAGENT_ENV = "PI_SHARP_AGENTS_SUBAGENT";
+export const RUN_SERVICE_TOOL_NAME = "run_service";
+export const RUN_SERVICE_ENDPOINT_ENV = "PI_SHARP_AGENTS_RUN_SERVICE_ENDPOINT";
+export const RUN_SERVICE_TOKEN_ENV = "PI_SHARP_AGENTS_RUN_SERVICE_TOKEN";
 export const REWIND_DISABLED_ENV = "PI_REWIND_DISABLED";
 export const AGENT_ENTRY_TYPE = "sharp-agents/agent";
 export const CONFIG_VERSION = 1;

@@ -6,13 +6,15 @@
 
 | agent_type | 默认职责 | 默认工具 |
 | --- | --- | --- |
-| `coder` | 开发、调试和修复边界明确的源代码、测试与运行配置，并运行相关验证；不顺带修改文档 | `read`、`bash`、`edit`、`write`、`grep`、`find`、`ls` |
-| `explore` | 只读分析需求与项目现状、通过主 Agent 向用户澄清需求并设计可并行执行的最终执行方案；也承担代码库、日志和本地资料的只读事实检索与日志统计；不修改文件、不执行命令，默认工具不含外部检索工具 | `read`、`grep`、`find`、`ls` |
-| `reviewer` | 对照已确认 Explore 方案或自包含直接局部任务契约独立只读评审代码、文档和混合改动，给出“审核通过”或“审核不通过”结论并按归属分组问题供返工复审；检查目标偏差、确认决策与验收标准达成、事实与引用、术语一致性、功能契约和回归风险；不修改文件，仅执行只读 git 命令 | `read`、`grep`、`find`、`ls`、`bash` |
-| `documentalist` | 撰写、修改、重构、审校和整理技术文档、使用手册、架构说明与知识材料；不执行命令，不修改源代码、测试或运行配置 | `read`、`edit`、`write`、`grep`、`find`、`ls` |
+| `coder` | 开发、调试和修复边界明确的源代码、测试与运行配置，并运行相关验证；不顺带修改文档 | `read`、`bash`、`edit`、`write`、`grep`、`find`、`ls`、`run_service` |
+| `explore` | 只读分析需求与项目现状、通过主 Agent 向用户澄清需求并设计可并行执行的最终执行方案；也承担代码库、日志和本地资料的只读事实检索与日志统计；不修改文件、不执行命令，默认工具不含外部检索工具 | `read`、`grep`、`find`、`ls`、`run_service` |
+| `reviewer` | 对照已确认 Explore 方案或自包含直接局部任务契约独立只读评审代码、文档和混合改动，给出“审核通过”或“审核不通过”结论并按归属分组问题供返工复审；检查目标偏差、确认决策与验收标准达成、事实与引用、术语一致性、功能契约和回归风险；不修改文件，除只读 git 命令外不执行其他命令；任务确需时可通过 `run_service` 运行、检查或停止与当前评审直接相关的开发/测试服务，不得借此执行无关写操作或超出评审职责的命令 | `read`、`grep`、`find`、`ls`、`bash`、`run_service` |
+| `documentalist` | 撰写、修改、重构、审校和整理技术文档、使用手册、架构说明与知识材料；不执行命令，不修改源代码、测试或运行配置；任务确需时可通过 `run_service` 运行、检查或停止与当前文档任务直接相关的开发/测试服务，不得借此执行无关写操作或超出文档职责的命令 | `read`、`edit`、`write`、`grep`、`find`、`ls`、`run_service` |
 | `generalist` | 处理当前专业类型均不适合的通用任务 | 未声明 `tools`，沿用子进程 Pi 的 `defaultTools`；Pi 默认是 `read`、`bash`、`edit`、`write`，用户或项目设置可以改变实际默认工具 |
 
 表中列出的是随包默认定义；某次委派的实际工具范围以注入的“当前启用的 Agent”目录中该类型的 `tools=` 与生效 agent 定义文件为准（`tools=default` 或省略 `tools` 表示沿用子进程默认工具）。agent `description` 只是主 Agent 的选路元数据，不是要求主 Agent 执行的命令。外部资料调研按当前 `tools=` 选择具备相应外部检索工具的专业类型。
+
+`run_service` 是内置开发服务工具，主 Agent 和全部 subagent（含 `explore`、`documentalist`）都可使用。它不扩大角色边界：`reviewer` 仍只评审，不得修改文件，shell 仍只限只读 git 命令；`documentalist` 仍只处理分配的文档，不修改源代码、测试或运行配置。两者仅在任务确需时，可通过 `run_service` 运行、检查或停止与当前任务直接相关的开发/测试服务，不得借此执行无关写操作或超出角色职责的命令。四个显式声明 `tools` 的内置 agent 已在定义中列出它；执行器也会在子进程显式声明 `tools` 时自动把 `run_service` 加入 `--tools`，避免历史或自定义定义遗漏。子进程 companion 入口自动通过 `-e` 加载，无需用户白名单；服务请求由主会话执行，服务归主会话所有。该工具用于长驻开发测试服务，不是通用后台任务，完整说明见 `run-services.md`。
 
 所有子进程都会通过 `--exclude-tools` 排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具（不得通过 shell 启动新 Pi 会话绕过禁止继续委派的限制），但**不再全局排除 `mcp__*`**。内置 MCP 扩展默认仍会加载；MCP 工具是否注册、激活声明与可调用由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。默认 `coder`、`explore`、`reviewer`、`documentalist` 的 `tools` 不含 MCP 工具、`codemode`、`tool_search`，所以默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）；`generalist`（省略 `tools`）或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。权限与只读边界主要靠 `tools` 配置而非全局排除全部 MCP；显式工具列表控制工具暴露，但不构成操作系统沙箱，也不要依赖 skill frontmatter `allowed-tools` 做权限限制。
 

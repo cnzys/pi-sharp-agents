@@ -688,7 +688,7 @@ rl.on("close", () => process.exit(0));
 			const rawExploreTools = exploreRun?.output.match(/CHILD_TOOLS=([^;]*)/)?.[1];
 			assert.ok(rawExploreTools, `Missing CHILD_TOOLS in ${exploreRun?.output}`);
 			const exploreTools = rawExploreTools.split(",").filter(Boolean);
-			assert.deepEqual([...exploreTools].sort(), ["find", "grep", "ls", "read"]);
+			assert.deepEqual([...exploreTools].sort(), ["find", "grep", "ls", "read", "run_service"]);
 			assert.equal(exploreTools.some((toolName) => toolName.startsWith("mcp__")), false);
 			assert.equal(exploreTools.includes("codemode"), false);
 			assert.equal(exploreTools.includes("tool_search"), false);

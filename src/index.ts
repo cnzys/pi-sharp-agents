@@ -1,12 +1,23 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { discoverAgents } from "./agents.ts";
 import { compareCodePoints } from "./catalog.ts";
 import { getConfigPaths, loadConfiguration } from "./config.ts";
-import { SUBAGENT_ENV } from "./constants.ts";
+import {
+	RUN_SERVICE_ENDPOINT_ENV,
+	RUN_SERVICE_TOOL_NAME,
+	RUN_SERVICE_TOKEN_ENV,
+	SUBAGENT_ENV,
+} from "./constants.ts";
 import { registerDiagnosticsCommand, type DiagnosticsState } from "./diagnostics.ts";
 import { ExecutionManager } from "./execution-manager.ts";
 import { PiProcessExecutor } from "./process-executor.ts";
 import { RecordStore } from "./record-store.ts";
+import { RunServiceRuntime } from "./run-service-runtime.ts";
+import {
+	formatRunServiceResult,
+	parseRunServiceArguments,
+	RunServiceParams,
+} from "./run-service-tool.ts";
 import {
 	buildAgentDirectorySection,
 	buildModelDirectorySection,
@@ -19,6 +30,35 @@ import { createAgentTool } from "./tool.ts";
 import type { AgentRegistry, ConfigSnapshot, ModelPoolEntry } from "./types.ts";
 
 const EMPTY_REGISTRY: AgentRegistry = { agents: new Map(), diagnostics: [] };
+const SESSION_SHUTDOWN_BUDGET_MS = 4000;
+
+function clearRunServiceEnvironment(): void {
+	delete process.env[RUN_SERVICE_ENDPOINT_ENV];
+	delete process.env[RUN_SERVICE_TOKEN_ENV];
+}
+
+function captureShutdownOperation(operation: (() => Promise<void>) | undefined): Promise<void> {
+	if (!operation) return Promise.resolve();
+	try {
+		return operation();
+	} catch (error) {
+		return Promise.reject(error);
+	}
+}
+
+async function settleShutdownOperations(operations: Promise<void>[]): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			Promise.allSettled(operations),
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, SESSION_SHUTDOWN_BUDGET_MS);
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
 
 export default function sharpAgents(pi: ExtensionAPI): void {
 	// The child extension set is controlled by the user-level subagent whitelist.
@@ -31,6 +71,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	let registry: AgentRegistry = EMPTY_REGISTRY;
 	let records: RecordStore | undefined;
 	let manager: ExecutionManager | undefined;
+	let runServiceRuntime: RunServiceRuntime | undefined;
 	let toolRegistered = false;
 
 	const initialize = (ctx: ExtensionContext) => {
@@ -76,6 +117,41 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 
 	pi.on("session_start", async (_event, ctx) => {
 		initialize(ctx);
+
+		const previousRuntime = runServiceRuntime;
+		runServiceRuntime = undefined;
+		if (previousRuntime) {
+			try {
+				await previousRuntime.shutdown();
+			} catch {
+				// A failed previous runtime must not prevent the replacement session from starting.
+			}
+		}
+
+		const sessionId = ctx.sessionManager.getSessionId?.();
+		// A runtime cannot isolate service state without a stable session identity.
+		if (sessionId === undefined) {
+			clearRunServiceEnvironment();
+			return;
+		}
+
+		const runtime = new RunServiceRuntime({
+			projectRoot: ctx.cwd,
+			trustedProject: ctx.isProjectTrusted(),
+			sessionId,
+		});
+		runServiceRuntime = runtime;
+		try {
+			const info = await runtime.start();
+			process.env[RUN_SERVICE_ENDPOINT_ENV] = info.endpoint;
+			process.env[RUN_SERVICE_TOKEN_ENV] = info.token;
+		} catch (error) {
+			runServiceRuntime = undefined;
+			clearRunServiceEnvironment();
+			if (ctx.hasUI) {
+				ctx.ui.notify(`Failed to start run_service: ${error instanceof Error ? error.message : String(error)}`, "error");
+			}
+		}
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -96,7 +172,15 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", async () => {
-		await manager?.cancelAll();
+		const runtime = runServiceRuntime;
+		const activeManager = manager;
+		const operations = [
+			captureShutdownOperation(runtime ? () => runtime.shutdown() : undefined),
+			captureShutdownOperation(activeManager ? () => activeManager.cancelAll() : undefined),
+		];
+		runServiceRuntime = undefined;
+		clearRunServiceEnvironment();
+		await settleShutdownOperations(operations);
 	});
 
 	pi.registerCommand("scoped-agents", {
@@ -119,5 +203,25 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		recordDiagnostics: records?.diagnostics ?? [],
 		activeCount: manager?.activeCount() ?? 0,
 		queuedCount: manager?.queuedCount() ?? 0,
+	}));
+
+	pi.registerTool(defineTool({
+		name: RUN_SERVICE_TOOL_NAME,
+		label: "Run Service",
+		description: "Run and inspect long-running services while developing and testing software in the current project. Start a service with an explicit command and a cwd within the project root, then use status, logs, stop, or list to manage it. Starting services requires a trusted project.",
+		promptSnippet: "Run, inspect, and stop project development services",
+		promptGuidelines: [
+			"Use run_service for long-running development or test services that must stay alive across tool calls; use bash for short-lived commands.",
+		],
+		parameters: RunServiceParams,
+		async execute(_toolCallId, params) {
+			const input = parseRunServiceArguments(params);
+			if (!runServiceRuntime) throw new Error("run_service is unavailable because its session runtime is not initialized");
+			const result = await runServiceRuntime.execute(input);
+			return {
+				content: [{ type: "text", text: formatRunServiceResult(result) }],
+				details: result,
+			};
+		},
 	}));
 }
