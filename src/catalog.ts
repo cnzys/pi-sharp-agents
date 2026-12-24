@@ -2,6 +2,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { getSupportedThinkingLevels as getPiSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { modelPoolLabel } from "./config.ts";
+import { THINKING_LEVELS } from "./constants.ts";
 import type {
 	CatalogEntry,
 	MainAgentFallbackCatalogEntry,
@@ -26,7 +27,13 @@ export interface ConfiguredModelResolution {
 }
 
 function inline(value: string): string {
-	return value.replace(/\s*\r?\n\s*/g, " ").replace(/\|/g, "\\|").trim();
+	return value
+		.replace(/\s*\r?\n\s*/g, " ")
+		.replace(/\|/g, "\\|")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.trim();
 }
 
 export function modelKey(model: Pick<Model<Api>, "provider" | "id">): string {
@@ -53,6 +60,27 @@ function runtimeEntry(model: Model<Api>): ModelRuntimeEntry {
 	};
 }
 
+export function compareCodePoints(a: string, b: string): number {
+	const left = a[Symbol.iterator]();
+	const right = b[Symbol.iterator]();
+	while (true) {
+		const nextLeft = left.next();
+		const nextRight = right.next();
+		if (nextLeft.done || nextRight.done) {
+			return nextLeft.done ? (nextRight.done ? 0 : -1) : 1;
+		}
+		const leftPoint = nextLeft.value.codePointAt(0)!;
+		const rightPoint = nextRight.value.codePointAt(0)!;
+		if (leftPoint !== rightPoint) return leftPoint < rightPoint ? -1 : 1;
+	}
+}
+
+function compareCatalogEntries(a: CatalogEntry, b: CatalogEntry): number {
+	return compareCodePoints(a.key, b.key)
+		|| THINKING_LEVELS.indexOf(a.info.thinking) - THINKING_LEVELS.indexOf(b.info.thinking)
+		|| compareCodePoints(a.info.label, b.info.label);
+}
+
 /**
  * Executable configured entries are the normal candidates. Only when no
  * configured combination is executable (empty or fully orphaned pool) is the
@@ -73,7 +101,7 @@ export function buildModelCatalog(ctx: ModelCatalogContext, modelPoolEntries: Re
 			catalog.push({ ...runtime, source: "configured", info });
 		}
 	}
-	if (catalog.length > 0) return catalog;
+	if (catalog.length > 0) return catalog.sort(compareCatalogEntries);
 	const fallback = buildMainAgentFallback(ctx);
 	return fallback ? [fallback] : [];
 }

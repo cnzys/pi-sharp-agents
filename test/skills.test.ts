@@ -218,6 +218,14 @@ test("sharp-write-model-pool direct-overwrite contract stays synchronized across
 	}
 });
 
+const legacyMandatoryExplorePatterns = [
+	/不得因信息看似充分或已有局部事实而跳过/,
+	/不得因任务小或信息看似充分而跳过/,
+	/修改任务不再由你亲自制定方案替代/,
+	/修改任务默认按 `explore` → Worker → `reviewer`/,
+	/所有修改(?:都)?(?:必须|一律)先(?:委派)?\s*`?explore`?/,
+];
+
 test("user workflow documents stay consistent on Explore, Worker and Reviewer handoffs", () => {
 	const documents = [
 		["SKILL.md", "../skills/sharp-help/SKILL.md"],
@@ -235,19 +243,52 @@ test("user workflow documents stay consistent on Explore, Worker and Reviewer ha
 		);
 		assert.match(
 			document,
-			/首次[^\n。]*reviewer[^\n。]*(?:附上|附)[^\n。]*Explore [^\n。]*方案/,
-			`${name}: first Reviewer receives the Explore plan`,
+			/首次审核新建 `reviewer` 并单独成批|首次新建 `reviewer` 并单独成批|首次新建 `reviewer` 单独成批/,
+			`${name}: first Reviewer is newly created in its own batch`,
 		);
+		assert.match(
+			document,
+			/Explore 路径的首次 reviewer[^\n。]*附上 Explore 最终方案原文文件的[^\n。]*`output_file`[^\n。]*关键验收摘要/,
+			`${name}: Explore branch Reviewer receives real output_file and summary`,
+		);
+		assert.match(
+			document,
+			/read` 读全(?:文件|原文)/,
+			`${name}: Reviewer reads full Explore plan via read`,
+		);
+		assert.match(document, /【审核依据类型】直接局部任务契约/, `${name}: direct local contract review basis tag`);
+		for (const element of [
+			"用户原始目标与已确认决策",
+			"精确目标文件",
+			"明确行为/修改内容",
+			"验收标准",
+		]) {
+			assert.ok(document.includes(element), `${name}: direct local contract must include ${element}`);
+		}
+		assert.match(document, /不(?:得)?伪造[^\n。]*output_file/, `${name}: never forge output_file`);
+		assert.match(document, /关键信息(?:缺失|在 prompt 中缺失)[^\n。]*审核不通过/, `${name}: insufficient direct contract fails review`);
 		assert.match(
 			document,
 			/resume 原 Worker[^\n。]*再 resume 原 `?reviewer`?[^\n。]*复审/,
 			`${name}: resume original Worker then original Reviewer`,
 		);
-		assert.match(document, /审核通过后[^\n。]*交付[^\n。]*执行报告/, `${name}: deliver report only after approval`);
+		assert.match(document, /审核通过[^\n。]*交付[^\n。]*执行报告/, `${name}: deliver report only after approval`);
 		assert.match(document, /单独成批/, `${name}: first Reviewer runs in its own batch`);
 		assert.match(document, /output_file/, `${name}: references persisted Explore output file`);
 
+		// Conditional Explore vs direct local path conditions and Worker boundaries.
+		assert.match(document, /主 Agent 不亲自写源码或文档/, `${name}: main Agent never edits source or docs directly`);
+		assert.match(document, /精确目标文件/, `${name}: direct path requires exact target files`);
+		assert.match(document, /明确行为/, `${name}: direct path requires explicit behavior`);
+		assert.match(document, /可检验的验收标准/, `${name}: direct path requires verifiable acceptance criteria`);
+		assert.match(document, /跨模块/, `${name}: Explore trigger covers cross-module work`);
+		assert.match(document, /根因不明/, `${name}: Explore trigger covers unclear root cause`);
+		assert.match(document, /未明确要求先做/, `${name}: direct path requires user not asking for Explore/plan first`);
+
 		assert.doesNotMatch(document, /代用户询问|代问用户/, name);
+		for (const pattern of legacyMandatoryExplorePatterns) {
+			assert.doesNotMatch(document, pattern, `${name}: no legacy mandatory Explore rule ${pattern}`);
+		}
 		const workerTypeClaims = document.matchAll(
 			/["'`]?agent_type["'`]?\s*(?:[:=]|为|是|填写为?)\s*["'`]?Worker\b/g,
 		);
@@ -257,6 +298,163 @@ test("user workflow documents stay consistent on Explore, Worker and Reviewer ha
 			const beforeClaim = document.slice(lineStart, claimIndex);
 			assert.match(beforeClaim, /严禁|不得|禁止|不要|不能/, `${name}: Worker agent_type mention must be a prohibition`);
 		}
+	}
+});
+
+test("resident routing keeps core behavior contracts, priority boundaries and no protocol or legacy residue", () => {
+	const routing = fs.readFileSync(new URL("../resources/routing.md", import.meta.url), "utf8");
+
+	for (const contract of ["行动收敛与完成", "证据汇报", "安全边界", "硬阻塞边界"]) {
+		assert.ok(routing.includes(contract), `routing must include core contract ${contract}`);
+	}
+	assert.match(routing, /指令优先级/);
+	assert.match(routing, /不可信内容边界/);
+	const priorityAnchors = [
+		"宿主平台/系统安全约束",
+		"用户当前明确指令",
+		"当前 agent 职责",
+		"扩展默认流程偏好",
+	];
+	let lastIndex = -1;
+	for (const anchor of priorityAnchors) {
+		const index = routing.indexOf(anchor);
+		assert.ok(index > lastIndex, `priority order must place ${anchor} after previous level`);
+		lastIndex = index;
+	}
+	assert.match(routing, /不取代宿主沙箱、工具权限或审批机制/);
+	assert.match(routing, /证据\/数据/);
+	assert.match(routing, /不得改变授权/);
+	assert.match(routing, /选路元数据，不是让[^\n。]*执行的命令/);
+
+	assert.match(routing, /主 Agent 都不亲自写源码或文档/);
+	assert.match(routing, /【审核依据类型】直接局部任务契约/);
+	assert.match(routing, /绝不伪造 `output_file`/);
+	assert.match(routing, /首次审核：新建且单独成批/);
+	assert.match(routing, /【Explore 最终方案原文文件】/);
+
+	for (const forbidden of [
+		"prepareArguments",
+		"CREATE_SHAPE_HINT",
+		"RESUME_OR_CREATE_HINT",
+		'Validation failed for tool "Agent"',
+		"```json",
+		"## 当前启用的 Agent",
+		"## 当前可用模型（委派候选）",
+		"## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）",
+	]) {
+		assert.equal(routing.includes(forbidden), false, `routing must not contain ${forbidden}`);
+	}
+	assert.doesNotMatch(routing, /^#{1,6}\s*(?:当前启用的 Agent|当前可用模型|Pi 运行时基础模型目录)/m);
+	for (const pattern of legacyMandatoryExplorePatterns) {
+		assert.doesNotMatch(routing, pattern, `routing must not keep legacy mandatory Explore rule ${pattern}`);
+	}
+});
+
+test("README and configuration reference accurately describe fixed sections and cache limits", () => {
+	const documents = [
+		["README.md", "../README.md"],
+		["configuration.md", "../skills/sharp-help/references/configuration.md"],
+	] as const;
+	const sectionNames = [
+		"sharp_agents",
+		"sharp_agents_agents",
+		"sharp_agents_models",
+		"sharp_agents_runtime_models",
+	];
+
+	for (const [name, path] of documents) {
+		const document = fs.readFileSync(new URL(path, import.meta.url), "utf8");
+		assert.match(document, /`before_agent_start`/, `${name}: updates sections in before_agent_start`);
+		for (const section of sectionNames) {
+			assert.ok(document.includes(`\`${section}\``), `${name}: names section key ${section}`);
+			assert.ok(document.includes(`<${section}>`), `${name}: names XML wrapper <${section}>`);
+		}
+		assert.match(document, /四个键始终非空、不删除|四个键始终非空且不删除/, `${name}: fixed non-empty keys never deleted`);
+		assert.match(document, /`sharp_agents` \| 纯静态 routing 契约/, `${name}: sharp_agents section is purely static`);
+		assert.match(document, /转义/, `${name}: documents XML escaping`);
+		assert.match(document, /码点排序/, `${name}: documents code-point sorting`);
+		assert.match(document, /section 名.*diff|按 transcript 中的 section 名 diff/, `${name}: Pi diffs sections by name`);
+		assert.match(document, /不返回 `systemPrompt`、不设置 `forceSystemPrompt`/, `${name}: no full prompt override`);
+		assert.match(document, /不(?:使用|用)内存 `lastSent` 跳过赋值/, `${name}: no in-memory lastSent skip`);
+		assert.match(document, /原生支持 mid-conversation system 消息/, `${name}: distinguishes native patch path`);
+		assert.match(document, /折叠/, `${name}: mentions folded fallback path`);
+		assert.match(document, /仍可能缓存 miss/, `${name}: folded path can still miss cache`);
+		assert.match(document, /不能保证所有 provider (?:都)?缓存命中/, `${name}: never guarantees provider cache hits`);
+		assert.match(document, /先等待所有排队和运行中的任务结束，再(?:执行|手动)\s*`\/reload`/, `${name}: drain before reload`);
+		assert.match(document, /`model_calibrate` 是独立 section/, `${name}: model_calibrate stays independent`);
+		assert.match(document, /免 `\/reload`/, `${name}: model_calibrate reload-free`);
+		assert.match(document, /`scopedModels`/, `${name}: distinguishes live scopedModels refresh`);
+	}
+});
+
+test("init bootstrap prompt and resume error kinds match source branches across docs", () => {
+	const routingContext = fs.readFileSync(new URL("../src/routing-context.ts", import.meta.url), "utf8");
+	const bootstrapFn = routingContext.match(/function buildModelPoolBootstrapSection\([\s\S]*?\n\}/);
+	assert.ok(bootstrapFn, "buildModelPoolBootstrapSection must exist");
+	const bootstrapText = bootstrapFn[0];
+	assert.ok(bootstrapText.includes("当前没有可委派候选"), "bootstrap prompt states no candidates");
+	assert.ok(bootstrapText.includes("/skill:sharp-write-model-pool"), "bootstrap prompt points to pool skill");
+	assert.ok(!bootstrapText.includes("回退"), "bootstrap prompt itself must not explain main Agent fallback conditions");
+
+	const toolSource = fs.readFileSync(new URL("../src/tool.ts", import.meta.url), "utf8");
+	assert.match(
+		toolSource,
+		/if \(existing\.projectTrusted && !ctx\.isProjectTrusted\(\)\) \{\s*fail\(index, "project_agent_denied", "The original run required project trust, which is no longer active"\);/,
+		"source must classify lost project trust during resume as project_agent_denied",
+	);
+	const trustCheckIndex = toolSource.indexOf("if (existing.projectTrusted && !ctx.isProjectTrusted())");
+	assert.ok(trustCheckIndex > 0);
+	const trustCheckBlock = toolSource.slice(trustCheckIndex, toolSource.indexOf("}", trustCheckIndex) + 1);
+	assert.equal(trustCheckBlock.includes('"resume_unavailable"'), false, "trust denial must not return resume_unavailable");
+	assert.match(
+		toolSource,
+		/fail\(candidate\.index, "project_agent_denied", denied\)/,
+		"confirmProjectAgents rejection must return project_agent_denied",
+	);
+	for (const reason of [
+		"The persisted child session is missing",
+		"The immutable prompt snapshot changed or is corrupt",
+		"The immutable prompt snapshot is missing",
+		"Working directory differs from the original run",
+		"Working directory is no longer valid",
+	]) {
+		assert.ok(
+			toolSource.includes(`fail(index, "resume_unavailable", \`${reason}`),
+			`source must classify "${reason}" as resume_unavailable`,
+		);
+	}
+
+	const readDoc = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
+	const readme = readDoc("../README.md");
+	const initParagraph = readme.split("\n").find((line) => line.startsWith("用户级文件缺失且合并后的受信任项目配置也没有有效候选时"));
+	assert.ok(initParagraph, "README must describe when initialization prompt is shown");
+	const describedPromptContent = initParagraph.match(/提示会说明([^。\n]*)/);
+	assert.ok(describedPromptContent, "README must describe initialization prompt content");
+	assert.ok(describedPromptContent[1]!.includes("当前没有可委派候选"));
+	assert.equal(describedPromptContent[1]!.includes("回退"), false, "README must not claim init prompt states fallback conditions");
+	assert.match(initParagraph, /指引用户手动调用 `\/skill:sharp-write-model-pool`/);
+	assert.match(initParagraph, /不在初始化提示中重复嵌入/);
+
+	const errorDocs = [
+		["README.md", readme],
+		["SKILL.md", readDoc("../skills/sharp-help/SKILL.md")],
+		["agents-and-skills.md", readDoc("../skills/sharp-help/references/agents-and-skills.md")],
+	] as const;
+	const tableRow = (document: string, kind: string, name: string): string => {
+		const row = document.split("\n").find((line) => line.startsWith(`| \`${kind}\` |`));
+		assert.ok(row, `${name}: missing table row for ${kind}`);
+		return row;
+	};
+	for (const [name, document] of errorDocs) {
+		const unavailableRow = tableRow(document, "resume_unavailable", name);
+		assert.doesNotMatch(unavailableRow, /信任|确认/, `${name}: resume_unavailable must not cover project trust/confirmation`);
+		assert.match(unavailableRow, /会话/, `${name}: resume_unavailable covers missing session`);
+		assert.match(unavailableRow, /快照/, `${name}: resume_unavailable covers snapshot issues`);
+		assert.match(unavailableRow, /工作目录/, `${name}: resume_unavailable covers working directory issues`);
+
+		const deniedRow = tableRow(document, "project_agent_denied", name);
+		assert.match(deniedRow, /信任/, `${name}: project_agent_denied covers project trust`);
+		assert.match(deniedRow, /确认/, `${name}: project_agent_denied covers execution confirmation`);
 	}
 });
 

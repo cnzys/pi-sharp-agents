@@ -60,16 +60,39 @@ test("all five built-in agents have the documented default tool boundaries", (t)
 test("reviewer covers code, documentation, and mixed-change review responsibilities", (t) => {
 	const cwd = tempDir(t);
 	const config = configFor(cwd, path.join(cwd, "agent"), "user");
-	const prompt = discoverAgents(config).agents.get("reviewer")?.systemPrompt;
-	assert.ok(prompt);
+	const reviewer = discoverAgents(config).agents.get("reviewer");
+	const prompt = reviewer?.systemPrompt;
+	assert.ok(prompt && reviewer);
+	assert.match(reviewer.description, /直接局部任务契约/);
 	assert.match(prompt, /负责统一审核代码、文档和混合改动/);
 	assert.match(prompt, /检查所有改动是否偏离目标、遗漏关联更新或包含无关扩写/);
 	assert.match(prompt, /代码改动必须审查相关功能、跨模块契约、边界条件和回归风险/);
 	assert.match(prompt, /文档改动必须审查事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差/);
 	assert.match(prompt, /混合改动还要核对代码与文档是否同步/);
 	assert.match(prompt, /各实现角色是否守住分配边界/);
-	assert.match(prompt, /主 Agent 会在 prompt 中提供 Explore 的最终执行方案原文文件路径（output_file）与关键验收摘要/);
+	// Dual review bases: full Explore output_file or self-contained direct local task contract.
+	assert.match(prompt, /两种审核依据之一/);
+	assert.match(prompt, /Explore 的最终执行方案原文文件路径（output_file）与关键验收摘要/);
+	assert.match(prompt, /【Explore 最终方案原文文件】/);
 	assert.match(prompt, /先用 read 工具读取该文件完整内容/);
+	assert.match(prompt, /分段续读直至读全/);
+	assert.match(prompt, /不得以关键验收摘要代替方案原文/);
+	assert.match(prompt, /【审核依据类型】直接局部任务契约/);
+	for (const element of [
+		"用户原始目标与已确认决策",
+		"精确目标文件",
+		"明确行为/修改内容",
+		"验收标准",
+		"本次改动范围与已有验证结果",
+	]) {
+		assert.ok(prompt.includes(element), `reviewer direct local contract must include ${element}`);
+	}
+	assert.match(prompt, /此时不要求也不应索要 Explore `output_file` 路径/);
+	assert.match(prompt, /也不接受主 Agent 为凑路径临时伪造的方案文件/);
+	assert.match(prompt, /关键信息在 prompt 中缺失、不完整或互相矛盾/);
+	assert.match(prompt, /列为信息缺口，结论必须给“审核不通过”/);
+	assert.match(prompt, /不得猜测补全或审核通过/);
+	assert.match(prompt, /关键依据不足时结论一律为“审核不通过”/);
 	assert.match(prompt, /\[Output truncated/);
 	assert.match(prompt, /由于方案关键内容无法核验，结论必须给“审核不通过”/);
 	assert.match(prompt, /不得在残缺方案下直接给“审核通过”/);
@@ -92,7 +115,8 @@ test("coder excludes documentation and returns mixed-task documentation work", (
 	assert.match(prompt, /新增或 resume 的文档工作应退回主 Agent 路由/);
 	assert.match(prompt, /不得纳入你的修改范围/);
 	assert.match(prompt, /你是 Worker（工作 subagent 统称）的具体类型之一 `coder`/);
-	assert.match(prompt, /按主 Agent 分配的 Explore 方案子任务独立执行/);
+	assert.match(prompt, /按主 Agent 分配的已确认方案子任务或直接任务契约独立执行/);
+	assert.match(prompt, /严格按分配的子任务或直接任务契约的目标、约束、文件边界与验收标准实现并自检/);
 	assert.match(prompt, /不越界修改其他并行 Worker 负责的文件/);
 	assert.match(prompt, /收到 resume 带来的 Reviewer 问题清单时，逐项修复归属自己负责的问题，保留仍然有效的既有改动/);
 	assert.match(prompt, /供主 Agent resume 原 Reviewer 复审/);
@@ -119,6 +143,9 @@ test("explore excludes external research from its local read-only scope", (t) =>
 	assert.match(prompt, /依赖关系与并行批次/);
 	assert.match(prompt, /交付给 Reviewer 的验收要点/);
 	assert.match(prompt, /不强行输出执行方案，也不强行发起需求追问/);
+	assert.match(prompt, /在修改类任务中按条件承担类似 Plan 模式的需求分析与方案设计职责/);
+	assert.match(prompt, /直接局部路径/);
+	assert.match(prompt, /不经你产出方案/);
 });
 
 test("documentalist only changes assigned documents and leaves implementation work to coder", (t) => {
@@ -136,6 +163,8 @@ test("documentalist only changes assigned documents and leaves implementation wo
 	assert.match(prompt, /保持术语、结构和既有文档风格一致/);
 	assert.match(prompt, /检查相关文档之间是否一致/);
 	assert.match(prompt, /你是 Worker（工作 subagent 统称）的具体类型之一 `documentalist`/);
+	assert.match(prompt, /按主 Agent 分配的已确认方案子任务或直接任务契约在指定文档边界内独立执行/);
+	assert.match(prompt, /严格按分配的子任务或直接任务契约的目标/);
 	assert.match(prompt, /不越界修改其他并行 Worker 负责的文档或代码文件/);
 	assert.match(prompt, /收到 resume 带来的 Reviewer 问题清单时，逐项修复归属自己负责的问题，保留仍然有效的既有改动/);
 	assert.match(prompt, /供主 Agent resume 原 Reviewer 复审/);

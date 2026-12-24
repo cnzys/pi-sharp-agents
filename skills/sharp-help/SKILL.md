@@ -27,7 +27,9 @@ disable-model-invocation: false
 
 `Agent` 工具负责校验这些参数、执行子进程并返回结果。扩展不会根据任务内容自动分类后更换模型，不会省略显式路由参数，也不会在失败后自动替换模型、重试或升级难度。
 
-修改任务默认按 `explore` → Worker → `reviewer` → 主 Agent 交付执行报告执行：先由 `explore` 只读分析需求与项目现状并设计执行方案；遇到不明确问题时，`explore` 返回问题清单请求“替我询问用户”，主 Agent 代 Explore 向用户询问后 resume 原 `explore`（可反复多轮，直到形成明确的最终执行方案），主 Agent 不亲自制定方案替代 `explore`。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`：调用时仍填写精确的 `coder`、`documentalist` 等类型，并尽可能拆成职责与文件边界清晰、无共享可变状态和同批冲突的独立小任务并行执行（不为拆分而拆分，有依赖则分批串行）。Worker 自检后首次新建 `reviewer` 并单独成批调用（subagent_arr 仅含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批），在 prompt 中附 Explore 最终方案原文文件路径（工具返回头部的 output_file）与关键验收摘要、改动范围与验证结果，由 Reviewer 先用 read 读全原文再审；审核不通过时按归属 resume 原 Worker 修复、再 resume 原 `reviewer` 复审，Reviewer 明确审核通过后才由主 Agent 向你交付任务执行报告。
+修改任务按条件 Explore → `coder`/`documentalist` Worker → 固定 `reviewer` → 主 Agent 交付执行报告执行。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可直接把局部任务契约派给对应 Worker。主 Agent 不亲自写源码或文档。
+
+Explore 路径中，`explore` 只读分析需求与项目现状并设计执行方案；遇到不明确问题时返回问题清单请求“替我询问用户”，主 Agent 代 Explore 向用户询问后 resume 原 `explore`（可反复多轮，直到形成明确的最终执行方案），不自行替用户做需求决策。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`：调用时仍填写精确的 `coder`、`documentalist` 等类型，并尽可能拆成职责与文件边界清晰、无共享可变状态和同批冲突的独立小任务并行执行（不为拆分而拆分，有依赖则分批串行）。Worker 自检后首次新建 `reviewer` 并单独成批调用（subagent_arr 仅含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批）。首次审核依据分两种：Explore 路径的首次 reviewer 审核在 prompt 中附上 Explore 最终方案原文文件的真实绝对路径（工具返回头部的 `output_file`）、关键验收摘要、改动范围与验证结果，Reviewer 先用 `read` 读全原文再审，方案残缺、截断或无法完整读取时不得通过；直接局部路径不得伪造 Explore `output_file`，也不写假方案 `.md` 凑路径，而是在自包含 prompt 中写明 `【审核依据类型】直接局部任务契约`、用户原始目标与已确认决策、精确目标文件、明确行为/修改内容、验收标准、改动范围与验证结果，关键信息缺失或矛盾时审核不通过。审核不通过时按归属 resume 原 Worker 修复、再 resume 原 `reviewer` 复审，Reviewer 明确审核通过后才由主 Agent 向你交付任务执行报告。
 
 纯读取、检索、解释、日志统计和只读调研只进行只读委派并由主 Agent 汇总回答，不创建 Worker，也不追加 `reviewer`；`explore` 对纯事实检索直接返回事实，不强行出方案或追问。外部资料调研不能交给没有外部工具的 `explore`，应选择具备相应工具的专业类型。文档撰写、修改、重构和审校交给 `documentalist`，源代码、测试和运行配置交给 `coder`，没有更合适的专业类型时才使用 `generalist`。子 agent 不得继续委派。
 
@@ -45,7 +47,9 @@ disable-model-invocation: false
 
 过滤后可执行已配置组合为空时（合并后的模型池为空，或非空池中的条目全部超出 scope、模型运行时不可用或 thinking 不受支持而成为孤立配置），才可能使用主 Agent 回退。唯一候选是当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel`，并且 `ctx.model` 与 `ctx.thinkingLevel` 均须存在，模型仍须运行时可用、位于 scope 内、支持该强度。目录以 `source=main-agent-fallback` 标记它；它没有 `level`，也没有从标签文件派生的 `tags`，不参与已配置组合的等级与标签筛选，不能改用其他模型或主 Agent 的其他强度，也不会被自动改派。配置解析失败（原子失败）时没有候选，也不启用主 Agent 回退。resume 忽略模型池与主 Agent 回退，沿用 runtime-only 规则。
 
-扩展另注入“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”。该目录不受 scope 和模型池限制，只用于配置候选展示，不是可执行委派目录。
+扩展另注入独立的 `sharp_agents_runtime_models` section，标题为“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”。该目录不受 scope 和模型池限制，只用于配置候选展示，不是可执行委派目录。四个固定 section 的排序、缓存限制与刷新边界见 `references/configuration.md`。
+
+模型在调用前从 `Agent` 工具 `description`、参数 schema 的字段 `description` 和一行 `promptSnippet` 获取调用约束；运行期纠错以工具返回 `content` 中的错误消息为准，不能只依赖 `details`。工具声明也随请求发送并占用 token，精简收益来自去重，不是把长文从 system 原样搬到工具声明。
 
 ## 模型等级、标签与硬限制
 
@@ -90,6 +94,16 @@ disable-model-invocation: false
 
 - create：`{mode:"create",label,agent_type,prompt,model,thinking}`。
 - resume：`{mode:"resume",label,resume,prompt}`。
+
+| 字段 | 类型 | 必填模式 | 约束与默认值 |
+| --- | --- | --- | --- |
+| `mode` | string | create、resume | 只接受精确 `"create"` 或 `"resume"`；无默认值，不 trim、不忽略大小写、不从 `resume` 推断 |
+| `label` | string | create、resume | 本轮任务标题，无默认值；用户语言、单行无 `\r`/`\n`/NUL、trim 后 1–80 字符。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度；建议 20 字内不是硬上限 |
+| `agent_type` | string | create | 当前启用目录中的精确类型，无默认值 |
+| `prompt` | string | create、resume | 本轮完整、自包含指令，无默认值，不能为纯空白 |
+| `model` | string | create | 当前候选目录中的精确 `provider/modelId`，无默认值；resume 继承原模型 |
+| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值，且运行时支持；resume 继承原强度 |
+| `resume` | string | resume | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；create 不接收此字段 |
 
 `mode` 合法后，运行时按模式白名单复制到新任务数组，不修改原始输入。create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段；resume 只保留 `mode`、`label`、`resume`、`prompt`，不保留 `agent_type`、`model`、`thinking` 或未知字段。`running_mode` 不属于任何模式白名单，不能代替 `mode`。
 
@@ -141,6 +155,31 @@ resume 必须提供根据本轮任务重新生成的 `label`，并沿用创建�
 同一批次中，不同 agent 的 resume 可以并行；同一 agent 的多轮 resume 必须串行，不能为了合并同时提交。
 
 resume 忽略模型池条目和主 Agent 回退，准入要求 records 中存在该 `agent_id`、当前不在排队/运行中（否则 `resume_busy`）、存在持久化子会话文件（否则 `resume_unavailable`），未知 ID 返回 `unknown_resume`，不要求上一轮 `status` 为 `completed`；同时重新检查当前运行时模型可用性、scope、原 thinking 支持、agent 启用状态、当前扩展白名单、工作目录、项目信任和项目 agent 确认。扩展白名单不冻结到旧 agent record；后续修改模型池不会单独阻止 resume，也不会改写旧快照（上述早期快照安全归一化除外），但删除扩展后可能因原 provider 或工具不可用而失败。配置整体损坏、快照缺失或原 agent 被禁用仍会失败。
+
+### 运行期错误 kind 与恢复
+
+以下 `kind` 通过失败 run 的 `content` 返回；具体消息优先于本表。
+
+| `kind` | 含义与恢复方向 |
+| --- | --- |
+| `invalid_request` | 单项形状、字段或标签预检失败；同批其他合法项继续，批次数超配置上限时整批拒绝 |
+| `configuration_error` | 配置未初始化或原子加载失败；修正磁盘配置并等待任务结束后 `/reload` |
+| `unknown_agent` | 类型不存在；从当前启用目录选择精确类型 |
+| `agent_disabled` | 改选当前启用类型。用户修改磁盘启用名单后须等待所有任务结束再 `/reload`，重载会取消排队和运行中的任务；错误消息不要求模型调用交互式 `/scoped-agents` |
+| `nested_delegation` | 子 agent 不得继续委派；把后续需求返回主 Agent |
+| `project_agent_denied` | 项目 agent 的信任或执行确认未满足；检查信任与确认结果 |
+| `unknown_resume` | ID 未知或不可见；使用真实 ID，或携带自包含 handoff 完整 create |
+| `resume_busy` | agent 忙碌或同批重复 resume 同一 ID；等待后按依赖顺序重试 |
+| `resume_unavailable` | 持久会话缺失、快照损坏/缺失、快照安全归一化失败，或工作目录不一致/已失效；按具体原因恢复，需变更配置时完整 create |
+| `model_unavailable` | create 从当前候选目录复制精确 `model`/`thinking`；resume 沿用原配置，失败多因运行时可用性或 scope 变化 |
+| `unsupported_thinking` | create 选受支持组合；resume 必要时携带 handoff 新建 |
+| `spawn_failed` | 检查 provider、扩展白名单与运行环境 |
+| `provider_error` | 按 provider 错误证据排查，不自动换模型 |
+| `model_mismatch` | 返回模型与请求不一致；保留证据排查 provider 或运行时 |
+| `timeout` | 缩小任务或调整配置后重新委派 |
+| `output_limit` | 拆分任务或要求结构化摘要 |
+| `aborted` | 确认取消原因后重新委派 |
+| `unknown_failure` | 依据完整失败证据报告，不猜测原因 |
 
 ## 子进程扩展白名单
 

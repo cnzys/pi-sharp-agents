@@ -1,12 +1,18 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { discoverAgents } from "./agents.ts";
+import { compareCodePoints } from "./catalog.ts";
 import { getConfigPaths, loadConfiguration } from "./config.ts";
 import { SUBAGENT_ENV } from "./constants.ts";
 import { registerDiagnosticsCommand, type DiagnosticsState } from "./diagnostics.ts";
 import { ExecutionManager } from "./execution-manager.ts";
 import { PiProcessExecutor } from "./process-executor.ts";
 import { RecordStore } from "./record-store.ts";
-import { buildConfigurationErrorSection, buildModelPoolBootstrapSection, buildRoutingSection } from "./routing-context.ts";
+import {
+	buildAgentDirectorySection,
+	buildModelDirectorySection,
+	buildRuntimeModelDirectorySection,
+	buildStaticRoutingSection,
+} from "./routing-context.ts";
 import { runScopedAgentsCommand } from "./scoped-agents.ts";
 import { SessionStore } from "./session-store.ts";
 import { createAgentTool } from "./tool.ts";
@@ -77,11 +83,16 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
-		const bootstrap = config && !configError ? buildModelPoolBootstrapSection(config, ctx, modelPoolEntries) : undefined;
-		const section = config && !configError
-			? [buildRoutingSection(config, registry, ctx, modelPoolEntries), bootstrap].filter(Boolean).join("\n\n")
-			: buildConfigurationErrorSection(configError, ctx);
-		event.systemPromptOptions.sections.sharp_agents = section;
+		const { sections, skills } = event.systemPromptOptions;
+		sections.sharp_agents = buildStaticRoutingSection();
+		sections.sharp_agents_agents = buildAgentDirectorySection(config, registry);
+		sections.sharp_agents_models = buildModelDirectorySection(config, ctx, modelPoolEntries, configError);
+		sections.sharp_agents_runtime_models = buildRuntimeModelDirectorySection(ctx);
+		if (Array.isArray(skills)) {
+			event.systemPromptOptions.skills = [...skills].sort((a, b) =>
+				compareCodePoints(a.name, b.name) || compareCodePoints(a.filePath, b.filePath),
+			);
+		}
 	});
 
 	pi.on("session_shutdown", async () => {

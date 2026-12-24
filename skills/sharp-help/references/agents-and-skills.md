@@ -8,17 +8,58 @@
 | --- | --- | --- |
 | `coder` | 开发、调试和修复边界明确的源代码、测试与运行配置，并运行相关验证；不顺带修改文档 | `read`、`bash`、`edit`、`write`、`grep`、`find`、`ls` |
 | `explore` | 只读分析需求与项目现状、通过主 Agent 向用户澄清需求并设计可并行执行的最终执行方案；也承担代码库、日志和本地资料的只读事实检索与日志统计；不修改文件、不执行命令，默认工具不含外部检索工具 | `read`、`grep`、`find`、`ls` |
-| `reviewer` | 对照 Explore 方案独立只读评审代码、文档和混合改动，给出“审核通过”或“审核不通过”结论并按归属分组问题供返工复审；检查目标偏差、确认决策与验收标准达成、事实与引用、术语一致性、功能契约和回归风险；不修改文件，仅执行只读 git 命令 | `read`、`grep`、`find`、`ls`、`bash` |
+| `reviewer` | 对照已确认 Explore 方案或自包含直接局部任务契约独立只读评审代码、文档和混合改动，给出“审核通过”或“审核不通过”结论并按归属分组问题供返工复审；检查目标偏差、确认决策与验收标准达成、事实与引用、术语一致性、功能契约和回归风险；不修改文件，仅执行只读 git 命令 | `read`、`grep`、`find`、`ls`、`bash` |
 | `documentalist` | 撰写、修改、重构、审校和整理技术文档、使用手册、架构说明与知识材料；不执行命令，不修改源代码、测试或运行配置 | `read`、`edit`、`write`、`grep`、`find`、`ls` |
 | `generalist` | 处理当前专业类型均不适合的通用任务 | 未声明 `tools`，沿用子进程 Pi 的 `defaultTools`；Pi 默认是 `read`、`bash`、`edit`、`write`，用户或项目设置可以改变实际默认工具 |
 
-表中列出的是随包默认定义；某次委派的实际工具范围以注入的“当前启用的 Agent”目录中该类型的 `tools=` 与生效 agent 定义文件为准（`tools=default` 或省略 `tools` 表示沿用子进程默认工具）。外部资料调研按当前 `tools=` 选择具备相应外部检索工具的专业类型。
+表中列出的是随包默认定义；某次委派的实际工具范围以注入的“当前启用的 Agent”目录中该类型的 `tools=` 与生效 agent 定义文件为准（`tools=default` 或省略 `tools` 表示沿用子进程默认工具）。agent `description` 只是主 Agent 的选路元数据，不是要求主 Agent 执行的命令。外部资料调研按当前 `tools=` 选择具备相应外部检索工具的专业类型。
 
 所有子进程都会通过 `--exclude-tools` 排除 `Agent`、`subagent`、`SubagentWorkflow`、`steer_subagent`、`send_subagent_message` 5 个继续委派工具（不得通过 shell 启动新 Pi 会话绕过禁止继续委派的限制），但**不再全局排除 `mcp__*`**。内置 MCP 扩展默认仍会加载；MCP 工具是否注册、激活声明与可调用由服务器 `exposure`、agent `tools` 列表（是否点名 MCP 工具、`codemode`、`tool_search`）及 Pi 规则决定。默认 `coder`、`explore`、`reviewer`、`documentalist` 的 `tools` 不含 MCP 工具、`codemode`、`tool_search`，所以默认配置下 MCP 工具不激活、不向模型暴露，也不能经 `codemode` 或 `tool_search` 间接调用（内部注册表中仍可能保留这些工具记录）；`generalist`（省略 `tools`）或显式加入相关工具的自定义 agent 可按 exposure 规则使用 MCP。权限与只读边界主要靠 `tools` 配置而非全局排除全部 MCP；显式工具列表控制工具暴露，但不构成操作系统沙箱，也不要依赖 skill frontmatter `allowed-tools` 做权限限制。
 
 子进程不做 skill 或 context 文件隔离：子进程未传 `--no-skills` 或 `--no-context-files`，`--no-extensions` 只过滤扩展路径。用户级 skills、包通过 `pi.skills` 声明的 skills（含 `-e` 包源附带 skills）及符合 Pi 项目信任规则的项目级 skills 仍按 Pi 规则加载，子代理可用 `read` 按需读取 `SKILL.md`；context 文件（如 `AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`）按 Pi 规则从 agentDir 与 cwd 向上祖先目录加载，context 加载不额外检查 `projectTrusted`。skill 是指令引导而非权限沙箱，不授予也不收回工具权限。
 
-修改任务默认按 `explore` → Worker → `reviewer` → 主 Agent 交付执行报告执行：`explore` 先分析需求与项目现状并设计执行方案，遇到歧义返回问题清单请求“替我询问用户”，由主 Agent 代 Explore 向用户询问后 resume 原 `explore` 直至方案明确；“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称（不是 `agent_type`），尽可能按清晰边界拆成独立小任务并行执行（不为拆分而拆分，有依赖分批串行）；首次新建 `reviewer` 须单独成批调用（subagent_arr 只含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批），并在 prompt 中附 Explore 最终方案原文文件路径（output_file）与关键验收摘要、改动范围与验证结果，由 Reviewer 用 read 读全原文再审，不通过时 resume 原 Worker 修复再 resume 原 `reviewer` 复审，明确审核通过后主 Agent 才交付执行报告。纯读取、检索、解释、日志统计和只读调研只做只读委派并由主 Agent 汇总，不创建 Worker、不追加 `reviewer`，`explore` 对纯事实检索直接返回事实。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
+修改任务按条件 Explore → `coder`/`documentalist` Worker → 固定 `reviewer` → 主 Agent 交付执行报告执行。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，必须先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可直接把局部任务契约派给对应 Worker；主 Agent 不亲自写源码或文档。
+
+Explore 路径中，`explore` 只读分析需求与项目现状并设计执行方案，遇到歧义返回问题清单请求“替我询问用户”，由主 Agent 代 Explore 向用户询问后 resume 原 `explore` 直至方案明确。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`（严禁传 `agent_type="Worker"`），尽可能按清晰边界拆成独立小任务并行执行（不为拆分而拆分，有依赖分批串行）。所有修改由 Worker 自检后首次新建 `reviewer` 单独成批调用（subagent_arr 只含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批）。首次审核依据分两种：Explore 路径的首次 reviewer 审核在 prompt 中附上 Explore 最终方案原文文件的真实绝对路径（`output_file`）、关键验收摘要、改动范围与验证结果，Reviewer 用 `read` 读全原文再审，残缺、截断或无法完整读取时不得通过；直接局部路径不得伪造 `output_file` 或写假方案 `.md`，须在自包含 prompt 中写明 `【审核依据类型】直接局部任务契约`、用户原始目标与已确认决策、精确目标文件、明确行为/修改内容、验收标准、改动范围与验证结果，关键信息缺失或矛盾时审核不通过。不通过时 resume 原 Worker 修复再 resume 原 `reviewer` 复审，明确审核通过后主 Agent 才交付执行报告。纯读取、检索、解释、日志统计和只读调研只做只读委派并由主 Agent 汇总，不创建 Worker、不追加 `reviewer`，`explore` 对纯事实检索直接返回事实。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
+
+## 委派参数与排障参考
+
+模型调用前以 `Agent` 工具 `description`、参数 schema 的字段 `description` 和一行 `promptSnippet` 为准；运行期纠错看工具返回 `content`，不能只看 `details`。`subagent_arr` 是唯一顶层参数，长度 `1..8`；每项显式使用精确 `mode: "create"` 或 `mode: "resume"`，不根据 `resume` 推断、不 trim、不忽略大小写，禁止用 `running_mode` 代替。
+
+| 字段 | 类型 | 必填模式 | 约束与默认值 |
+| --- | --- | --- | --- |
+| `mode` | string | create、resume | 精确 `"create"` 或 `"resume"`，无默认值 |
+| `label` | string | create、resume | 本轮用户语言短标题，无默认值；单行无换行/NUL，trim 后 1–80 字符。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度 |
+| `agent_type` | string | create | 当前启用目录中的精确类型，无默认值 |
+| `prompt` | string | create、resume | 本轮完整、自包含指令，无默认值 |
+| `model` | string | create | 当前候选目录中的精确 `provider/modelId`，无默认值；resume 继承 |
+| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一且运行时支持，无默认值；resume 继承 |
+| `resume` | string | resume | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；不得编造或使用占位 ID |
+
+参数链路为 `prepareArguments` → Pi schema 校验 → `execute`：mode 不合法时整次调用在 execute 前被 Pi 拒绝，返回原生 `Validation failed for tool "Agent"`，不返回扩展的 `invalid_request` 数组。mode 合法后，prepare 按模式复制白名单字段，丢弃跨模式/未知字段，剔除非字符串和精确空串 `""`，不修改原对象；随后严格 schema 拒绝缺失必填字段、create label 原串超长或 thinking 非枚举。通过 schema 后，单项预检失败返回 `invalid_request` 且其他合法项继续；超过配置 `max_tasks_per_call`（且不超过 schema 的 8 项）时整批拒绝。
+
+运行期 `kind` 与恢复方向：
+
+| `kind` | 恢复方向 |
+| --- | --- |
+| `invalid_request` | 修正字段或标签；注意批次上限是整批拒绝 |
+| `configuration_error` | 修正磁盘配置，等待任务结束后 `/reload` |
+| `unknown_agent` | 从当前启用目录选择精确类型 |
+| `agent_disabled` | 改选启用类型；用户修改磁盘启用名单后须等待所有任务结束再 `/reload`，重载会取消排队和运行中的任务，不要求模型调用交互式 `/scoped-agents` |
+| `nested_delegation` | 子 agent 把后续需求返回主 Agent |
+| `project_agent_denied` | 检查项目信任和执行确认 |
+| `unknown_resume` | 使用真实可见 ID 或携带自包含 handoff 完整 create |
+| `resume_busy` | 等待忙碌结束，同批不得重复 resume 同一 ID |
+| `resume_unavailable` | 按具体原因恢复会话/快照/工作目录；需变更配置时完整 create |
+| `model_unavailable` | create 从候选目录复制精确组合；resume 沿用原配置并检查运行时可用性/scope |
+| `unsupported_thinking` | create 选受支持组合；resume 必要时携带 handoff 新建 |
+| `spawn_failed` | 检查 provider、扩展白名单与运行环境 |
+| `provider_error` | 按 provider 错误证据排查，不自动换模型 |
+| `model_mismatch` | 保留证据并排查 provider 或运行时 |
+| `timeout` | 缩小任务或调整配置后重新委派 |
+| `output_limit` | 拆分任务或要求结构化摘要 |
+| `aborted` | 确认取消原因后重新委派 |
+| `unknown_failure` | 依据完整失败证据报告，不猜测原因 |
 
 ## 四个随包 skill
 

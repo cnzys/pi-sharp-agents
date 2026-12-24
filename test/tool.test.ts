@@ -1639,3 +1639,397 @@ test("configured maxTasksPerCall below 8 still rejects oversized batches after s
 	assert.equal(outcome.durationMs !== undefined, true);
 	assert.equal(counter.managerCalls, 0);
 });
+
+test("Agent description and field schema descriptions expose pre-generation protocol rules within budget", () => {
+	const tool = createAgentTool(nonExecutingRuntime({ managerCalls: 0 }));
+	assert.ok(tool.description.length <= 4500, `description length ${tool.description.length} exceeds 4500`);
+	assert.ok(tool.promptSnippet);
+	assert.equal(tool.promptSnippet!.includes("\n"), false);
+	assert.match(tool.promptSnippet!, /only subagent_arr/);
+	assert.match(tool.promptSnippet!, /create=\{mode:create,label,agent_type,prompt,model,thinking\}/);
+	assert.match(tool.promptSnippet!, /resume=\{mode:resume,label,resume,prompt\}/);
+
+	const desc = tool.description;
+	assert.match(desc, /only the required subagent_arr/);
+	assert.match(desc, /mode must be the exact string "create" or "resume"/);
+	assert.match(desc, /case-sensitive and untrimmed/);
+	assert.match(desc, /never inferred from the presence of a resume field/);
+	assert.match(desc, /running_mode is forbidden/);
+	assert.match(desc, /Do not pass cross-mode fields/);
+	assert.match(desc, /For items with an exact legal mode, prepareArguments runs before schema validation and keeps only the mode whitelist/);
+	assert.match(desc, /cross-mode and unknown extra fields inside such an item are dropped and do not themselves cause schema failure/);
+	assert.match(desc, /non-string or exact empty-string \(""\) values are also dropped so a required field left missing still fails schema validation/);
+	assert.match(desc, /Items without an exact legal mode skip that cleaning, so leftover extra fields on them can fail schema/);
+	assert.match(desc, /extra fields beside subagent_arr \(at the root object\) are never removed by cleaning and always fail schema/);
+	assert.match(desc, /invalid mode \(whose uncleaned items may also retain extra fields\), extra fields beside subagent_arr at the root/);
+	assert.doesNotMatch(desc, /extra schema fields/);
+	assert.match(desc, /never use placeholder IDs|Never use placeholder IDs/);
+	assert.match(desc, /when no real agent_id exists, do a full create/);
+	assert.match(desc, /Resume inherits agent_type, model, and thinking; supply only mode, label, resume, and a new prompt/);
+	assert.match(desc, /unique within one subagent_arr/);
+	assert.match(desc, /single-line without newline/);
+	assert.match(desc, /trimmed length 1-80/);
+	assert.match(desc, /raw string schema maxLength of 80/);
+	assert.match(desc, /exact provider\/modelId from the current ## 当前可用模型（委派候选） directory/);
+	assert.match(desc, /one single level supported by that combination/);
+	assert.match(desc, /rejects the entire call before execute runs \(native Validation failed for tool "Agent"\)/);
+	assert.match(desc, /invalid_request, unknown_agent, agent_disabled, unknown_resume, model_unavailable, or unsupported_thinking/);
+	assert.match(desc, /other valid items still run/);
+	assert.match(desc, /max_tasks_per_call \(never above 8\), which rejects the whole batch/);
+	assert.match(desc, /Follow the recovery instructions in each returned error message in content first/);
+
+	const items = AgentParams.properties.subagent_arr.items as unknown as {
+		anyOf: Array<{ properties: Record<string, { description?: string; minLength?: number; maxLength?: number }> }>;
+	};
+	const [createProps, resumeProps] = items.anyOf.map((variant) => variant.properties);
+	assert.ok(createProps && resumeProps);
+	assert.match(createProps.mode?.description ?? "", /case-sensitive, never trimmed or inferred/);
+	assert.match(createProps.mode?.description ?? "", /never running_mode/);
+	assert.match(resumeProps.mode?.description ?? "", /never running_mode/);
+	assert.match(createProps.label?.description ?? "", /maxLength 80/);
+	assert.match(createProps.label?.description ?? "", /unique within this subagent_arr batch/);
+	assert.match(resumeProps.label?.description ?? "", /trimmed length must be 1-80 characters/);
+	assert.match(createProps.agent_type?.description ?? "", /## 当前启用的 Agent/);
+	assert.match(createProps.model?.description ?? "", /provider\/modelId/);
+	assert.match(createProps.model?.description ?? "", /## 当前可用模型（委派候选）/);
+	assert.match(createProps.thinking?.description ?? "", /supported by that exact provider\/modelId/);
+	assert.match(resumeProps.resume?.description ?? "", /never a placeholder or invented ID/);
+	assert.match(resumeProps.prompt?.description ?? "", /inherited from the existing agent and must be omitted/);
+
+	const createExampleText = desc.match(/^Minimal create: (\{.*\})$/m)?.[1];
+	const resumeExampleText = desc.match(/^Minimal resume: (\{.*\})$/m)?.[1];
+	assert.ok(createExampleText && resumeExampleText);
+	const createExample = JSON.parse(createExampleText) as AgentToolInput;
+	const resumeExample = JSON.parse(resumeExampleText) as AgentToolInput;
+	assert.deepEqual(Object.keys(createExample.subagent_arr[0]!).sort(), ["agent_type", "label", "mode", "model", "prompt", "thinking"]);
+	assert.deepEqual(Object.keys(resumeExample.subagent_arr[0]!).sort(), ["label", "mode", "prompt", "resume"]);
+	assert.doesNotThrow(() => validateToolArguments(tool, { type: "toolCall", id: "ex-c", name: "Agent", arguments: createExample as never }));
+	assert.doesNotThrow(() => validateToolArguments(tool, { type: "toolCall", id: "ex-r", name: "Agent", arguments: resumeExample as never }));
+
+	assert.deepEqual(AgentParams.required, ["subagent_arr"]);
+	assert.equal((AgentParams as { additionalProperties?: boolean }).additionalProperties, false);
+	const array = AgentParams.properties.subagent_arr as unknown as { minItems: number; maxItems: number };
+	assert.deepEqual([array.minItems, array.maxItems], [1, 8]);
+	const rawVariants = items.anyOf as unknown as Array<Record<string, unknown>>;
+	assert.equal((rawVariants[0]!.properties as Record<string, { const: string }>).mode!.const, "create");
+	assert.equal((rawVariants[1]!.properties as Record<string, { const: string }>).mode!.const, "resume");
+	assert.deepEqual(createProps.label && { min: createProps.label.minLength, max: createProps.label.maxLength }, { min: 1, max: 80 });
+	assert.deepEqual({ min: resumeProps.label!.minLength, max: resumeProps.label!.maxLength }, { min: 1, max: undefined });
+	assert.deepEqual((createProps.thinking as unknown as { enum: string[] }).enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+	assert.equal(rawVariants[0]!.additionalProperties, false);
+	assert.equal(rawVariants[1]!.additionalProperties, false);
+	assert.deepEqual(rawVariants[0]!.required, ["mode", "label", "agent_type", "prompt", "model", "thinking"]);
+	assert.deepEqual(rawVariants[1]!.required, ["mode", "label", "resume", "prompt"]);
+});
+
+test("unknown_agent, agent_disabled, and resume_unavailable recovery hints reach model-visible content without running invalid items", async (t) => {
+	clearSubagentMarker(t);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-tool-recovery-content-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+	const existing = createHistoricalAgent(records, root, "agent-existing", "parent");
+	let scopedAgents: string[] | undefined = ["reviewer", "coder"];
+	let managerCalls = 0;
+	const executedBatchSizes: number[] = [];
+	const agentDef = (name: string) => ({
+		name, description: name, systemPrompt: name, source: "user", filePath: `${name}.md`, ignoredDirectives: [],
+	});
+	const runtime = {
+		pi: { appendEntry: () => {} },
+		records,
+		manager: {
+			isAgentBusy: () => false,
+			runBatch: async (batch: ExecutionRequest[]) => {
+				managerCalls += 1;
+				executedBatchSizes.push(batch.length);
+				for (const request of batch) request.run.status = "completed";
+				return batch.map((request) => request.run);
+			},
+		},
+		getConfig: () => ({
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 2, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			scopedAgents,
+			subagentExtensions: [],
+			paths: {},
+		}) as unknown as ConfigSnapshot,
+		getConfigError: () => undefined,
+		getRegistry: () => ({
+			agents: new Map([["reviewer", agentDef("reviewer")], ["explore", agentDef("explore")], ["coder", agentDef("coder")]]),
+			diagnostics: [],
+		}),
+		getModelPoolEntries: () => ({
+			"runtime-model-low": {
+				model: "p/runtime-model", thinking: "low", level: "M1", label: "runtime-model-low",
+				tags: [], modalities: ["text"],
+			} satisfies ModelPoolEntry,
+		}),
+	} as unknown as AgentToolRuntime;
+	const ctx = {
+		cwd: root,
+		sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+		modelRegistry: { getAvailable: () => [model] },
+		model,
+		thinkingLevel: "low",
+		scopedModels: [],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionToolContext;
+	const tool = createAgentTool(runtime);
+
+	const mixed = await tool.execute("recovery-mixed", {
+		subagent_arr: [
+			{ mode: "create", label: "Unknown type", agent_type: "missing-type", prompt: "inspect", model: "p/runtime-model", thinking: "low" },
+			{ mode: "create", label: "Disabled type", agent_type: "explore", prompt: "inspect", model: "p/runtime-model", thinking: "low" },
+			{ mode: "create", label: "Valid type", agent_type: "coder", prompt: "inspect", model: "p/runtime-model", thinking: "low" },
+		],
+	}, undefined, undefined, ctx);
+	assert.deepEqual(mixed.details.results.map((run) => run.error?.kind), ["unknown_agent", "agent_disabled", undefined]);
+	assert.deepEqual(mixed.details.results.map((run) => run.status), ["failed", "failed", "completed"]);
+	assert.equal(managerCalls, 1);
+	assert.deepEqual(executedBatchSizes, [1]);
+
+	const unknownRun = mixed.details.results[0]!;
+	assert.match(unknownRun.error?.message ?? "", /Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory/);
+	assert.match(unknownRun.error?.message ?? "", /Available: coder, reviewer$/);
+	const unknownBlock = textOf(mixed).split("\n\n---\n\n")[0]!;
+	assert.match(unknownBlock, /unknown_agent: /);
+	assert.match(unknownBlock, /Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory/);
+	assert.match(unknownBlock, /Available: coder, reviewer\n*$/);
+	assert.doesNotMatch(unknownBlock, /Available:[^\n]*explore/);
+
+	const disabledCreate = mixed.details.results[1]!;
+	for (const text of [disabledCreate.error?.message ?? "", textOf(mixed).split("\n\n---\n\n")[1]!]) {
+		assert.match(text, /agent_type explore is disabled/);
+		assert.match(text, /## 当前启用的 Agent/);
+		assert.match(text, /scoped_agents\.enabled/);
+		assert.match(text, /\/reload/);
+		assert.match(text, /cancels all active and queued tasks/);
+		assert.doesNotMatch(text, /\/scoped-agents/);
+	}
+
+	scopedAgents = ["reviewer"];
+	const disabledResume = await tool.execute("recovery-resume-disabled", {
+		subagent_arr: [{ mode: "resume", label: "Resume disabled type", resume: existing.id, prompt: "continue" }],
+	}, undefined, undefined, ctx);
+	assert.equal(disabledResume.details.results[0]?.error?.kind, "agent_disabled");
+	assert.match(textOf(disabledResume), /agent_type coder is disabled/);
+	assert.match(textOf(disabledResume), /\/reload cancels all active and queued tasks/);
+	assert.doesNotMatch(textOf(disabledResume), /\/scoped-agents/);
+
+	scopedAgents = undefined;
+	fs.rmSync(existing.sessionFile!, { force: true });
+	const unavailableResume = await tool.execute("recovery-resume-unavailable", {
+		subagent_arr: [{ mode: "resume", label: "Resume missing session", resume: existing.id, prompt: "continue" }],
+	}, undefined, undefined, ctx);
+	assert.equal(unavailableResume.details.results[0]?.error?.kind, "resume_unavailable");
+	for (const text of [unavailableResume.details.results[0]?.error?.message ?? "", textOf(unavailableResume)]) {
+		assert.match(text, /The persisted child session is missing/);
+		assert.match(text, /full mode=create with a self-contained handoff/);
+		assert.match(text, /never invent a resume ID/);
+	}
+	assert.equal(managerCalls, 1);
+});
+
+test("create and resume model preflight errors emit branch-specific recovery hints in result content", async (t) => {
+	clearSubagentMarker(t);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-tool-model-recovery-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const otherModel = { provider: "p", id: "other-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+	const existing = createHistoricalAgent(records, root, "agent-existing", "parent");
+	let scopedModels: Array<{ model: Model<Api> }> = [];
+	let availableModels: Model<Api>[] = [model, otherModel];
+	let managerCalls = 0;
+	const runtime = {
+		pi: { appendEntry: () => {} },
+		records,
+		manager: {
+			isAgentBusy: () => false,
+			runBatch: async () => { managerCalls += 1; return []; },
+		},
+		getConfig: () => ({
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
+			paths: {},
+		}) as unknown as ConfigSnapshot,
+		getConfigError: () => undefined,
+		getRegistry: () => ({ agents: new Map([["coder", {
+			name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
+		}]]), diagnostics: [] }),
+		getModelPoolEntries: () => ({
+			"runtime-model-low": {
+				model: "p/runtime-model", thinking: "low", level: "M1", label: "runtime-model-low",
+				tags: [], modalities: ["text"],
+			} satisfies ModelPoolEntry,
+		}),
+	} as unknown as AgentToolRuntime;
+	const ctx = {
+		cwd: root,
+		sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+		modelRegistry: { getAvailable: () => availableModels },
+		model,
+		thinkingLevel: "low",
+		get scopedModels() { return scopedModels; },
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionToolContext;
+	const tool = createAgentTool(runtime);
+
+	const createUnavailable = await tool.execute("create-model-unavailable", {
+		subagent_arr: [{ mode: "create", label: "Create unavailable model", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "high" }],
+	}, undefined, undefined, ctx);
+	assert.equal(createUnavailable.details.results[0]?.error?.kind, "model_unavailable");
+	for (const text of [createUnavailable.details.results[0]?.error?.message ?? "", textOf(createUnavailable)]) {
+		assert.match(text, /not an available configured combination/);
+		assert.match(text, /Copy an exact provider\/modelId model and a supported thinking value from the current ## 当前可用模型（委派候选） catalog/);
+	}
+
+	const createThinking = await tool.execute("create-thinking-unsupported", {
+		subagent_arr: [{ mode: "create", label: "Create unsupported thinking", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "xhigh" }],
+	}, undefined, undefined, ctx);
+	assert.equal(createThinking.details.results[0]?.error?.kind, "unsupported_thinking");
+	assert.match(textOf(createThinking), /p\/runtime-model does not support thinking=xhigh; Pi supports:/);
+	assert.match(textOf(createThinking), /## 当前可用模型（委派候选）/);
+
+	scopedModels = [{ model: otherModel }];
+	const resumeUnavailable = await tool.execute("resume-model-unavailable", {
+		subagent_arr: [{ mode: "resume", label: "Resume out of scope model", resume: existing.id, prompt: "continue" }],
+	}, undefined, undefined, ctx);
+	const resumeUnavailableError = resumeUnavailable.details.results[0]?.error;
+	assert.equal(resumeUnavailableError?.kind, "model_unavailable");
+	assert.match(resumeUnavailableError?.message ?? "", /outside scoped models: p\/runtime-model/);
+	assert.doesNotMatch(resumeUnavailableError?.message ?? "", /Copy an exact provider\/modelId model/);
+	for (const text of [resumeUnavailableError?.message ?? "", textOf(resumeUnavailable)]) {
+		assert.match(text, /Resume inherits the original model and thinking and cannot override them/);
+		assert.match(text, /runtime model availability or scoped models changes/);
+		assert.match(text, /full mode=create with a self-contained handoff/);
+	}
+
+	scopedModels = [];
+	availableModels = [{ ...model, reasoning: false } as Model<Api>, otherModel];
+	const resumeThinking = await tool.execute("resume-thinking-unsupported", {
+		subagent_arr: [{ mode: "resume", label: "Resume unsupported thinking", resume: existing.id, prompt: "continue" }],
+	}, undefined, undefined, ctx);
+	assert.equal(resumeThinking.details.results[0]?.error?.kind, "unsupported_thinking");
+	assert.match(textOf(resumeThinking), /does not support thinking=low/);
+	assert.match(textOf(resumeThinking), /Resume inherits the original model and thinking and cannot override them/);
+	assert.doesNotMatch(textOf(resumeThinking), /Copy an exact provider\/modelId model/);
+	assert.equal(managerCalls, 0);
+});
+
+test("schema stage still rejects running_mode and raw over-80 create labels natively without execute", async (t) => {
+	clearSubagentMarker(t);
+	const counter = { managerCalls: 0 };
+	const tool = createAgentTool(nonExecutingRuntime(counter));
+	const baseCreate = {
+		mode: "create", label: "Create", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low",
+	};
+	for (const badTask of [
+		{ label: "No mode", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low", resume: "agent-existing", running_mode: "create" },
+		{ ...baseCreate, running_mode: "create", mode: "Create" },
+		{ ...baseCreate, label: "x".repeat(81) },
+	]) {
+		const outcome = await runRealToolCall(tool, { subagent_arr: [badTask] }, {} as ExtensionToolContext);
+		assertSchemaRejectedOutcome(outcome);
+	}
+	assert.equal(counter.managerCalls, 0);
+});
+
+test("prepare-to-schema-to-execute alignment: legal-mode item extras are dropped while top-level or uncleaned extras fail schema", async (t) => {
+	clearSubagentMarker(t);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-tool-prepare-schema-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+	let managerCalls = 0;
+	const runtime = {
+		pi: { appendEntry: () => {} },
+		records,
+		manager: {
+			isAgentBusy: () => false,
+			runBatch: async (batch: ExecutionRequest[]) => {
+				managerCalls += 1;
+				for (const request of batch) request.run.status = "completed";
+				return batch.map((request) => request.run);
+			},
+		},
+		getConfig: () => ({
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 2, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
+			paths: {},
+		}) as unknown as ConfigSnapshot,
+		getConfigError: () => undefined,
+		getRegistry: () => ({ agents: new Map([["coder", {
+			name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
+		}]]), diagnostics: [] }),
+		getModelPoolEntries: () => ({
+			"runtime-model-low": {
+				model: "p/runtime-model", thinking: "low", level: "M1", label: "runtime-model-low",
+				tags: [], modalities: ["text"],
+			} satisfies ModelPoolEntry,
+		}),
+	} as unknown as AgentToolRuntime;
+	const ctx = {
+		cwd: root,
+		sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+		modelRegistry: { getAvailable: () => [model] },
+		model,
+		thinkingLevel: "low",
+		scopedModels: [],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionToolContext;
+	const tool = createAgentTool(runtime);
+	const validCreate = {
+		mode: "create", label: "Clean create", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low",
+	};
+
+	const extraItemFields = {
+		subagent_arr: [
+			{ ...validCreate, label: "Create with extras", resume: "agent-should-drop", extra_unknown: "drop me" },
+			{ mode: "resume", label: "Resume with extras", resume: "agent-missing", prompt: "continue", agent_type: "reviewer", model: "ignored/model", thinking: "high", extra_unknown: 123 },
+		],
+	};
+	const snapshot = structuredClone(extraItemFields);
+	const prepared = prepareAgentArguments(extraItemFields);
+	assert.deepEqual(prepared.subagent_arr, [
+		validCreateWithLabel("Create with extras"),
+		{ mode: "resume", label: "Resume with extras", resume: "agent-missing", prompt: "continue" },
+	]);
+	assert.doesNotThrow(() => validatePrepared(tool, prepared));
+	assert.deepEqual(extraItemFields, snapshot, "prepare must not mutate caller input");
+	const acceptedOutcome = await runRealToolCall(tool, extraItemFields, ctx);
+	assert.notEqual(acceptedOutcome.durationMs, undefined, "legal-mode item extras must not trigger schema rejection");
+	assert.doesNotMatch(textOf(acceptedOutcome.result), /Validation failed for tool "Agent"/);
+	assert.deepEqual(acceptedOutcome.result.details.results.map((run: AgentRun) => run.status), ["completed", "failed"]);
+	assert.equal(acceptedOutcome.result.details.results[1]?.error?.kind, "unknown_resume");
+	assert.equal(managerCalls, 1, "valid create item still executes manager after cleaning extras");
+
+	const rejectedBatches: unknown[] = [
+		{ subagent_arr: [validCreate], extra_top: "top-level extras survive prepare" },
+		{ subagent_arr: [validCreate], resume: "agent-top-level" },
+		{ subagent_arr: [{ mode: "other", label: "Bad mode with extras", resume: "agent-1", extra_item: "uncleaned" }] },
+		{ subagent_arr: [{ ...validCreate, label: 123 }] },
+		{ subagent_arr: [{ ...validCreate, prompt: "" }] },
+	];
+	for (const arguments_ of rejectedBatches) {
+		const outcome = await runRealToolCall(tool, arguments_, ctx);
+		assertSchemaRejectedOutcome(outcome);
+		assert.equal(managerCalls, 1, `manager must not run for schema-rejected call: ${JSON.stringify(arguments_)}`);
+	}
+	for (const topLevelExtra of ["extra_top", "resume"]) {
+		const raw = topLevelExtra === "extra_top" ? rejectedBatches[0] : rejectedBatches[1];
+		const afterPrepare = prepareAgentArguments(raw) as unknown as Record<string, unknown>;
+		assert.equal(Object.hasOwn(afterPrepare, topLevelExtra), true, "top-level extra keys are not stripped by item whitelist");
+	}
+	const uncleanedInvalidMode = prepareAgentArguments(rejectedBatches[2]) as unknown as { subagent_arr: Array<Record<string, unknown>> };
+	assert.equal(uncleanedInvalidMode.subagent_arr[0]?.extra_item, "uncleaned");
+});
+
+function validCreateWithLabel(label: string) {
+	return {
+		mode: "create", label, agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low",
+	};
+}

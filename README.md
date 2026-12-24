@@ -22,15 +22,19 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 
 ## 默认委派工作流
 
-修改任务默认按 `explore` → `Worker` → `reviewer` → 主 Agent 交付执行报告执行，完整链路为：用户 ↔ Explore（方案/提问澄清）→ Worker 并行或分批执行 → Reviewer 携带 Explore 方案审核 →（不通过则 resume 原 Worker 修复、再 resume 原 Reviewer 复审）→ 审核通过后由主 Agent 向用户交付执行报告。
+修改任务按条件 Explore → `coder`/`documentalist` Worker → 固定 `reviewer` → 主 Agent 交付执行报告执行。主 Agent 不亲自写源码或文档；只读任务不创建 Worker，也不追加 Reviewer。
 
-Explore 阶段：`explore` 在修改任务中承担类似 Plan 模式的只读需求分析与方案设计，结合用户目标与项目现状产出执行方案。遇到需求不明确、模糊、冲突或关键取舍时，`explore` 把问题清单作为本轮结果返回并请求“替我询问用户”；主 Agent 代为向用户询问（有 `ask_user_question` 工具时优先使用结构化提问），不自行替用户做需求决策，拿到答复后 resume 原 `explore`（提供本轮新 `label`、真实 `resume` 即原 `agent_id` 和含用户答复的自包含 `prompt`），可多轮反复直到形成明确的最终执行方案。问题清单与执行方案都不是给用户的最终答复：前者供主 Agent 代 Explore 向用户询问，后者用于派发 Worker。主 Agent 不亲自制定方案替代 `explore`，不得因任务小或信息看似充分而跳过 `explore` 或亲自修改。
+先判断是否需要 Explore。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，必须先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可跳过 Explore，直接把局部任务契约派给对应 Worker。
 
-Worker 阶段：“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`，调用 `Agent` 工具时 `agent_type` 必须填写精确的 `coder`、`documentalist` 等已启用类型（严禁传 `agent_type="Worker"`）。Explore 设计方案与主 Agent 派发 Worker 时，都尽可能把大任务拆成多个独立小任务交给多个 Worker 并行执行，但不要为了拆分而拆分：子任务须职责与文件边界清晰、无共享可变状态、无同批文件冲突、无前后输出依赖。彼此独立的子任务放在同一 `subagent_arr` 并行派发；有依赖或会修改同一文件的子任务分批串行执行。
+Explore 阶段：`explore` 只读分析需求与项目现状并设计执行方案。遇到需求不明确、模糊、冲突或关键取舍时，`explore` 把问题清单作为本轮结果返回并请求“替我询问用户”；主 Agent 代为向用户询问（有 `ask_user_question` 工具时优先使用结构化提问），不自行替用户做需求决策，拿到答复后 resume 原 `explore`（提供本轮新 `label`、真实 `resume` 即原 `agent_id` 和含用户答复的自包含 `prompt`），可多轮反复直到形成明确的最终执行方案。问题清单与执行方案都不是给用户的最终答复：前者供主 Agent 代 Explore 向用户询问，后者用于派发 Worker。主 Agent 不亲自制定方案替代 `explore`。
 
-Reviewer 与交付阶段：所有修改完成并由 Worker 自检后必须委派 `reviewer` 固定收尾审核。首次审核新建 `reviewer` 并单独成批调用（一次 Agent 的 subagent_arr 只含这 1 个首次审核任务，不与其他任务或其他首次审核 reviewer 混批），prompt 中附 Explore 最终方案原文文件的绝对路径（取自 Explore 定稿轮工具返回的 output_file 字段）与关键验收摘要、本次改动范围与已有验证结果，不再内联转抄超长方案全文；Reviewer 会先用 `read` 读全该文件再审，方案残缺或无法完整读取时不得审核通过。`reviewer` 不通过或列出待修复问题时，主 Agent 按问题归属 resume 原 Worker（附具体问题、方案要求与验收标准，让其修复并重新自检），再 resume 原 `reviewer`（附修复说明与新验证结果）复审；多个互不冲突的原 Worker 可同批 resume，但同批不得重复 resume 同一 `agent_id`。只有 Reviewer 明确给出“审核通过”结论后，主 Agent 才向用户交付任务执行报告（包含完成内容、改动摘要、验证与评审结论、遗留问题等）。主 Agent 不亲自修复，也不另建 agent 取代仍可 resume 的原 Worker 或原 `reviewer`。
+Worker 阶段：“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`，调用 `Agent` 工具时 `agent_type` 必须填写精确的 `coder`、`documentalist` 等已启用类型（严禁传 `agent_type="Worker"`）。直接局部路径也由主 Agent 把用户原始目标、已确认决策、精确文件、明确行为、验收标准和验证要求写成自包含任务契约。Explore 设计与主 Agent 派发 Worker 时，都尽可能把大任务拆成多个独立小任务，但不要为了拆分而拆分：子任务须职责与文件边界清晰、无共享可变状态、无同批文件冲突、无前后输出依赖。彼此独立的子任务放在同一 `subagent_arr` 并行派发；有依赖或会修改同一文件的子任务分批串行执行。
 
-纯读取、检索、解释、日志统计和只读调研请求只进行只读委派并由主 Agent 汇总回答，不创建 Worker 或实现 agent，也不追加 `reviewer`；`explore` 对纯事实检索、代码定位和日志任务直接返回可核验事实，不强行输出执行方案或发起需求追问。`explore` 承接代码库、日志、本地资料探索与修改任务的需求分析和方案设计，当前工具以注入目录中的 `tools=` 和生效 agent 定义为准（内置默认是 `read, grep, find, ls`）。外部资料调研也必须委派，按各类型当前实际 `tools=` 与能力选路交给具备相应工具的专业 agent（内置默认 `explore` 无外部检索工具时交给具备工具的 agent），没有合适专业类型时才使用 `generalist`；不由主 Agent 亲自无边界调研；修改任务涉及外部资料时，额外调研不能取代 `explore` 的需求与方案职责。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
+Reviewer 与交付阶段：所有修改完成并由 Worker 自检后，必须委派 `reviewer` 固定收尾审核代码、文档或混合改动。首次审核新建 `reviewer` 并单独成批调用（一次 Agent 的 subagent_arr 只含这 1 个首次审核任务，不与其他任务或其他首次审核 reviewer 混批）。首次审核依据分两种：Explore 路径的首次 reviewer 审核在 prompt 中附上 Explore 最终方案原文文件的绝对路径（取自 Explore 定稿轮工具返回头部的真实 `output_file`）、关键验收摘要、改动范围与已有验证结果；Reviewer 必须先用 `read` 读全文件再审，方案残缺、截断或无法完整读取时不得审核通过。直接局部路径不伪造 Explore `output_file`，也不专门写一个假方案 `.md` 凑路径，而是在首次 reviewer 的自包含 prompt 中写明 `【审核依据类型】直接局部任务契约`、用户原始目标与已确认决策、精确目标文件、明确行为/修改内容、验收标准、改动范围与验证结果；关键信息缺失或互相矛盾时，Reviewer 将受影响项列为信息缺口并审核不通过。内置 `resources/agents/reviewer.md` 已同步支持这两种审核依据；直接局部路径首次审核仍新建 Reviewer，避免旧 Reviewer 快照只接受 Explore 文件。
+
+`reviewer` 不通过或列出待修复问题时，主 Agent 按问题归属 resume 原 Worker（附具体问题、对应方案或任务契约与验收标准，让其修复并重新自检），再 resume 原 `reviewer`（附修复说明与新验证结果）复审；多个互不冲突的原 Worker 可同批 resume，但同批不得重复 resume 同一 `agent_id`。只有 Reviewer 明确给出“审核通过”结论后，主 Agent 才向用户交付任务执行报告（包含完成内容、改动摘要、验证与评审结论、遗留问题等）。主 Agent 不亲自修复，也不另建 agent 取代仍可 resume 的原 Worker 或原 `reviewer`。
+
+纯读取、检索、解释、日志统计和只读调研请求只进行只读委派并由主 Agent 汇总回答，不创建 Worker 或实现 agent，也不追加 `reviewer`；`explore` 对纯事实检索、代码定位和日志任务直接返回可核验事实，不强行输出执行方案或发起需求追问。`explore` 承接代码库、日志、本地资料探索与需要时的修改方案分析，当前工具以注入目录中的 `tools=` 和生效 agent 定义为准（内置默认是 `read, grep, find, ls`）。外部资料调研也必须委派，按各类型当前实际 `tools=` 与能力选路交给具备相应工具的专业 agent（内置默认 `explore` 无外部检索工具时交给具备工具的 agent），没有合适专业类型时才使用 `generalist`；不由主 Agent 亲自无边界调研；修改任务涉及外部资料时，额外调研不能取代条件 Explore 的需求与方案职责。`reviewer` 统一审核代码、文档和混合改动；文档评审覆盖事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差。
 
 `SKILL.md`、`.doc/` 下的 Markdown 文档、`README.md`，以及其他以文档内容为交付物的撰写、修改、重构或审校任务，都必须委派 `documentalist`。文件位于代码仓库、含有 frontmatter 或代码示例，不改变其文档任务性质。`coder` 只负责源代码、测试和运行配置；混合任务拆分给 `coder` 与 `documentalist`，纯文档任务不创建 `coder`。只读文档审校仍使用 `documentalist`，但没有文件修改时不进入修改和评审环节。
 
@@ -218,7 +222,7 @@ extensions = [
 
 过滤后可执行已配置组合为空时（模型池为空，或非空池中的条目全部因超出 scope、模型运行时不可用、thinking 不受支持等原因成为孤立配置），如果当前主 Agent 的 `ctx.model` 和 `ctx.thinkingLevel` 均存在，基础模型仍在 Pi 运行时可用列表与 scope 内，并且 Pi 支持该强度，扩展会把这一精确组合作为唯一新建候选。目录和 `/agents` 诊断用 `source=main-agent-fallback` 标记它，label 按模型池配置的同一规则派生，但没有 `level` 字段，也没有从标签文件派生的 `tags`，不参与这两项筛选。请求其他模型或主 Agent 的其他强度都会被拒绝，不会自动替换或改派。主模型运行时信息不足、不可用、超出 scope 或强度不受支持时，仍然没有可委派候选。配置解析失败（如非法 TOML、旧字段或非法 `level` 值导致原子失败）时没有任何候选，也不启用主模型回退。resume 始终沿用 runtime-only 规则，不受主模型回退影响。
 
-扩展还向主 Agent 注入独立的完整 Pi 运行时基础模型目录，逐项包含 `provider/modelId`、输入模态和 `thinking_supported`。该目录不受 scope 或模型池配置限制，只供 `sharp-write-model-pool` 展示和接受配置候选，不是委派候选。
+扩展还向主 Agent 注入独立的 `sharp_agents_runtime_models` section，标题为“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”，逐项包含 `provider/modelId`、输入模态和 `thinking_supported`。该目录不受 scope 或模型池配置限制，只供 `sharp-write-model-pool` 展示和接受配置候选，不是委派候选。
 
 模型排除配置位于用户级 `config.toml` 的 `[model_pool]` 表（`excluded_models` 与 `excluded_prefixes`），由 `loadConfiguration` 读取和校验字段类型与取值，非法类型或非法值会使整份配置原子失败；但运行时不用排除项过滤候选，因此不改变 `buildModelCatalog`、`resolveModel`、resume 或 `scopedModels`。排除项只供 `sharp-write-model-pool` 构建候选时过滤。`excluded_models` 对完整 `provider/modelId` 做精确匹配，`excluded_prefixes` 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配，两者都是字符串数组，默认 `[]`。`config.toml` 不存在、`[model_pool]` 表不存在或字段省略时按 `[]` 处理；非法 TOML、`[model_pool]` 未知字段、字段类型错误或读取失败会阻止 skill 写入 `model_pool.toml`。配置助手从全部运行时模型中应用这些排除规则，完整展示剩余模型及其思考强度、输入模态和标签，并报告运行时总数、可选数和排除并集数量。示例默认不排除任何模型，见 `examples/config.toml`。
 
@@ -261,7 +265,33 @@ extensions = [
 
 `billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 不是当前结构的有效字段，出现时会明确报错。无法读取、非法 TOML 或结构校验失败都会使整份配置原子失败，需要用户或开发者手动修正。配置错误时，扩展仍注入完整运行时目录供配置助手查看和用户修正，但不提供任何可执行委派候选，也不启用主 Agent 回退。
 
-用户级文件缺失且合并后的受信任项目配置也没有有效候选时，扩展才显示初始化提示。提示会说明主 Agent 回退的适用条件，并提供完整的 Pi 运行时基础模型目录，指导用户手动调用 `/skill:sharp-write-model-pool`（按模型简写、thinking、单个模型组合等级三列提供目标组合，如 `step-5 high M2`），不会猜测模型组合等级或标签；项目-only 配置已有合法候选或主 Agent 回退有效时不显示。该 skill 只按当前结构全量重建配置，未列出的旧组合会在全量重建时删除；完整组合列表通过全部校验后，展示现有配置、完整目标、增删差异和完整 TOML 草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认；用户只要求查看、讨论或生成草稿时不写入；现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty`、`level` 中的旧 L 值或已废弃内嵌能力字段时不再兼容忽略，skill 会停止并提示用户先手动迁移并重新按组合定级（不自动换算），其他无效内容同样需先手动修正。写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。仅修改 `model-tag.toml` 后同样只需 `/reload`；修改 `[model_pool]` 排除项后需重新全量重建模型池。
+用户级文件缺失且合并后的受信任项目配置也没有有效候选时，扩展才在 `sharp_agents_models` section 末尾显示初始化提示。提示会说明当前没有可委派候选，并指引用户手动调用 `/skill:sharp-write-model-pool`（按模型简写、thinking、单个模型组合等级三列提供目标组合，如 `step-5 high M2`），不会猜测模型组合等级或标签；完整运行时模型只在独立的 `sharp_agents_runtime_models` section 展示，不在初始化提示中重复嵌入。项目-only 配置已有合法候选或主 Agent 回退有效时不显示。该 skill 只按当前结构全量重建配置，未列出的旧组合会在全量重建时删除；完整组合列表通过全部校验后，展示现有配置、完整目标、增删差异和完整 TOML 草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，写后重新读取、解析并做完整语义比对，不再询问或等待二次确认；用户只要求查看、讨论或生成草稿时不写入；现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty`、`level` 中的旧 L 值或已废弃内嵌能力字段时不再兼容忽略，skill 会停止并提示用户先手动迁移并重新按组合定级（不自动换算），其他无效内容同样需先手动修正。写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。仅修改 `model-tag.toml` 后同样只需 `/reload`；修改 `[model_pool]` 排除项后需重新全量重建模型池。
+
+## 系统提示词分层与缓存/刷新
+
+扩展每次 `before_agent_start` 按固定顺序写入四个命名 section；Pi 分别包装为 `<sharp_agents>`、`<sharp_agents_agents>`、`<sharp_agents_models>`、`<sharp_agents_runtime_models>`，四个键始终非空且不删除：
+
+| section 键 | 内容与刷新方式 |
+| --- | --- |
+| `sharp_agents` | 纯静态 routing 契约，不拼动态 agent、模型目录、配置路径、初始化状态或错误文本 |
+| `sharp_agents_agents` | `## 当前启用的 Agent` 目录，仅列当前 `scopedAgents` 允许的类型 |
+| `sharp_agents_models` | `## 当前可用模型（委派候选）`，配置失败时说明工具不可用且无候选，初始化提示只附在本 section 末尾 |
+| `sharp_agents_runtime_models` | `## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）`，完整运行时模型不受 scope 或模型池限制，不是委派候选 |
+
+动态字段在进入 XML section 前压平换行并转义 `|`、`&`、`<`、`>`，防止 description、tags、label 或错误文本伪造 `</sharp_agents...>` 闭合标签。agent 按 `name` 码点排序；候选模型按完整 `provider/modelId`、固定 thinking 顺序（`off,minimal,low,medium,high,xhigh,max`）和 label 码点排序；运行时模型先按 provider、再按 id 码点排序。排序与转义保证输入顺序变化不改变目录文本。
+
+扩展每次运行都写入四个 section 的当前完整期望值，Pi 对照 transcript 中的 section 名做 diff，只向模型追加变化的 section patch。扩展不返回 `systemPrompt`、不设置 `forceSystemPrompt`，也不改写 `sections.preamble`；不使用内存 `lastSent` 跳过赋值，以免 compaction、分支切换或恢复会话后提示词与模型实际状态不一致。原生支持 mid-conversation system 消息的模型只收到变化 section 的 patch；不支持的模型（例如 Gemini、Bedrock Converse 的折叠路径）会把 system 消息折叠回 leading prompt，仍可能缓存 miss。静态 section 在前、动态 section 在后只能尽量保持未变前缀并减少 patch，不能保证所有 provider 都缓存命中。
+
+`Agent` 工具的 `description`、`parameters` 也随每次请求发送，工具 `description` 同样占用请求 token。把长协议从 system 移到工具声明本身不会减少总输入 token；收益来自删除重复长文、压缩常驻 routing 和按需查阅 `sharp-help`，而不是简单搬家。模型在生成参数前主要依赖 `Agent` 工具 `description`、参数 schema 的字段 `description` 和一行 `promptSnippet`；运行期纠错必须进入工具返回的 `content`（本扩展通过 `run.error.message` 生成），不能只放在 UI 使用的 `details` 中。schema 错误沿用 Pi 原生 `Validation failed for tool "Agent"` 格式，扩展不自定义该格式，也不把严格 schema 放宽后手工伪造同样的错误。
+
+`skills` 继续使用 Pi 原生 `skills` section。扩展只给 `systemPromptOptions.skills` 赋一个按 `skill.name`、再按 `skill.filePath` 码点排序的浅拷贝新数组，保留 `disableModelInvocation` 项交给 Pi 过滤，不直接写 `sections.skills`。新增或修改 skill 后仍按 Pi 的规则执行 `/reload`；若未重新扫描到资源，重启 Pi 并检查诊断与对应 `/skill:<name>` 命令。
+
+刷新边界如下：
+
+- `model_pool.toml`、`model-tag.toml`、`config.toml`、自定义 agent Markdown 和 `scoped_agents` 是会话快照，磁盘修改后须先等待所有排队和运行中的任务结束，再手动 `/reload`；重载会取消这些任务。
+- live 的 `scopedModels`、`modelRegistry.getAvailable()`、当前主模型与 thinking 在下次 run 自动重新计算，只 patch 发生变化的对应动态 section；这不等于重新读取磁盘模型池或 agent 文件。
+- 模型池配置快照与工具执行时的模型/scope getter 使用同一当前状态，避免“目录已刷新但 execute 仍用旧快照”的不一致。
+- `model_calibrate` 是独立 section，每次 run（含 resume）重读当前模型的校准 TOML，保存后下次运行生效、免 `/reload`。本次只调整四个委派 section 的写入与刷新，不改校准机制；用户自有校准片段继续生效，应避免写入与常驻契约冲突的冗余规则，也不在本轮修改用户 TOML。
 
 ## Agent 定义
 
@@ -277,7 +307,7 @@ tools: read, grep, find, ls
 你是只读探索与方案设计 subagent，在修改类任务中承担类似 Plan 模式的需求分析与方案设计职责，只读调查指定范围并返回事实、澄清问题或最终执行方案。
 ```
 
-`name`、`description` 和正文必填，`tools` 可选。省略 `tools` 表示使用子进程默认工具。`model`、`thinking` 和 `thinkingLevel` 不会生效；模型和推理强度只能来自 `Agent` 调用。
+`name`、`description` 和正文必填，`tools` 可选。注入目录中的 agent `description` 是主 Agent 的选路元数据，不是要求主 Agent 执行的命令。省略 `tools` 表示使用子进程默认工具。`model`、`thinking` 和 `thinkingLevel` 不会生效；模型和推理强度只能来自 `Agent` 调用。
 
 项目级同名覆盖不能扩大前一层定义的工具权限。两层都省略 `tools` 时可以继续继承；两层都显式声明时，项目列表必须是前一层列表的子集。由于父会话的活动工具不等于子进程默认工具，一层省略而另一层显式声明的非对称覆盖会被保守拒绝。新发现的项目级 agent 仍按项目信任和执行确认流程处理。
 
@@ -290,15 +320,15 @@ tools: read, grep, find, ls
 - create：`{mode:"create",label,agent_type,prompt,model,thinking}`。
 - resume：`{mode:"resume",label,resume,prompt}`。
 
-| 字段 | 类型 | 必填模式 | 说明 |
+| 字段 | 类型 | 必填模式 | 约束与默认值 |
 | --- | --- | --- | --- |
-| `mode` | string | create、resume | 只接受精确的 `"create"` 或 `"resume"`；不 trim、不忽略大小写，也不从其他字段推断 |
-| `label` | string | create、resume | 本次运行的任务短标题；trim 后非空、单行（原串不含 `\r`、`\n`、NUL），硬上限 80 字符；create 先由 schema 按原始字符串卡 `1..80`，再由 execute 查 trim 后非空与无换行/NUL；resume 由 schema 查原始 `minLength: 1`，execute 按 trim 后长度 `1..80` 且原串无换行/NUL 检查；保存与重复比较用 trim 后字符串；建议控制在 20 字以内（推荐值，不是硬上限）；resume 必须根据本轮任务重新生成，不得沿用旧标题 |
-| `agent_type` | string | create | 当前启用目录中的精确 agent 类型 |
-| `prompt` | string | create、resume | 本轮完整、自包含的任务指令 |
-| `model` | string | create | 精确的 `provider/modelId` |
-| `thinking` | string | create | 只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，且为 Pi 运行时支持的单值思考强度 |
-| `resume` | string | resume | 当前父会话可见 records 中存在、当前不在排队或运行中、且具有磁盘上已落盘持久子会话文件（`sessionFile`）的真实 `agent_id`；不要求上一轮 `status` 为 `completed` |
+| `mode` | string | create、resume | 无默认值；只接受精确的 `"create"` 或 `"resume"`；不 trim、不忽略大小写，也不从其他字段推断 |
+| `label` | string | create、resume | 无默认值；本次运行的任务短标题；trim 后非空、单行（原串不含 `\r`、`\n`、NUL），硬上限 80 字符；create 先由 schema 按原始字符串卡 `1..80`，再由 execute 查 trim 后非空与无换行/NUL；resume 由 schema 查原始 `minLength: 1`，execute 按 trim 后长度 `1..80` 且原串无换行/NUL 检查；保存与重复比较用 trim 后字符串；建议控制在 20 字以内（推荐值，不是硬上限）；resume 必须根据本轮任务重新生成，不得沿用旧标题 |
+| `agent_type` | string | create | 无默认值；当前启用目录中的精确 agent 类型 |
+| `prompt` | string | create、resume | 无默认值；本轮完整、自包含的任务指令 |
+| `model` | string | create | 无默认值；精确的 `provider/modelId` |
+| `thinking` | string | create | 无默认值；只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，且为 Pi 运行时支持的单值思考强度 |
+| `resume` | string | resume | 无默认值；当前父会话可见 records 中存在、当前不在排队或运行中、且具有磁盘上已落盘持久子会话文件（`sessionFile`）的真实 `agent_id`；不要求上一轮 `status` 为 `completed` |
 
 `mode` 合法后，运行时按模式白名单复制到新任务数组，不修改原始输入。create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段；resume 只保留 `mode`、`label`、`resume`、`prompt`，不保留 `agent_type`、`model`、`thinking` 或未知字段。`running_mode` 不属于任何模式白名单，不能代替 `mode`。
 
@@ -355,7 +385,30 @@ resume 沿用创建时的 agent 定义快照、工具、模型和 thinking，但
 
 后来修改模型池配置文件不会改写旧快照（上述历史快照安全归一化除外），也不会单独阻止 resume。需要改变执行配置时，新建 agent 并传递必要的 handoff。
 
-模型不可用、agent 被禁用、配置损坏、超时或 provider 报错都会作为结构化失败返回。扩展不会自动重试、改派或替换模型，也不会自动升级任务难度。主 Agent 收到失败后先区分模型、上下文、工具、任务拆分、环境或权限原因；确有证据表明模型能力不足而决定手动升级任务定级时，按 `T0 -> T1 -> T2 -> T3` 逐级升级，且只有任务本身就是 `T3` 时首次任务定级才能直接定为 `T3`。
+模型不可用、agent 被禁用、配置损坏、超时或 provider 报错都会作为结构化失败返回。扩展不会自动重试、改派或替换模型，也不会自动升级任务难度。运行期错误的 `kind` 如下；恢复时以工具返回 `content` 中的具体消息为准：
+
+| `kind` | 含义与恢复方向 |
+| --- | --- |
+| `invalid_request` | 单项形状、字段或标签预检失败；同批其他合法项继续。批次数超过配置上限时整批拒绝 |
+| `configuration_error` | 配置未初始化或原子加载失败；修正磁盘配置并等待任务结束后 `/reload`，当前不启动子进程 |
+| `unknown_agent` | `agent_type` 不存在；从当前启用目录选择精确类型 |
+| `agent_disabled` | 类型存在但未启用；改选目录中的启用类型。用户需修改磁盘启用名单，并在所有任务结束后 `/reload`；错误消息不要求模型调用交互式 `/scoped-agents`，且会说明 `/reload` 会取消排队和运行中的任务 |
+| `nested_delegation` | 子 agent 尝试继续委派；把后续需求返回主 Agent |
+| `project_agent_denied` | 项目 agent 的信任或执行确认未满足；检查项目信任与确认结果 |
+| `unknown_resume` | ID 未知或当前父会话不可见；使用真实可见 ID，或携带自包含 handoff 完整 create |
+| `resume_busy` | agent 正在排队/运行，或同批重复 resume 同一 ID；等待结束后按依赖顺序重试 |
+| `resume_unavailable` | 持久会话缺失、快照损坏/缺失、快照安全归一化失败，或工作目录不一致/已失效；按具体原因恢复，需变更配置时完整 create 并携带 handoff |
+| `model_unavailable` | 模型不可用或不满足新建组合条件；create 从当前候选目录复制精确 `model`/`thinking`，resume 沿用原配置，失败多因运行时可用性或 scope 变化 |
+| `unsupported_thinking` | 原模型或目标 thinking 不受运行时支持；create 从候选目录选受支持组合，resume 必要时携带 handoff 新建 |
+| `spawn_failed` | 子进程启动失败；检查 provider、扩展白名单和运行环境 |
+| `provider_error` | provider 执行失败；按返回的错误证据排查，不自动换模型 |
+| `model_mismatch` | 返回模型与请求不一致；保留证据并排查 provider 或运行时 |
+| `timeout` | 超过任务超时；缩小任务或调整配置后重新委派 |
+| `output_limit` | 输出超过任务上限；拆分任务或要求结构化摘要 |
+| `aborted` | 任务被取消；确认取消原因后重新委派 |
+| `unknown_failure` | 未分类失败；依据完整失败证据报告，不猜测原因 |
+
+主 Agent 收到失败后先区分模型、上下文、工具、任务拆分、环境或权限原因；确有证据表明模型能力不足而决定手动升级任务定级时，按 `T0 -> T1 -> T2 -> T3` 逐级升级，且只有任务本身就是 `T3` 时首次任务定级才能直接定为 `T3`。
 
 ## 命令
 

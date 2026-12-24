@@ -34,6 +34,31 @@
 
 内置模型校准文件 `sharp-agents/calibrate/*.toml` 由独立的内置校准入口读取（主进程经 `package.json` `pi.extensions` 加载 `./src/calibrate-extension.ts`，子进程由 `src/process-executor.ts` 自动追加 `-e`），不经过 `config.toml` 或 `model_pool.toml` 的快照加载流程；它只向系统提示词写入或删除 `model_calibrate` section。
 
+### 2.1 系统 section、缓存与刷新边界
+
+主扩展每次 `before_agent_start` 按固定顺序写入四个命名 section，Pi 分别包装为 `<sharp_agents>`、`<sharp_agents_agents>`、`<sharp_agents_models>`、`<sharp_agents_runtime_models>`。四个键始终非空、不删除：
+
+| section 键 | 固定内容 |
+| --- | --- |
+| `sharp_agents` | 纯静态 routing 契约，不含动态 agent、模型目录、配置路径、初始化状态或错误文本 |
+| `sharp_agents_agents` | `## 当前启用的 Agent`，仅列当前 `scopedAgents` 允许的类型 |
+| `sharp_agents_models` | `## 当前可用模型（委派候选）`；配置失败时明确无候选，初始化提示只附在本 section 末尾 |
+| `sharp_agents_runtime_models` | `## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）`，完整运行时模型不受 scope 或模型池限制，不是委派候选 |
+
+动态字段在写入 XML section 前压平换行并转义 `|`、`&`、`<`、`>`，防止 description、tags、label 或错误文本伪造闭合标签。agent 按 `name` 码点排序；候选模型按完整 `provider/modelId`、固定 thinking 顺序（`off,minimal,low,medium,high,xhigh,max`）和 label 码点排序；运行时模型先按 provider、再按 id 码点排序。因此目录文本不依赖 TOML 键序、`getAvailable()` 返回顺序或 agent 插入顺序。
+
+扩展每次运行都写入四个 section 的当前完整期望值，Pi 按 transcript 中的 section 名 diff，只追加变化 section 的 patch。扩展不返回 `systemPrompt`、不设置 `forceSystemPrompt`、不改写 `sections.preamble`，也不用内存 `lastSent` 跳过赋值，以免 compaction、分支切换或恢复会话后提示词与模型实际状态不一致。原生支持 mid-conversation system 消息的模型只收到变化 patch；不支持的模型（如 Gemini、Bedrock Converse 折叠路径）会把 system 消息折叠回 leading prompt，仍可能缓存 miss。静态 section 在前、动态 section 在后只能尽量保持未变前缀并减少 patch，不能保证所有 provider 缓存命中。
+
+`skills` 继续使用 Pi 原生 `skills` section。扩展只对 `systemPromptOptions.skills` 做按 `skill.name`、再按 `skill.filePath` 码点排序的浅拷贝新数组，保留 `disableModelInvocation` 项交给 Pi 过滤，不写 `sections.skills`。新增或修改 skill 后按 Pi 规则 `/reload`；若未重新扫描，重启 Pi 并检查启动诊断与 `/skill:<name>`。
+
+磁盘与运行时刷新必须区分：
+
+- `model_pool.toml`、`model-tag.toml`、`config.toml`、自定义 agent Markdown 和 `scoped_agents` 都是会话快照。修改磁盘后先等待所有排队和运行中的任务结束，再手动 `/reload`；重载会取消这些任务。
+- live 的 `scopedModels`、`modelRegistry.getAvailable()`、当前主模型和 thinking 在下次 run 自动重新计算，并只 patch 发生变化的对应动态 section；这不会重新读取磁盘模型池或 agent 文件。
+- 模型池配置快照与工具执行时的模型/scope getter 使用同一当前状态，避免“目录已刷新但 execute 仍用旧快照”的不一致。
+- `Agent` 工具的 `description`、`parameters` 也随请求发送并占用 token。模型调用前依赖工具 `description`、schema 字段 `description` 和 `promptSnippet`，运行期纠错看返回 `content`；精简收益来自去重，不是把长文原样从 system 搬到工具声明。
+- `model_calibrate` 是独立 section，每次 run（含 resume）重读当前模型的校准文件，保存后下次运行生效、免 `/reload`。四个委派 section 的调整不改变该机制；用户校准片段继续生效，应避免写入与常驻契约冲突的冗余规则。
+
 辅助配置的变化不会自动改写模型池。修改 `config.toml` 的 `[model_pool]` 排除项后，需要重新调用 `/skill:sharp-write-model-pool` 全量重建模型池，并在所有任务结束后执行 `/reload`（`/reload` 会取消所有排队和运行中的任务）。仅修改 `model-tag.toml` 后只需执行 `/reload`，不需要为此重建模型池；运行时和配置助手都会读取新标签。
 
 ## 3. config.toml
@@ -306,7 +331,7 @@ tags = ["图片识别"]
 
 模型池统一通过 `/skill:sharp-write-model-pool` 全量重建，不把该流程当成增量追加。配置助手读取完整 Pi 运行时基础模型目录、用户级 `config.toml` 的 `[model_pool]` 排除配置、`model-tag.toml` 和现有模型池，严格校验并展示标签。目标组合按模型简写、thinking、单个模型组合等级三列提供（如 `step-5 high M2`），助手不猜测等级。完整组合列表通过全部校验后，配置助手生成不含 `tags` 的完整 TOML 草稿（每条只含 `model`、`thinking`、`level`、`label`、`modalities`），展示现有配置、完整目标、增删差异和完整草稿，随后将完整 TOML 直接覆盖写入 `model_pool.toml`，不再询问或等待二次确认。写后必须重新读取目标文件、使用 TOML 解析器解析并做完整语义比对；覆盖写入、重新读取、解析或比对失败时，不得报告成功或声称能够恢复，必须明确报告目标路径、失败阶段和需要用户手动处理的事项。任何校验失败都停止并让用户修正。用户只要求查看、讨论或生成草稿时不写入。现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty`、`level` 中的旧 L 值、已废弃内嵌能力字段或其他结构错误时，不再兼容忽略并会使运行时配置加载原子失败，需要先手动迁移为 `level` 并重新按组合定级（不自动换算），再重新执行配置流程。
 
-写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。仅修改 `model-tag.toml` 后同样只需 `/reload`；修改 `[model_pool]` 排除项后需重新全量重建模型池再 `/reload`。模型池只影响新建委派；resume 沿用原模型和 thinking，忽略模型池与主 Agent 回退，但仍重新检查运行时可用性、scope 和 thinking 支持。
+写后校验成功后，先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。仅修改 `model-tag.toml` 后同样只需 `/reload`；修改 `[model_pool]` 排除项后需重新全量重建模型池再 `/reload`。这些磁盘文件重新进入会话快照依赖 `/reload`；已加载模型池结合 live scope、`getAvailable()` 与主模型/thinking 计算的候选展示则每次 run 重新生成，且只 patch 变化的 `sharp_agents_models`。模型池只影响新建委派；resume 沿用原模型和 thinking，忽略模型池与主 Agent 回退，但仍重新检查运行时可用性、scope 和 thinking 支持。
 
 ## 8. scopedModels 与 scopedAgents
 
@@ -414,7 +439,7 @@ subagent = '''
 
 ### 热更新与容错
 
-- **免 `/reload`**：每次 Agent 运行前（`before_agent_start`）都会重新读取当前模型对应的校准文件。修改保存后下一次运行（含 resume）立即生效，无需 `/reload`；文件不存在或三键全为空/空白时会删除残留的 `model_calibrate` section。
+- **免 `/reload`**：每次 Agent 运行前（`before_agent_start`）都会重新读取当前模型对应的校准文件。修改保存后下一次运行（含 resume）立即生效，无需 `/reload`；文件不存在或三键全为空/空白时会删除残留的 `model_calibrate` section。该校准 section 独立于 `sharp_agents`、`sharp_agents_agents`、`sharp_agents_models`、`sharp_agents_runtime_models`，四个委派 section 的排序与刷新调整不改变校准机制，也不修改用户校准 TOML；用户片段继续生效，应避免与常驻契约冲突的冗余规则。
 - **错误容错**：出现 TOML 语法错误、未知顶层键、非 string 值（数字、布尔、数组、日期等）或根不是 table 时，扩展不会 throw 中断 Agent 运行，而是先删除 `model_calibrate` section、跳过本次校准，再通过 UI `ctx.ui.notify(..., "error")`（无 UI 时写 stderr）报告错误；相同错误消息连续出现只通知一次，文件修复后恢复正常注入。
 
 ### 旧版文件与配置工具

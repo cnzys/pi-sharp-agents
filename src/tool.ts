@@ -40,29 +40,33 @@ import type {
 
 const CreateTaskItem = Type.Object(
 	{
-		mode: Type.Literal("create"),
+		mode: Type.Literal("create", {
+			description: "Exact literal \"create\": case-sensitive, never trimmed or inferred from other fields, never running_mode. Create items accept only mode, label, agent_type, prompt, model, thinking",
+		}),
 		label: Type.String({
-			description: "Required concise task title in the user's language; not a model, thinking level, agent_type, or model-pool combination label",
+			description: "Required concise task title in the user's language; not a model, thinking level, agent_type, or model-pool combination label. Single-line (no newline or NUL), unique within this subagent_arr batch, trimmed length 1-80, and raw string also capped at maxLength 80",
 			minLength: 1,
 			maxLength: 80,
 		}),
-		agent_type: Type.String({ description: "Required exact enabled agent type. No implicit fallback." }),
-		prompt: Type.String({ description: "Required self-contained delegated task" }),
-		model: Type.String({ description: "Required exact provider/modelId from the injected catalog" }),
-		thinking: StringEnum(THINKING_LEVELS, { description: "Required explicit reasoning level" }),
+		agent_type: Type.String({ description: "Required exact enabled agent_type from the current ## 当前启用的 Agent directory. No implicit fallback and no invented types" }),
+		prompt: Type.String({ description: "Required self-contained delegated task with goal, scope, and acceptance criteria" }),
+		model: Type.String({ description: "Required exact provider/modelId copied from the current ## 当前可用模型（委派候选） directory" }),
+		thinking: StringEnum(THINKING_LEVELS, { description: "Required explicit single reasoning level supported by that exact provider/modelId combination in the current ## 当前可用模型（委派候选） directory" }),
 	},
 	{ additionalProperties: false },
 );
 
 const ResumeTaskItem = Type.Object(
 	{
-		mode: Type.Literal("resume"),
+		mode: Type.Literal("resume", {
+			description: "Exact literal \"resume\": case-sensitive, never trimmed or inferred from the resume field, never running_mode. Resume items accept only mode, label, resume, prompt",
+		}),
 		label: Type.String({
-			description: "Required for resume: a new concise title for this run, generated from the current task in the user's language; trimmed length must be 1-80 characters",
+			description: "Required for resume: a new concise title for this run, generated from the current task in the user's language; trimmed length must be 1-80 characters, single-line (no newline or NUL), and unique within this subagent_arr batch",
 			minLength: 1,
 		}),
-		resume: Type.String({ description: "Required existing agent ID visible in this parent branch" }),
-		prompt: Type.String({ description: "Required new instructions for this resume run; agent_type, model, and thinking are inherited from the existing agent" }),
+		resume: Type.String({ description: "Required real existing agent_id copied from an earlier visible run in this parent branch; never a placeholder or invented ID (if none exists, use mode=create)" }),
+		prompt: Type.String({ description: "Required new instructions for this resume run; agent_type, model, and thinking are inherited from the existing agent and must be omitted" }),
 	},
 	{ additionalProperties: false },
 );
@@ -74,7 +78,7 @@ export const AgentParams = Type.Object(
 		subagent_arr: Type.Array(TaskItem, {
 			minItems: 1,
 			maxItems: MAX_TASKS_PER_CALL,
-			description: "Required create and resume tasks sharing one ordered batch and the shared concurrency pool; combine all independent new and follow-up work in this single array",
+			description: "Required create and resume tasks sharing one ordered batch and the shared concurrency pool; combine all independent new and follow-up work in this single array. Only subagent_arr is accepted; schema failure rejects the whole call before execute",
 		}),
 	},
 	{ additionalProperties: false },
@@ -100,6 +104,13 @@ const RESUME_FIELDS = ["mode", "label", "resume", "prompt"] as const;
 const CREATE_SHAPE = "{ mode: create, label, agent_type, prompt, model, thinking }";
 const CREATE_SHAPE_HINT = `Use the complete create shape ${CREATE_SHAPE} and omit resume.`;
 const RESUME_OR_CREATE_HINT = `Resume with the real agent_id returned by an earlier visible run, or use mode=create with ${CREATE_SHAPE}; never invent an ID.`;
+const CREATE_MODEL_RECOVERY = "Copy an exact provider/modelId model and a supported thinking value from the current ## 当前可用模型（委派候选） catalog.";
+const RESUME_MODEL_RECOVERY = "Resume inherits the original model and thinking and cannot override them; this failure usually comes from runtime model availability or scoped models changes. Restore model availability/scope, or start a full mode=create with a self-contained handoff and an available model from the current catalog.";
+const RESUME_UNRECOVERABLE_HINT = "If this resume is not recoverable as-is and you need different model, configuration, working directory, or prompt snapshot settings, start a full mode=create with a self-contained handoff; never invent a resume ID.";
+
+function disabledAgentMessage(agentType: string): string {
+	return `agent_type ${agentType} is disabled in the current session. Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory instead. Only the user can change the enabled agent list in config.toml (scoped_agents.enabled); disk changes require /reload to take effect, and /reload cancels all active and queued tasks, so it must wait until all tasks finish.`;
+}
 
 /** Applies the selected task whitelist and removes empty or non-string allowed fields before Pi coercion. */
 export function prepareAgentArguments(args: unknown): AgentToolInput {
@@ -265,22 +276,23 @@ function resolveTaskModel(
 	const resolved = respectModelPool
 		? resolveModel(ctx, model, thinking, modelPoolEntries)
 		: resolveRuntimeModel(ctx, model);
+	const modelRecovery = respectModelPool ? CREATE_MODEL_RECOVERY : RESUME_MODEL_RECOVERY;
 	if (!resolved.entry) {
 		if (respectModelPool) {
 			const runtime = resolveRuntimeModel(ctx, model);
 			if (runtime.entry && !runtime.entry.thinkingLevels.includes(thinking)) {
 				return {
 					kind: "unsupported_thinking",
-					message: `${model} does not support thinking=${thinking}; Pi supports: ${runtime.entry.thinkingLevels.join(", ")}`,
+					message: `${model} does not support thinking=${thinking}; Pi supports: ${runtime.entry.thinkingLevels.join(", ")}. ${modelRecovery}`,
 				};
 			}
 		}
-		return { kind: "model_unavailable", message: resolved.error ?? `Model is not available: ${model}` };
+		return { kind: "model_unavailable", message: `${resolved.error ?? `Model is not available: ${model}`} ${modelRecovery}` };
 	}
 	if (!resolved.entry.thinkingLevels.includes(thinking)) {
 		return {
 			kind: "unsupported_thinking",
-			message: `${model} does not support thinking=${thinking}; Pi supports: ${resolved.entry.thinkingLevels.join(", ")}`,
+			message: `${model} does not support thinking=${thinking}; Pi supports: ${resolved.entry.thinkingLevels.join(", ")}. ${modelRecovery}`,
 		};
 	}
 	return { entry: resolved.entry };
@@ -324,12 +336,17 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		label: "Agent",
 		description:
 			"Use only the required subagent_arr array, including for one task. " +
-			"Every item requires mode=create or mode=resume. Create items require only mode, label, agent_type, prompt, model, and thinking; resume items require only mode, label, resume, and prompt and inherit the existing agent configuration. " +
-			"For create, omit resume and never invent an ID; for resume, use the real agent_id returned by an earlier visible run. " +
+			"Every item requires mode=create or mode=resume. mode must be the exact string \"create\" or \"resume\": matching is case-sensitive and untrimmed, mode is never inferred from the presence of a resume field, and running_mode is forbidden. " +
+			"Create items require only mode, label, agent_type, prompt, model, and thinking; resume items require only mode, label, resume, and prompt and inherit the existing agent configuration. " +
+			"Do not pass cross-mode fields (never resume on create; never agent_type, model, or thinking on resume). For items with an exact legal mode, prepareArguments runs before schema validation and keeps only the mode whitelist: cross-mode and unknown extra fields inside such an item are dropped and do not themselves cause schema failure, whereas non-string or exact empty-string (\"\") values are also dropped so a required field left missing still fails schema validation. Items without an exact legal mode skip that cleaning, so leftover extra fields on them can fail schema; extra fields beside subagent_arr (at the root object) are never removed by cleaning and always fail schema. " +
+			"For create, omit resume and never invent an ID; for resume, use the real agent_id returned by an earlier visible run. Never use placeholder IDs such as \"none\" or \"create\"; when no real agent_id exists, do a full create. " +
 			"\nMinimal create: {\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"prompt\":\"只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\"}]}\n" +
 			"Minimal resume: {\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<从上一次已持久化的运行结果中复制的真实 agent_id>\",\"prompt\":\"根据最新类型错误继续修复登录接口。\"}]}\n" +
 			"Every new task and resume run requires a concise task-specific label in the user's language; labels are titles, not model-pool combination identifiers. " +
 			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
+			"Labels must be unique within one subagent_arr and single-line without newline (\\n, \\r) or NUL, with trimmed length 1-80; create labels also have a raw string schema maxLength of 80, while resume labels are bounded at runtime after trim. " +
+			"For create, model must be the exact provider/modelId from the current ## 当前可用模型（委派候选） directory and thinking must be one single level supported by that combination. Resume inherits agent_type, model, and thinking; supply only mode, label, resume, and a new prompt. " +
+			"Error stages: (1) schema validation rejects the entire call before execute runs (native Validation failed for tool \"Agent\") on missing required fields (including required values dropped as non-string or \"\"), invalid mode (whose uncleaned items may also retain extra fields), extra fields beside subagent_arr at the root, over-80 raw create labels, or non-enum thinking — fix and resend the batch; (2) execute preflight failures such as invalid_request, unknown_agent, agent_disabled, unknown_resume, model_unavailable, or unsupported_thinking normally fail only the affected items and other valid items still run, except batch size above the configured max_tasks_per_call (never above 8), which rejects the whole batch. Follow the recovery instructions in each returned error message in content first. " +
 			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
 		promptSnippet: "Agent accepts only subagent_arr: create={mode:create,label,agent_type,prompt,model,thinking}; resume={mode:resume,label,resume,prompt} with a real agent_id, never an invented ID",
 		parameters: AgentParams,
@@ -418,12 +435,16 @@ async function executeBatch(
 		if (!isResumeTask(task)) {
 			const definition = registry.agents.get(task.agent_type);
 			if (!definition) {
-				const available = [...registry.agents.keys()].filter((name) => isEnabled(config, name)).join(", ") || "none";
-				fail(index, "unknown_agent", `Unknown agent_type: ${task.agent_type}. Available: ${available}`);
+				const available = [...registry.agents.keys()].filter((name) => isEnabled(config, name)).sort().join(", ") || "none";
+				fail(
+					index,
+					"unknown_agent",
+					`Unknown agent_type: ${task.agent_type}. Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory; do not invent agent types. Available: ${available}`,
+				);
 				continue;
 			}
 			if (!isEnabled(config, task.agent_type)) {
-				fail(index, "agent_disabled", `agent_type ${task.agent_type} is disabled. Use /scoped-agents and then /reload.`);
+				fail(index, "agent_disabled", disabledAgentMessage(task.agent_type));
 				continue;
 			}
 			const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getModelPoolEntries());
@@ -451,27 +472,28 @@ async function executeBatch(
 			continue;
 		}
 		if (existing.runs.length === 0 || !existing.sessionFile || !fs.existsSync(existing.sessionFile)) {
-			fail(index, "resume_unavailable", "The persisted child session is missing");
+			fail(index, "resume_unavailable", `The persisted child session is missing. ${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		try {
 			if (!fs.statSync(existing.snapshotPath).isFile()) throw new Error("not a file");
 			if (fs.readFileSync(existing.snapshotPath, "utf8") !== existing.agentSnapshot.systemPrompt) {
-				fail(index, "resume_unavailable", "The immutable prompt snapshot changed or is corrupt");
+				fail(index, "resume_unavailable", `The immutable prompt snapshot changed or is corrupt. ${RESUME_UNRECOVERABLE_HINT}`);
 				continue;
 			}
 		} catch {
-			fail(index, "resume_unavailable", "The immutable prompt snapshot is missing");
+			fail(index, "resume_unavailable", `The immutable prompt snapshot is missing. ${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		try {
 			runtime.records.sessions.ensureSubagentRestrictions(existing);
 		} catch (error) {
-			fail(index, "resume_unavailable", error instanceof Error ? error.message : String(error));
+			const reason = error instanceof Error ? error.message : String(error);
+			fail(index, "resume_unavailable", `${reason} ${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		if (!isEnabled(config, existing.agentType)) {
-			fail(index, "agent_disabled", `agent_type ${existing.agentType} is disabled. Use /scoped-agents and then /reload.`);
+			fail(index, "agent_disabled", disabledAgentMessage(existing.agentType));
 			continue;
 		}
 		const resolved = resolveTaskModel(
@@ -486,13 +508,13 @@ async function executeBatch(
 			continue;
 		}
 		if (path.resolve(existing.cwd) !== path.resolve(ctx.cwd)) {
-			fail(index, "resume_unavailable", `Working directory differs from the original run: ${existing.cwd}`);
+			fail(index, "resume_unavailable", `Working directory differs from the original run: ${existing.cwd}. ${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		try {
 			if (!fs.statSync(existing.cwd).isDirectory()) throw new Error("not a directory");
 		} catch {
-			fail(index, "resume_unavailable", `Working directory is no longer valid: ${existing.cwd}`);
+			fail(index, "resume_unavailable", `Working directory is no longer valid: ${existing.cwd}. ${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		if (existing.projectTrusted && !ctx.isProjectTrusted()) {
