@@ -70,7 +70,7 @@ cwd = "."
 
 状态在会话启动时发布，此后每 1000 ms 刷新一次；`run_service` 工具执行结束后也会立即刷新。subagent 发起的服务操作通过同一 runtime 更新服务状态，最多在 1 秒后反映到状态和 overlay。会话关闭时清除状态项和 overlay。
 
-安装 `pi-statusline` 时，`run-services` 显示在主状态行的 Git 统计之后、`rewind` 之前。未安装时，状态项仍由原生 Pi TUI 底部显示。这里使用标准 extension status，不引入基于文件或环境变量的 provider 协议；subagent 与主会话之间仍使用现有本地 HTTP runtime 转发请求。
+安装 `pi-statusline` 时，`run-services` 显示在主状态行的 `rewind` 之后。未安装时，状态项仍由原生 Pi TUI 底部显示。这里使用标准 extension status，不引入基于文件或环境变量的 provider 协议；subagent 与主会话之间仍使用现有本地 HTTP runtime 转发请求。
 
 ### overlay 列表与详情
 

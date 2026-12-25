@@ -242,7 +242,7 @@ extensions = [
 
 在交互式 TUI 中执行 `/serv` 打开服务 overlay。列表展示服务名、状态、PID、端口和时长，选中服务详情展示任务 ID 与 stdout/stderr 日志路径；窄屏会按宽度隐藏部分列或详情。使用 `↑↓` 选择、`r` 刷新、`l` 查看日志、`s` 停止、`q`/`Esc` 关闭；日志视图中 `Esc` 返回列表。overlay 和状态每秒刷新一次，subagent 的服务操作最多在 1 秒后反映。
 
-原生 Pi TUI 底部通过标准 extension status 显示 `N serv`，`N` 只统计 `running` 服务，包括 `0 serv`。安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 Git 统计之后、`rewind` 之前；未安装时仍显示在原生 Pi TUI。该显示不引入基于文件或环境变量的 provider 协议。
+原生 Pi TUI 底部通过标准 extension status 显示 `N serv`，`N` 只统计 `running` 服务，包括 `0 serv`。安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 `rewind` 之后；未安装时仍显示在原生 Pi TUI。该显示不引入基于文件或环境变量的 provider 协议。
 
 服务归主会话，subagent 完成、失败、超时或中止不影响服务。`quit`、`new`、`resume`、`fork`、`reload` 会自动 `stopAll`；其默认等待预算为 3000 ms，外层 `session_shutdown` 总预算为 4000 ms，两者并行而非累加。运行态位于 `.tmp/run-services/<sessionId>/<service>/<taskId>/`；`meta.json` 保存完整 `command` 数组、POSIX `processGroupId` 和可选 `error`，环境变量只保存 `envKeys`。工具失败时模型可见文本包含 `code` 和 `message`，`logs` 失败不会显示 `(no output)`。Pi 崩溃或强杀不保证自动清理，必须核对 `meta.json` 与实际命令行后再手工终止。完整参数、错误码、清理边界及 Windows `taskkill`/POSIX `kill` 恢复步骤见 `references/run-services.md`。
 

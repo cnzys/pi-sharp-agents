@@ -106,7 +106,7 @@ pi -e ./src/index.ts -e ./src/calibrate-extension.ts
 
 在交互式 TUI 中执行 `/serv` 打开 overlay。列表展示服务名、状态、PID、端口和时长，选中服务的详情展示任务 ID 与 stdout/stderr 日志路径；窄屏会按宽度隐藏部分列或详情。使用 `↑↓` 选择、`r` 刷新、`l` 查看日志、`s` 停止、`q`/`Esc` 关闭；日志视图中 `Esc` 返回列表。overlay 每秒刷新一次，subagent 发起的服务操作最多在 1 秒后反映到状态和列表。
 
-原生 Pi TUI 底部通过标准 extension status 显示 `N serv`，`N` 只统计状态为 `running` 的服务，包括 `0 serv`。安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 Git 统计之后、`rewind` 之前；未安装时仍显示在原生 Pi TUI。该显示不引入基于文件或环境变量的 provider 协议，subagent 服务请求仍通过现有本地 HTTP runtime 转发。
+原生 Pi TUI 底部通过标准 extension status 显示 `N serv`，`N` 只统计状态为 `running` 的服务，包括 `0 serv`。安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 `rewind` 之后；未安装时仍显示在原生 Pi TUI。该显示不引入基于文件或环境变量的 provider 协议，subagent 服务请求仍通过现有本地 HTTP runtime 转发。
 
 仅受信任项目可以启动服务，`cwd` 经 realpath 校验，必须留在项目根目录内。运行态位于 `.tmp/run-services/<sessionId>/<service>/<taskId>/`；`meta.json` 持久化完整 `command` 数组、POSIX `processGroupId` 和可选 `error`，环境变量仍只保存 `envKeys`。`quit`、`new`、`resume`、`fork`、`reload` 会自动 `stopAll`，工具不自动重启服务。`stopAll` 默认等待 3000 ms，外层 `session_shutdown` 总预算为 4000 ms，两者并行而非累加。Pi 崩溃或强杀不保证自动清理，需按使用说明核对 `meta.json` 与实际命令行后手工恢复。
 
@@ -127,7 +127,7 @@ pi -e ./src/index.ts -e ./src/calibrate-extension.ts
   - 仓库外的用户级 `settings.json` 可通过 `tidy.alwaysShowTools` 包含 `edit`、`write`、`Agent`，在折叠工具组时保留 Agent 工具框。这是用户手动配置，不随 npm 包分发，也不是本项目自动安装或写入的默认配置。
 - **npm:pi-statusline**
   - `src/index.ts` 通过标准 `ctx.ui.setStatus()` 发布 `run-services` 状态项，`src/run-service-ui.ts` 的 overlay 不依赖该扩展。
-  - 安装 `pi-statusline` 时，`run-services` 显示在主状态行的 Git 统计之后、`rewind` 之前；未安装时，`N serv` 仍由原生 Pi TUI 底部显示。
+  - 安装 `pi-statusline` 时，`run-services` 显示在主状态行的 `rewind` 之后；未安装时，`N serv` 仍由原生 Pi TUI 底部显示。
 
 ## 代码检查点与 pi-rewind
 

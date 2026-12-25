@@ -81,7 +81,7 @@ overlay 列表和选中服务详情展示以下信息：
 
 日志视图显示选中服务日志的尾部，并标记输出是否因行数或字节上限而截断；它每秒重新读取尾部，不是实时日志流。
 
-安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 Git 统计之后、`rewind` 之前。未安装 `pi-statusline` 时，`N serv` 仍显示在原生 Pi TUI 底部。该显示使用标准 extension status，不引入基于文件或环境变量的 provider 协议；subagent 请求仍通过现有本地 HTTP runtime 转发。
+安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 `rewind` 之后。未安装 `pi-statusline` 时，`N serv` 仍显示在原生 Pi TUI 底部。该显示使用标准 extension status，不引入基于文件或环境变量的 provider 协议；subagent 请求仍通过现有本地 HTTP runtime 转发。
 
 ## 启动与检查示例
 
