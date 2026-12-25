@@ -13,7 +13,7 @@ disable-model-invocation: false
 /skill:sharp-help 如何配置项目级模型池？
 ```
 
-回答配置路径、字段、合并规则、scope 或自定义 agent 文件的问题前，先阅读 `references/configuration.md`。回答内置 agent 默认职责、默认工具或随包 skill 的问题前，先阅读 `references/agents-and-skills.md`。回答 `run_service` 的定位、参数、服务生命周期、日志或崩溃恢复问题前，先阅读 `references/run-services.md`。问题同时涉及多类内容时，阅读对应的多份文件。
+回答配置路径、字段、合并规则、scope 或自定义 agent 文件的问题前，先阅读 `references/configuration.md`。回答内置 agent 默认职责、默认工具或随包 skill 的问题前，先阅读 `references/agents-and-skills.md`。回答 `run_service` 的定位、参数、服务生命周期、日志、TUI 状态、`/serv` overlay 或崩溃恢复问题前，先阅读 `references/run-services.md`。问题同时涉及多类内容时，阅读对应的多份文件。
 
 ## 委派由谁决策、由谁执行
 
@@ -240,6 +240,10 @@ extensions = [
 
 `status` 查询状态，`logs` 只读日志尾部（不实时、不持续推送 TUI），`stop` 请求停止，`list` 列出当前会话服务。同名活动服务的 launch spec 相同则幂等返回，不同则返回 `service_conflict`，不会自动替换或重启。
 
+在交互式 TUI 中执行 `/serv` 打开服务 overlay。列表展示服务名、状态、PID、端口和时长，选中服务详情展示任务 ID 与 stdout/stderr 日志路径；窄屏会按宽度隐藏部分列或详情。使用 `↑↓` 选择、`r` 刷新、`l` 查看日志、`s` 停止、`q`/`Esc` 关闭；日志视图中 `Esc` 返回列表。overlay 和状态每秒刷新一次，subagent 的服务操作最多在 1 秒后反映。
+
+原生 Pi TUI 底部通过标准 extension status 显示 `N serv`，`N` 只统计 `running` 服务，包括 `0 serv`。安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 Git 统计之后、`rewind` 之前；未安装时仍显示在原生 Pi TUI。该显示不引入基于文件或环境变量的 provider 协议。
+
 服务归主会话，subagent 完成、失败、超时或中止不影响服务。`quit`、`new`、`resume`、`fork`、`reload` 会自动 `stopAll`；其默认等待预算为 3000 ms，外层 `session_shutdown` 总预算为 4000 ms，两者并行而非累加。运行态位于 `.tmp/run-services/<sessionId>/<service>/<taskId>/`；`meta.json` 保存完整 `command` 数组、POSIX `processGroupId` 和可选 `error`，环境变量只保存 `envKeys`。工具失败时模型可见文本包含 `code` 和 `message`，`logs` 失败不会显示 `(no output)`。Pi 崩溃或强杀不保证自动清理，必须核对 `meta.json` 与实际命令行后再手工终止。完整参数、错误码、清理边界及 Windows `taskkill`/POSIX `kill` 恢复步骤见 `references/run-services.md`。
 
 ## 命令与配置入口
@@ -247,6 +251,7 @@ extensions = [
 | 命令 | 用途 |
 | --- | --- |
 | `/agents` | 在对话中添加一次性诊断，显示配置路径、agent 来源与启停状态、模型候选、scope、子进程扩展白名单、运行数量、持久 agent ID 和子会话位置；不是常驻面板 |
+| `/serv` | 在交互式 TUI 中打开服务 overlay，查看状态、PID、端口、时长和日志路径，并刷新、查看日志或停止服务；原生底部同时显示 `N serv` |
 | `/scoped-agents` | 在交互式 TUI 中编辑用户级 `scoped_agents.enabled`；单独保存只写磁盘，不取消任务，执行 `/reload` 后新名单才影响当前会话的新建与 resume |
 | `/scoped-models` | Pi 内置命令，交互调整当前模型 scope；扩展在生成候选和执行校验时使用该 scope |
 | `/reload` | 重新加载扩展、运行配置、模型池、标签文件 `model-tag.toml` 和子进程扩展白名单；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |

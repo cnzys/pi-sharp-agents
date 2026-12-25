@@ -15,11 +15,12 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 在 `Agent` 工具行中显示状态、模型与推理强度、执行时间、输出速度、缓存比例和上下文占用；展开视图保留 prompt、工具活动、输出和诊断。
 - 内置按模型提示词校准（模型校准），默认在主 Agent 和子 Agent 同时生效，无需单独安装校准包或配置白名单；通过 `<agentDir>/sharp-agents/calibrate/*.toml` 的 `common`、`main`、`subagent` 三键分别注入共有、仅主 Agent、仅子 Agent 的提示词片段。
 - 提供 `run_service` 服务运行工具，在受信任项目中启动、查询、读取尾部和停止开发测试服务；主 Agent 与全部 subagent 共用主会话的服务管理器，服务不随 subagent 结束而清理。
+- 提供 `/serv` 交互式服务 overlay，并在原生 Pi TUI 底部通过标准 extension status 显示 `N serv`；`N` 只统计 `running` 服务，没有运行中服务时显示 `0 serv`。
 - 提供 `/scoped-agents` 和 `/agents` 命令，并包含 `sharp-log-exploration` 日志探索 skill、`sharp-write-model-pool` 模型池配置 skill、`sharp-write-model-calibrate` 模型校准配置 skill，以及 `sharp-help` 当前扩展使用帮助 skill。
 - 子进程默认禁用第三方和自动发现的扩展，Pi 1.10.0 的四个内置扩展与内置模型校准入口始终自动加载；可通过用户级 `[subagent].extensions` 白名单按需补充本地路径或包源。新建和 resume 都使用当前白名单，修改后执行 `/reload` 才会影响后续任务。
 - 自定义 provider、`pi-rewind` 等第三方扩展不会默认继承（内置模型校准除外，它默认在主、子进程加载）；模型、provider 或工具依赖扩展时，必须显式加入白名单。
 
-本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或底部运行时面板。
+本扩展不提供后台委派、运行中 steer、直接聊天、`SubagentWorkflow`、worktree 隔离或常驻底部运行时面板。服务 UI 使用按需打开的 `/serv` overlay，底部仅显示 `N serv` 状态。
 
 ## 默认委派工作流
 
@@ -101,7 +102,11 @@ pi -e ./src/index.ts -e ./src/calibrate-extension.ts
 }
 ```
 
-使用 `status` 查询、`logs` 读取日志尾部、`stop` 停止、`list` 列出当前会话服务。同一活动服务的 launch spec 相同则幂等返回，不同则返回 `service_conflict`，不会自动替换。日志只读尾部，不提供实时流或持续 TUI 推送。
+使用 `status` 查询、`logs` 读取日志尾部、`stop` 停止、`list` 列出当前会话服务。同一活动服务的 launch spec 相同则幂等返回，不同则返回 `service_conflict`，不会自动替换。工具的 `logs` 只读尾部，不提供实时流；`/serv` 日志视图每秒重新读取尾部，也不是实时流或持续推送。
+
+在交互式 TUI 中执行 `/serv` 打开 overlay。列表展示服务名、状态、PID、端口和时长，选中服务的详情展示任务 ID 与 stdout/stderr 日志路径；窄屏会按宽度隐藏部分列或详情。使用 `↑↓` 选择、`r` 刷新、`l` 查看日志、`s` 停止、`q`/`Esc` 关闭；日志视图中 `Esc` 返回列表。overlay 每秒刷新一次，subagent 发起的服务操作最多在 1 秒后反映到状态和列表。
+
+原生 Pi TUI 底部通过标准 extension status 显示 `N serv`，`N` 只统计状态为 `running` 的服务，包括 `0 serv`。安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 Git 统计之后、`rewind` 之前；未安装时仍显示在原生 Pi TUI。该显示不引入基于文件或环境变量的 provider 协议，subagent 服务请求仍通过现有本地 HTTP runtime 转发。
 
 仅受信任项目可以启动服务，`cwd` 经 realpath 校验，必须留在项目根目录内。运行态位于 `.tmp/run-services/<sessionId>/<service>/<taskId>/`；`meta.json` 持久化完整 `command` 数组、POSIX `processGroupId` 和可选 `error`，环境变量仍只保存 `envKeys`。`quit`、`new`、`resume`、`fork`、`reload` 会自动 `stopAll`，工具不自动重启服务。`stopAll` 默认等待 3000 ms，外层 `session_shutdown` 总预算为 4000 ms，两者并行而非累加。Pi 崩溃或强杀不保证自动清理，需按使用说明核对 `meta.json` 与实际命令行后手工恢复。
 
@@ -111,7 +116,7 @@ pi -e ./src/index.ts -e ./src/calibrate-extension.ts
 
 ## 已适配扩展
 
-以下是本扩展与可选第三方扩展的适配情况，二者均不是随包依赖。
+以下是本扩展与可选第三方扩展的适配情况，以下扩展均不是随包依赖。
 
 - **npm:pi-rewind（本机验证版本 0.5.1）**
   - `src/constants.ts` 定义 `PI_REWIND_DISABLED`；`src/process-executor.ts` 为子进程注入 `PI_REWIND_DISABLED=1`，并在 `--no-extensions` 之后用 `-e` 显式加载内置扩展及白名单扩展。
@@ -120,6 +125,9 @@ pi -e ./src/index.ts -e ./src/calibrate-extension.ts
   - 仓库没有专用集成代码或依赖，适配主要依赖标准 Pi 工具渲染协议：`src/tool.ts` 通过 `renderCall`/`renderResult` 接入 `src/renderer.ts`。
   - `src/renderer.ts` 输出单行摘要和树形任务列表，保留模型 ID 内部斜杠，并使用每 80ms 推进一次、结束后清理的 braille spinner；`test/renderer.test.ts` 覆盖摘要格式、窄屏截断、spinner 推进与清理。
   - 仓库外的用户级 `settings.json` 可通过 `tidy.alwaysShowTools` 包含 `edit`、`write`、`Agent`，在折叠工具组时保留 Agent 工具框。这是用户手动配置，不随 npm 包分发，也不是本项目自动安装或写入的默认配置。
+- **npm:pi-statusline**
+  - `src/index.ts` 通过标准 `ctx.ui.setStatus()` 发布 `run-services` 状态项，`src/run-service-ui.ts` 的 overlay 不依赖该扩展。
+  - 安装 `pi-statusline` 时，`run-services` 显示在主状态行的 Git 统计之后、`rewind` 之前；未安装时，`N serv` 仍由原生 Pi TUI 底部显示。
 
 ## 代码检查点与 pi-rewind
 

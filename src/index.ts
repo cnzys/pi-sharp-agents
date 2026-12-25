@@ -4,6 +4,7 @@ import { compareCodePoints } from "./catalog.ts";
 import { getConfigPaths, loadConfiguration } from "./config.ts";
 import {
 	RUN_SERVICE_ENDPOINT_ENV,
+	RUN_SERVICE_STATUS_KEY,
 	RUN_SERVICE_TOOL_NAME,
 	RUN_SERVICE_TOKEN_ENV,
 	SUBAGENT_ENV,
@@ -13,6 +14,7 @@ import { ExecutionManager } from "./execution-manager.ts";
 import { PiProcessExecutor } from "./process-executor.ts";
 import { RecordStore } from "./record-store.ts";
 import { RunServiceRuntime } from "./run-service-runtime.ts";
+import { ServicesOverlayComponent, RUN_SERVICE_UI_REFRESH_MS } from "./run-service-ui.ts";
 import {
 	formatRunServiceResult,
 	parseRunServiceArguments,
@@ -72,7 +74,54 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	let records: RecordStore | undefined;
 	let manager: ExecutionManager | undefined;
 	let runServiceRuntime: RunServiceRuntime | undefined;
+	let runServicePollTimer: ReturnType<typeof setInterval> | undefined;
+	let publishedRunServiceStatus: string | undefined;
+	const activeServiceOverlays = new Set<ServicesOverlayComponent>();
 	let toolRegistered = false;
+
+	const publishRunServiceStatus = (ctx: ExtensionContext, text: string): void => {
+		if (publishedRunServiceStatus === text) return;
+		ctx.ui?.setStatus?.(RUN_SERVICE_STATUS_KEY, text);
+		publishedRunServiceStatus = text;
+	};
+
+	const refreshRunServiceStatus = async (ctx: ExtensionContext): Promise<void> => {
+		const runtime = runServiceRuntime;
+		let running = 0;
+		if (runtime) {
+			try {
+				const result = await runtime.execute({ action: "list" });
+				if (result.action === "list" && "services" in result) {
+					running = result.services.filter((service) => service.status === "running").length;
+				}
+			} catch {
+				// A transient runtime failure must not break tool execution or session startup.
+			}
+		}
+		if (runtime !== runServiceRuntime) return;
+		publishRunServiceStatus(ctx, `${running} serv`);
+	};
+
+	const stopRunServiceUi = (ctx: ExtensionContext): void => {
+		if (runServicePollTimer) {
+			clearInterval(runServicePollTimer);
+			runServicePollTimer = undefined;
+		}
+		for (const overlay of activeServiceOverlays) overlay.close();
+		activeServiceOverlays.clear();
+		if (publishedRunServiceStatus !== undefined) {
+			ctx.ui?.setStatus?.(RUN_SERVICE_STATUS_KEY, undefined);
+			publishedRunServiceStatus = undefined;
+		}
+	};
+
+	const startRunServicePolling = (ctx: ExtensionContext, runtime: RunServiceRuntime): void => {
+		if (ctx.mode !== "tui" || runServicePollTimer) return;
+		runServicePollTimer = setInterval(() => {
+			if (runServiceRuntime === runtime) void refreshRunServiceStatus(ctx);
+		}, RUN_SERVICE_UI_REFRESH_MS);
+		runServicePollTimer.unref?.();
+	};
 
 	const initialize = (ctx: ExtensionContext) => {
 		const loaded = loadConfiguration(ctx.cwd, { projectTrusted: ctx.isProjectTrusted() });
@@ -116,6 +165,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
+		stopRunServiceUi(ctx);
 		initialize(ctx);
 
 		const previousRuntime = runServiceRuntime;
@@ -129,29 +179,32 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		}
 
 		const sessionId = ctx.sessionManager.getSessionId?.();
+		let started = false;
 		// A runtime cannot isolate service state without a stable session identity.
 		if (sessionId === undefined) {
 			clearRunServiceEnvironment();
-			return;
-		}
-
-		const runtime = new RunServiceRuntime({
-			projectRoot: ctx.cwd,
-			trustedProject: ctx.isProjectTrusted(),
-			sessionId,
-		});
-		runServiceRuntime = runtime;
-		try {
-			const info = await runtime.start();
-			process.env[RUN_SERVICE_ENDPOINT_ENV] = info.endpoint;
-			process.env[RUN_SERVICE_TOKEN_ENV] = info.token;
-		} catch (error) {
-			runServiceRuntime = undefined;
-			clearRunServiceEnvironment();
-			if (ctx.hasUI) {
-				ctx.ui.notify(`Failed to start run_service: ${error instanceof Error ? error.message : String(error)}`, "error");
+		} else {
+			const runtime = new RunServiceRuntime({
+				projectRoot: ctx.cwd,
+				trustedProject: ctx.isProjectTrusted(),
+				sessionId,
+			});
+			runServiceRuntime = runtime;
+			try {
+				const info = await runtime.start();
+				process.env[RUN_SERVICE_ENDPOINT_ENV] = info.endpoint;
+				process.env[RUN_SERVICE_TOKEN_ENV] = info.token;
+				started = true;
+			} catch (error) {
+				runServiceRuntime = undefined;
+				clearRunServiceEnvironment();
+				if (ctx.hasUI) {
+					ctx.ui.notify(`Failed to start run_service: ${error instanceof Error ? error.message : String(error)}`, "error");
+				}
 			}
 		}
+		await refreshRunServiceStatus(ctx);
+		if (started && runServiceRuntime) startRunServicePolling(ctx, runServiceRuntime);
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -171,7 +224,8 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		}
 	});
 
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", async (_event, ctx) => {
+		stopRunServiceUi(ctx);
 		const runtime = runServiceRuntime;
 		const activeManager = manager;
 		const operations = [
@@ -181,6 +235,41 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		runServiceRuntime = undefined;
 		clearRunServiceEnvironment();
 		await settleShutdownOperations(operations);
+	});
+
+	pi.registerCommand("serv", {
+		description: "Inspect and manage run services in an interactive overlay",
+		handler: async (_args, ctx) => {
+			if (ctx.mode !== "tui" || !ctx.hasUI || typeof ctx.ui.custom !== "function") {
+				ctx.ui.notify("Run service browser requires the interactive TUI.", "warning");
+				return;
+			}
+			const runtime = runServiceRuntime;
+			if (!runtime) {
+				ctx.ui.notify("Run service runtime is not initialized.", "warning");
+				return;
+			}
+			let component: ServicesOverlayComponent | undefined;
+			try {
+				await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
+					component = new ServicesOverlayComponent({
+						tui,
+						theme,
+						keybindings,
+						runtime,
+						onClose: () => done(),
+					});
+					activeServiceOverlays.add(component);
+					return component;
+				}, {
+					overlay: true,
+					overlayOptions: { anchor: "center", width: "90%", minWidth: 36, maxHeight: 26, margin: 2 },
+					blocked: { kind: "question", message: "Run services" },
+				});
+			} finally {
+				if (component) activeServiceOverlays.delete(component);
+			}
+		},
 	});
 
 	pi.registerCommand("scoped-agents", {
@@ -214,14 +303,18 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 			"Use run_service for long-running development or test services that must stay alive across tool calls; use bash for short-lived commands.",
 		],
 		parameters: RunServiceParams,
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const input = parseRunServiceArguments(params);
 			if (!runServiceRuntime) throw new Error("run_service is unavailable because its session runtime is not initialized");
-			const result = await runServiceRuntime.execute(input);
-			return {
-				content: [{ type: "text", text: formatRunServiceResult(result) }],
-				details: result,
-			};
+			try {
+				const result = await runServiceRuntime.execute(input);
+				return {
+					content: [{ type: "text" as const, text: formatRunServiceResult(result) }],
+					details: result,
+				};
+			} finally {
+				if (ctx) await refreshRunServiceStatus(ctx);
+			}
 		},
 	}));
 }

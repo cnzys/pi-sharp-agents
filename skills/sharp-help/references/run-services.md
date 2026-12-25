@@ -60,6 +60,38 @@ cwd = "."
 - `stop` 只接受 `action` 和 `service`。
 - `list` 只接受 `action`。
 
+## TUI 状态与 /serv overlay
+
+在交互式 TUI 中执行 `/serv` 打开服务 overlay。命令要求当前模式为 `tui`、存在可用 UI，且 `ctx.ui.custom` 可用；条件不满足或 runtime 未初始化时，命令显示警告并返回。overlay 只适用于主会话，subagent 继续通过 `run_service` 操作同一批服务。
+
+### 底部状态
+
+原生 Pi TUI 底部通过标准 `ctx.ui.setStatus()` 显示 `N serv`，状态键为 `run-services`。`N` 只统计状态精确等于 `running` 的服务；`starting`、`stopping`、`stopped` 和 `failed` 都不计入，没有运行中服务时显示 `0 serv`。
+
+状态在会话启动时发布，此后每 1000 ms 刷新一次；`run_service` 工具执行结束后也会立即刷新。subagent 发起的服务操作通过同一 runtime 更新服务状态，最多在 1 秒后反映到状态和 overlay。会话关闭时清除状态项和 overlay。
+
+安装 `pi-statusline` 时，`run-services` 显示在主状态行的 Git 统计之后、`rewind` 之前。未安装时，状态项仍由原生 Pi TUI 底部显示。这里使用标准 extension status，不引入基于文件或环境变量的 provider 协议；subagent 与主会话之间仍使用现有本地 HTTP runtime 转发请求。
+
+### overlay 列表与详情
+
+overlay 打开时读取服务列表，并每 1000 ms 刷新一次。列表展示服务名和状态；内容区足够宽时，还展示 PID、端口、时长和任务 ID。选中服务的详情展示时长、任务 ID、`stdoutPath` 和 `stderrPath`。PID 或端口缺失时显示 `-`。
+
+各列和详情按内容区宽度逐步显示：PID 列至少需要 40 字符内容宽度，端口列至少需要 58 字符，时长列至少需要 82 字符，任务 ID 列至少需要 108 字符；详情中的时长、任务 ID 和日志路径分别至少需要 48、72 和 100 字符内容宽度。窄屏隐藏部分信息，但不会改变服务数据或状态统计。
+
+| 按键 | 列表视图 | 日志视图 |
+| --- | --- | --- |
+| `↑↓` | 循环选择服务 | 逐行滚动日志 |
+| `PgUp`/`PgDn` | 不处理 | 按 12 行视口翻页 |
+| `r` | 立即刷新 | 立即刷新 |
+| `l` | 打开选中服务的日志视图 | 不处理 |
+| `s` | 请求停止选中服务 | 不处理 |
+| `q` | 关闭 overlay | 关闭 overlay |
+| `Esc` | 关闭 overlay | 返回列表 |
+
+### 日志视图
+
+日志视图显示当前选中服务日志的尾部，默认使用 `tail_lines: 200` 和 `tail_bytes: 51200`，并标记是否因上限而截断。视图每 1000 ms 重新读取尾部，支持滚动；它不是实时日志流。按 `Esc` 返回列表，按 `q` 关闭 overlay。
+
 ## 最小调用示例
 
 先读取 `.pi/run-services.toml`，再把选定服务的启动定义传给 `start`。以下示例假定项目存在 `package.json`，其中 `dev` 脚本启动 Web 服务，并在最小 `command`/`cwd` 定义上按需补充 `env` 和 `port`：
@@ -118,7 +150,7 @@ cwd = "."
 
 `sessionId` 中的不安全字符会替换为 `_`，并截断到 128 个字符。`meta.json` 记录服务名、任务 ID、launch hash、完整 `command` 数组、解析后的 `cwd`、环境变量键名 `envKeys`、状态、PID、POSIX `processGroupId`、端口、开始和结束时间、退出码或信号、错误文本 `error`，以及日志路径。`command` 保留 executable 和全部启动参数；环境变量值不持久化。`processGroupId` 只在 POSIX 服务创建 PID 后记录，`error` 只在任务记录错误时出现。运行目录和日志按 POSIX 权限创建（目录 `0700`，文件 `0600`）；Windows 权限语义不同。
 
-`logs` 只读取已有日志的尾部，默认最多 200 行、50 KiB，硬上限为 2000 行、50 KiB。stdout 与 stderr 分别按上限读取，再按 stdout 在前、stderr 在后的顺序合并，并对合并文本再次应用上限；输出不是两个流的严格时间交错。达到任一行数或字节上限时，结果标记 `truncated: true`。`logs` 不跟随文件、不提供实时流、不会持续推送 TUI，也不会自动刷新；需要新输出时再次调用。
+`logs` 只读取已有日志的尾部，默认最多 200 行、50 KiB，硬上限为 2000 行、50 KiB。stdout 与 stderr 分别按上限读取，再按 stdout 在前、stderr 在后的顺序合并，并对合并文本再次应用上限；输出不是两个流的严格时间交错。达到任一行数或字节上限时，结果标记 `truncated: true`。`logs` 工具调用不跟随文件、不提供实时流、不会持续推送 TUI，也不会自动刷新；`/serv` 日志视图每秒重新读取尾部，需要新输出时可再次调用 `logs` 或按 `r`。
 
 服务退出码为 `0` 时状态为 `stopped`，非零退出或被信号终止时状态为 `failed`。工具不自动重启失败或退出的服务；确认日志和原因后，重新调用 `start`。
 
@@ -213,7 +245,9 @@ kill -KILL -<processGroupId>
 
 ## 实现依据
 
-- `src/index.ts`：主会话 runtime 的创建、`session_start` 替换和 `session_shutdown` 清理。
+- `src/index.ts`：主会话 runtime 的创建、`session_start` 替换、`session_shutdown` 清理、`/serv` 命令注册，以及 `run-services` 状态发布与 1000 ms 轮询。
+- `src/run-service-ui.ts`：服务列表、日志视图、按键处理、宽度适配与 1000 ms 刷新。
+- `src/constants.ts`：`RUN_SERVICE_STATUS_KEY = "run-services"`。
 - `src/run-service-runtime.ts`：会话级 manager 与本地 HTTP server 的关闭流程。
 - `src/run-service-manager.ts`：启动、幂等与冲突、realpath 检查、运行目录、日志尾部、停止与元数据。
 - `src/run-service-tool.ts`：action、字段约束、launch hash 和结果格式化。

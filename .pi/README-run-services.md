@@ -54,6 +54,35 @@ cwd = "."
 
 `logs` 的 `tail_lines` 是整数，默认 `200`，范围 `0..2000`；`tail_bytes` 是整数，默认 `51200`（50 KiB），范围 `0..51200`。两项都只用于 `logs`。
 
+## TUI 状态与 /serv 交互
+
+在交互式 TUI 中执行 `/serv` 打开服务 overlay。非 TUI 模式、没有可用 UI 或 runtime 未初始化时，命令会显示警告，不打开 overlay。overlay 属于主会话；subagent 通过现有 `run_service` 工具操作同一批服务。
+
+原生 Pi TUI 底部通过标准 extension status 显示 `N serv`。`N` 只统计状态为 `running` 的服务，不把 `starting`、`stopping`、`stopped` 或 `failed` 计入；没有运行中服务时显示 `0 serv`。状态和 overlay 每 1000 ms 刷新一次，工具执行结束后也会立即刷新状态，因此 subagent 发起的服务操作最多在 1 秒后反映到状态与 overlay。
+
+overlay 列表和选中服务详情展示以下信息：
+
+- 服务名与状态；
+- PID 与端口，未提供时显示 `-`；
+- 服务时长，结束时间已知时计算到结束时间；
+- 选中服务的任务 ID，以及 stdout 和 stderr 日志路径。
+
+内容区宽度足够时，列表表头依次显示 `service`、`status`、`pid`、`port`、`uptime` 和 `taskId`；选中服务详情另行显示时长、任务 ID 和日志路径。窄屏会按宽度隐藏部分列或详情，不改变服务数据。
+
+| 按键 | 列表视图 | 日志视图 |
+| --- | --- | --- |
+| `↑↓` | 循环选择服务 | 逐行滚动 |
+| `PgUp`/`PgDn` | 不处理 | 翻页滚动 |
+| `r` | 立即刷新 | 立即刷新 |
+| `l` | 打开选中服务的日志 | 不处理 |
+| `s` | 请求停止选中服务 | 不处理 |
+| `q` | 关闭 overlay | 关闭 overlay |
+| `Esc` | 关闭 overlay | 返回列表 |
+
+日志视图显示选中服务日志的尾部，并标记输出是否因行数或字节上限而截断；它每秒重新读取尾部，不是实时日志流。
+
+安装 `pi-statusline` 时，`run-services` 状态项显示在主状态行的 Git 统计之后、`rewind` 之前。未安装 `pi-statusline` 时，`N serv` 仍显示在原生 Pi TUI 底部。该显示使用标准 extension status，不引入基于文件或环境变量的 provider 协议；subagent 请求仍通过现有本地 HTTP runtime 转发。
+
 ## 启动与检查示例
 
 以下示例假定项目存在 `package.json`，且 `dev` 脚本启动 Web 服务，并在最小 `command`/`cwd` 定义上按需补充 `env` 和 `port`。先读取 `.pi/run-services.toml`，再提交完整启动定义：
@@ -118,7 +147,7 @@ cwd = "."
 
 `logs` 只读取日志尾部，默认最多 200 行和 50 KiB，硬上限为 2000 行和 50 KiB。stdout、stderr 分别读取后按 stdout 在前、stderr 在后的顺序合并，并再次应用上限；两个流不保证严格时间交错。达到限制时结果为 `truncated: true`。
 
-日志读取不跟随文件、不提供实时流、不持续推送 TUI，也不会自动刷新。需要最新输出时再次调用 `logs`。服务正常退出时状态为 `stopped`，非零退出或被信号终止时为 `failed`；工具不自动重启，确认原因后重新 `start`。
+日志读取不跟随文件、不提供实时流、不持续推送 TUI，工具调用也不会自动刷新；`/serv` 日志视图每秒重新读取尾部。需要最新输出时再次调用 `logs`。服务正常退出时状态为 `stopped`，非零退出或被信号终止时为 `failed`；工具不自动重启，确认原因后重新 `start`。
 
 ## 会话切换与自动清理
 

@@ -3,17 +3,21 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { type TestContext } from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, TUI_KEYBINDINGS, type TUI } from "@earendil-works/pi-tui";
 import {
 	RUN_SERVICE_ENDPOINT_ENV,
+	RUN_SERVICE_STATUS_KEY,
 	RUN_SERVICE_TOKEN_ENV,
 	SUBAGENT_ENV,
 } from "../src/constants.ts";
 import sharpAgents from "../src/index.ts";
 import { RunServiceClient, RunServiceClientError } from "../src/run-service-client.ts";
 import runServiceExtension from "../src/run-service-extension.ts";
+import { ServicesOverlayComponent } from "../src/run-service-ui.ts";
 
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
+type ExtensionMode = ExtensionContext["mode"];
 
 interface RegisteredTool {
 	name: string;
@@ -29,6 +33,11 @@ interface RegisteredTool {
 		content: Array<{ type: string; text?: string }>;
 		details: unknown;
 	}>;
+}
+
+interface RegisteredCommand {
+	description: string;
+	handler: (args: string, ctx: ExtensionContext) => unknown;
 }
 
 function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
@@ -77,7 +86,21 @@ function successfulStart(details: unknown): { taskId: string; pid?: number } {
 	return result as { taskId: string; pid?: number };
 }
 
-function createIndexHarness(t: TestContext) {
+async function waitForServiceStatus(
+	client: RunServiceClient,
+	service: string,
+	status: "starting" | "running" | "stopping" | "stopped" | "failed",
+): Promise<void> {
+	const deadline = Date.now() + 5000;
+	while (Date.now() < deadline) {
+		const result = await client.request({ action: "status", service });
+		if (result.action === "status" && "status" in result && result.status === status) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	assert.fail(`service ${service} did not reach status ${status}`);
+}
+
+function createIndexHarness(t: TestContext, options: { mode?: ExtensionMode; hasUI?: boolean } = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-agents-run-service-entry-"));
 	const agentDir = path.join(root, "agent");
 	const cwd = path.join(root, "workspace");
@@ -92,18 +115,21 @@ function createIndexHarness(t: TestContext) {
 
 	const handlers = new Map<string, Handler>();
 	const tools = new Map<string, RegisteredTool>();
+	const commands = new Map<string, RegisteredCommand>();
 	const notifications: string[] = [];
+	const statuses: Array<{ key: string; text: string | undefined }> = [];
 	let sessionId = "session-one";
 	const pi = {
 		on: (event: string, handler: Handler) => { handlers.set(event, handler); return () => {}; },
 		registerTool: (tool: RegisteredTool) => { tools.set(tool.name, tool); },
-		registerCommand: () => {},
+		registerCommand: (name: string, command: RegisteredCommand) => { commands.set(name, command); },
 		registerEntryRenderer: () => {},
 		appendEntry: () => {},
 	} as unknown as ExtensionAPI;
 	const ctx = {
 		cwd,
-		hasUI: false,
+		mode: options.mode ?? "print",
+		hasUI: options.hasUI ?? false,
 		isProjectTrusted: () => true,
 		sessionManager: {
 			getBranch: () => [],
@@ -112,7 +138,10 @@ function createIndexHarness(t: TestContext) {
 		},
 		modelRegistry: { getAvailable: () => [], getAll: () => [] },
 		scopedModels: [],
-		ui: { notify: (message: string) => notifications.push(message) },
+		ui: {
+			notify: (message: string) => notifications.push(message),
+			setStatus: (key: string, text: string | undefined) => statuses.push({ key, text }),
+		},
 	} as unknown as ExtensionContext;
 	sharpAgents(pi);
 	const invoke = async (name: string, event: unknown = { type: name }) => {
@@ -141,8 +170,16 @@ function createIndexHarness(t: TestContext) {
 		cwd,
 		ctx,
 		notifications,
+		statuses,
+		commands,
 		invoke,
 		tool,
+		command: (name: string): RegisteredCommand => {
+			const registered = commands.get(name);
+			assert.ok(registered, `missing command: ${name}`);
+			return registered;
+		},
+		setMode: (mode: ExtensionMode) => { ctx.mode = mode; },
 		setSessionId: (value: string) => { sessionId = value; },
 	};
 }
@@ -155,6 +192,163 @@ setInterval(() => {}, 1000);
 test("main run_service registers a flat object parameter schema", (t) => {
 	const harness = createIndexHarness(t);
 	assertFlatObjectSchema(harness.tool("run_service").parameters);
+});
+
+function trackIntervals(t: TestContext) {
+	const originalSetInterval = global.setInterval;
+	const originalClearInterval = global.clearInterval;
+	const active = new Set<ReturnType<typeof setInterval>>();
+	let created = 0;
+	let cleared = 0;
+	global.setInterval = ((callback: Parameters<typeof setInterval>[0], delay?: number, ...args: any[]) => {
+		created++;
+		const timer = originalSetInterval(callback, delay, ...args);
+		active.add(timer);
+		return timer;
+	}) as typeof setInterval;
+	global.clearInterval = ((timer: Parameters<typeof clearInterval>[0]) => {
+		if (timer !== undefined && active.delete(timer as ReturnType<typeof setInterval>)) cleared++;
+		originalClearInterval(timer);
+	}) as typeof clearInterval;
+	t.after(() => {
+		global.setInterval = originalSetInterval;
+		global.clearInterval = originalClearInterval;
+	});
+	return {
+		get created() { return created; },
+		get cleared() { return cleared; },
+		get activeCount() { return active.size; },
+	};
+}
+
+test("status publishes zero and only running services, and refreshes after the main tool", { timeout: 15_000 }, async (t) => {
+	const harness = createIndexHarness(t);
+	await harness.invoke("session_start", { type: "session_start" });
+	assert.deepEqual(harness.statuses, [{ key: RUN_SERVICE_STATUS_KEY, text: "0 serv" }]);
+
+	await harness.tool("run_service").execute("empty-list", { action: "list" }, undefined, undefined, harness.ctx);
+	assert.equal(harness.statuses.length, 1, "unchanged status text was published repeatedly");
+
+	const endpoint = process.env[RUN_SERVICE_ENDPOINT_ENV];
+	const token = process.env[RUN_SERVICE_TOKEN_ENV];
+	assert.ok(endpoint && token);
+	const client = new RunServiceClient({ endpoint, token, timeoutMs: 1000 });
+	const started = await client.request({
+		action: "start",
+		service: "web",
+		command: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+		cwd: ".",
+	});
+	successfulStart(started);
+	await waitForServiceStatus(client, "web", "running");
+
+	await harness.tool("run_service").execute("after-http-start", { action: "status", service: "web" }, undefined, undefined, harness.ctx);
+	assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: "1 serv" });
+
+	await client.request({
+		action: "start",
+		service: "brief",
+		command: [process.execPath, "-e", "process.exit(0)"],
+		cwd: ".",
+	});
+	await waitForServiceStatus(client, "brief", "stopped");
+	const statusCount = harness.statuses.length;
+	await harness.tool("run_service").execute("running-only", { action: "list" }, undefined, undefined, harness.ctx);
+	assert.equal(harness.statuses.length, statusCount, "stopped service changed the running count or repeated unchanged text");
+
+	await client.request({ action: "stop", service: "web" });
+	await waitForServiceStatus(client, "web", "stopped");
+	await harness.tool("run_service").execute("after-stop", { action: "list" }, undefined, undefined, harness.ctx);
+	assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: "0 serv" });
+});
+
+test("TUI polling is cleared on runtime replacement and session shutdown", { timeout: 15_000 }, async (t) => {
+	const intervals = trackIntervals(t);
+	const harness = createIndexHarness(t, { mode: "tui", hasUI: true });
+	await harness.invoke("session_start", { type: "session_start" });
+	assert.equal(intervals.created, 1);
+	assert.equal(intervals.activeCount, 1);
+	assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: "0 serv" });
+
+	harness.setSessionId("session-two");
+	await harness.invoke("session_start", { type: "session_start", reason: "new" });
+	assert.equal(intervals.created, 2);
+	assert.equal(intervals.cleared, 1);
+	assert.equal(intervals.activeCount, 1);
+	assert.ok(harness.statuses.some((status) => status.key === RUN_SERVICE_STATUS_KEY && status.text === undefined));
+	assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: "0 serv" });
+
+	await harness.invoke("session_shutdown", { type: "session_shutdown", reason: "quit" });
+	assert.equal(intervals.cleared, 2);
+	assert.equal(intervals.activeCount, 0);
+	assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: undefined });
+});
+
+test("TUI polling observes service changes made through HTTP", { timeout: 15_000 }, async (t) => {
+	const harness = createIndexHarness(t, { mode: "tui", hasUI: true });
+	await harness.invoke("session_start", { type: "session_start" });
+	const endpoint = process.env[RUN_SERVICE_ENDPOINT_ENV];
+	const token = process.env[RUN_SERVICE_TOKEN_ENV];
+	assert.ok(endpoint && token);
+	const client = new RunServiceClient({ endpoint, token, timeoutMs: 1000 });
+	await client.request({
+		action: "start",
+		service: "web",
+		command: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+		cwd: ".",
+	});
+	await waitForServiceStatus(client, "web", "running");
+	const deadline = Date.now() + 3000;
+	while (harness.statuses.at(-1)?.text !== "1 serv" && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: "1 serv" });
+});
+
+test("session shutdown closes an active /serv overlay and clears both timers", { timeout: 15_000 }, async (t) => {
+	const intervals = trackIntervals(t);
+	const harness = createIndexHarness(t, { mode: "tui", hasUI: true });
+	await harness.invoke("session_start", { type: "session_start" });
+	let overlay: ServicesOverlayComponent | undefined;
+	let overlayOptions: { overlay?: boolean } | undefined;
+	const theme = { fg: (_token: string, text: string) => text, style: (text: string) => text } as unknown as Theme;
+	harness.ctx.ui.custom = ((factory, options) => new Promise<void>((resolve) => {
+		overlay = factory(
+			{ requestRender: () => {} } as unknown as TUI,
+			theme,
+			new KeybindingsManager(TUI_KEYBINDINGS) as unknown as Parameters<typeof factory>[2],
+			(() => resolve()) as Parameters<typeof factory>[3],
+		) as ServicesOverlayComponent;
+		overlayOptions = options;
+	})) as ExtensionContext["ui"]["custom"];
+	const pending = harness.command("serv").handler("", harness.ctx);
+	assert.ok(overlay);
+	assert.equal(overlayOptions?.overlay, true);
+	assert.equal(intervals.activeCount, 2);
+
+	await harness.invoke("session_shutdown", { type: "session_shutdown", reason: "quit" });
+	await pending;
+	assert.equal(intervals.activeCount, 0);
+});
+
+test("non-TUI modes publish status without starting a polling timer", { timeout: 15_000 }, async (t) => {
+	for (const mode of ["print", "rpc", "json"] as const) {
+		await t.test(mode, async (t) => {
+			const intervals = trackIntervals(t);
+			const harness = createIndexHarness(t, { mode, hasUI: mode === "rpc" });
+			await harness.invoke("session_start", { type: "session_start" });
+			assert.equal(intervals.created, 0);
+			assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: "0 serv" });
+			await harness.invoke("session_shutdown", { type: "session_shutdown", reason: "quit" });
+			assert.deepEqual(harness.statuses.at(-1), { key: RUN_SERVICE_STATUS_KEY, text: undefined });
+		});
+	}
+});
+
+test("registers /serv but not /services", (t) => {
+	const harness = createIndexHarness(t);
+	assert.equal(harness.command("serv").description, "Inspect and manage run services in an interactive overlay");
+	assert.equal(harness.commands.has("services"), false);
 });
 
 test("session_shutdown bounds cleanup and clears credentials for every lifecycle reason", { timeout: 30_000 }, async (t) => {
