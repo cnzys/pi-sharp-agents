@@ -34,8 +34,8 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 | `label` | string | create、resume | 本轮用户语言短标题，无默认值；单行无换行/NUL，trim 后 1–80 字符。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度 |
 | `agent_type` | string | create | 当前启用目录中的精确类型，无默认值 |
 | `prompt` | string | create、resume | 本轮完整、自包含指令，无默认值 |
-| `model` | string | create | 当前候选目录中的精确 `provider/modelId`，无默认值；resume 继承 |
-| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一且运行时支持，无默认值；resume 继承 |
+| `model` | string | create | 从当前委派候选目录的同一条记录复制的精确 `provider/modelId`，无默认值；resume 继承 |
+| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值；必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选；resume 继承 |
 | `resume` | string | resume | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；不得编造或使用占位 ID |
 
 参数链路为 `prepareArguments` → Pi schema 校验 → `execute`：mode 不合法时整次调用在 execute 前被 Pi 拒绝，返回原生 `Validation failed for tool "Agent"`，不返回扩展的 `invalid_request` 数组。mode 合法后，prepare 按模式复制白名单字段，丢弃跨模式/未知字段，剔除非字符串和精确空串 `""`，不修改原对象；随后严格 schema 拒绝缺失必填字段、create label 原串超长或 thinking 非枚举。通过 schema 后，单项预检失败返回 `invalid_request` 且其他合法项继续；超过配置 `max_tasks_per_call`（且不超过 schema 的 8 项）时整批拒绝。
@@ -53,8 +53,8 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 | `unknown_resume` | 使用真实可见 ID 或携带自包含 handoff 完整 create |
 | `resume_busy` | 等待忙碌结束，同批不得重复 resume 同一 ID |
 | `resume_unavailable` | 按具体原因恢复会话/快照/工作目录；需变更配置时完整 create |
-| `model_unavailable` | create 从候选目录复制精确组合；resume 沿用原配置并检查运行时可用性/scope |
-| `unsupported_thinking` | create 选受支持组合；resume 必要时携带 handoff 新建 |
+| `model_unavailable` | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 沿用原配置并检查运行时可用性/scope |
+| `unsupported_thinking` | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 必要时携带 handoff 新建 |
 | `spawn_failed` | 检查 provider、扩展白名单与运行环境 |
 | `provider_error` | 按 provider 错误证据排查，不自动换模型 |
 | `model_mismatch` | 保留证据并排查 provider 或运行时 |

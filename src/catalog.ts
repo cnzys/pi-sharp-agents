@@ -165,10 +165,12 @@ export function formatCatalogLine(entry: CatalogEntry): string {
 	if (entry.source === "configured") {
 		fields.push(`level=${inline(entry.info.level)}`);
 	}
+	// Candidate rows deliberately omit thinking_supported: delegation requires copying the
+	// exact configured thinking= value from the same row, and exposing the full supported
+	// level list here invites mixing candidate values with the runtime base model directory.
 	fields.push(
 		`label=${inline(info.label)}`,
 		`context=${entry.contextWindow}`,
-		`thinking_supported=${entry.thinkingLevels.join(",")}`,
 		`modalities=${effectiveModalities(entry).map(inline).join(",")}`,
 	);
 	if (entry.source === "configured") {

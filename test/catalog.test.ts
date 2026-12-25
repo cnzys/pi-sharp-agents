@@ -151,12 +151,12 @@ test("catalog lines show exact configured field order and modality intersection 
 	const line = formatCatalogLine(entry);
 	assert.equal(
 		line,
-		"model=p/text-only | thinking=low | source=configured | level=M2 | label=text-only-low | context=128000 | thinking_supported=off,minimal,low,medium,high | modalities=text | tags=图片识别,代码审查",
+		"model=p/text-only | thinking=low | source=configured | level=M2 | label=text-only-low | context=128000 | modalities=text | tags=图片识别,代码审查",
 	);
 	assert.deepEqual(line.split(" | ").map((field) => field.slice(0, field.indexOf("="))), [
-		"model", "thinking", "source", "level", "label", "context", "thinking_supported", "modalities", "tags",
+		"model", "thinking", "source", "level", "label", "context", "modalities", "tags",
 	]);
-	assert.doesNotMatch(line, /billing|size=|strengths=|excluded=|note=|thinking_levels/);
+	assert.doesNotMatch(line, /billing|size=|strengths=|excluded=|note=|thinking_levels|thinking_supported/);
 
 	const emptyTags = formatCatalogLine(buildModelCatalog(makeContext([makeModel("p", "text-only")]), {
 		"text-only-low": modelPoolEntry("p/text-only", "low"),
@@ -239,11 +239,12 @@ test("live model and runtime directories preserve scope separation", (t) => {
 	const ctx = makeContext([model, outsideScope], [{ model }]);
 	const section = buildModelDirectorySection(configAt(cwd), ctx, modelPoolEntries, undefined);
 	assert.match(section, /model=p\/live \| thinking=low \| source=configured/);
-	assert.match(section, /thinking_supported=off,minimal,low,medium,high/);
+	assert.doesNotMatch(section, /thinking_supported=/);
 	assert.match(section, /level=M1/);
 	assert.doesNotMatch(section, /outside-scope|max_supported_task_difficulty=/);
 	const runtimeDirectory = buildRuntimeModelDirectorySection(ctx);
 	assert.match(runtimeDirectory, /model=p\/outside-scope \| input=text,image/);
+	assert.match(runtimeDirectory, /thinking_supported=off,minimal,low,medium,high/);
 	assert.match(runtimeDirectory, /不是委派候选/);
 	assert.match(buildAgentDirectorySection(configAt(cwd), registry), /- coder \(built-in\)/);
 });
@@ -429,6 +430,7 @@ test("configuration error suppresses candidates while runtime directory remains 
 	const runtimeDirectory = buildRuntimeModelDirectorySection(ctx);
 	assert.match(runtimeDirectory, /## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）/);
 	assert.match(runtimeDirectory, /model=p\/main \| input=text,image/);
+	assert.match(runtimeDirectory, /thinking_supported=/);
 	assert.match(runtimeDirectory, /model=p\/outside-scope \| input=text/);
 	assert.match(runtimeDirectory, /不是委派候选/);
 });

@@ -61,13 +61,13 @@
 ## Agent 与模型选路
 
 1. **选择 `agent_type`**：从当前注入的启用 Agent 目录选择精确的已启用 `agent_type`，核对 `tools=` 与描述；不要调用交互式 `/scoped-agents`。代码库/日志/本地资料只读探索与修改方案设计选 `explore`，外部资料调研按目标 agent `tools=` 是否具备相应外部检索工具选择。
-2. **选择候选组合与硬限制**：新建任务的 `model` 与 `thinking` 从当前注入的委派候选模型目录复制精确 `provider/modelId` 和该组合支持的单值 `thinking`；目录已应用 `getAvailable` 运行时可用性、非空 `scopedModels`（只限基础模型，其 `thinkingLevel` 不是显式委派强度白名单，空 scope 不限制）、`model_pool.toml` 已配置的精确 `model+thinking` 组合及 `thinking_supported` 过滤。运行时基础模型目录仅供 `sharp-write-model-pool` 配置使用，不是委派候选；不要调用交互式 `/scoped-models`。配置失败或配置未初始化导致无候选时，目录会给出明确不可用说明，此时不委派新建，不猜测模型名。
+2. **选择候选组合与硬限制**：新建任务的 `model` 与 `thinking` 必须从当前注入的委派候选模型目录的同一条记录精确复制：`model` 等于该记录的 `model=` 值，`thinking` 等于该记录的 `thinking=` 值。目录每行只提供该组合精确可用的 `thinking`，不展示 `thinking_supported`；不得从运行时基础模型目录或 `thinking_supported` 自选、跨记录拼接或猜测。目录已应用 `getAvailable` 运行时可用性、非空 `scopedModels`（只限基础模型，其 `thinkingLevel` 不是显式委派强度白名单，空 scope 不限制）、`model_pool.toml` 已配置的精确 `model+thinking` 组合及运行时 thinking 支持过滤。运行时基础模型目录仅供 `sharp-write-model-pool` 配置使用，不是委派候选；不要调用交互式 `/scoped-models`。配置失败或配置未初始化导致无候选时，目录会给出明确不可用说明，此时不委派新建，不猜测模型名。
 3. **任务等级 `T` 与模型组合等级 `M`**：
    - `T0`–`T3` 描述任务难度与风险（综合考虑复杂度、上下文范围、可逆性和并行性，不只按文件数定级），不等同于思考强度（`T0` 可用 `thinking=off` 或其他已配置强度）：`T0` 简单检索/日志筛选统计/翻译；`T1` 低风险、规则明确或路径清晰任务（格式化、常规 CRUD、明确范围跨文件修改、单线程故障、普通文档编辑）；`T2` 复杂度或风险较高（技术选型、组件设计、算法优化、复杂调试、并发问题、代码审查）；`T3` 极高难度或极高风险（极端算法、核心并发、复杂系统性故障），只有任务本身为 `T3` 时首次定级才能直接用 `T3`。
    - `M0`–`M3` 描述固定 `model + thinking` 组合的能力（同一模型不同 thinking 可属不同等级），与 `T` 不可互相比较或替代：`M0` 几乎无思考的小模型；`M1` 有一定思考但参数量不大、长任务偏弱；`M2` 主流中高档主力，胜任大多数困难任务；`M3` 旗舰模型，因资费或额度限制一般不轻易使用。目录 `level=M2` 只表示组合等级，不表示只能承接某一级任务。
 4. **标签优先与 `Mn` 顺序**（以下顺序适用于 `source=configured` 的已配置组合）：
-   - 硬限制不可绕过：标签需求、scope、运行时可用性、模态（目录 `modalities` 已与运行时输入模态取交集）、`thinking_supported`、配置存在性和 `agent_type` 等。`excluded_models` 与 `excluded_prefixes` 只影响配置助手，不影响运行时。
+   - 硬限制不可绕过：标签需求、scope、运行时可用性、模态（目录 `modalities` 已与运行时输入模态取交集）、组合 thinking 受运行时支持、配置存在性和 `agent_type` 等。`excluded_models` 与 `excluded_prefixes` 只影响配置助手，不影响运行时。
    - `tags` 来自用户级 `model-tag.toml`，按完整 `provider/modelId` 派生（同模型所有 thinking 继承同一数组），只记录确有区分度的标签（如图片识别），不保存在 `model_pool.toml`；普通任务类型不当作标签。
    - 任务步骤有标签需求时，先在通过硬限制的已配置组合中筛出 `tags` 覆盖该需求的集合；非空时只在该集合内按等级顺序选择（允许低等级标签组合兜底），仅当匹配集合为空时才回退到普通可执行已配置候选并使用同一等级顺序。标签匹配与等级选择都不能让不具备所需能力的组合承接任务。
    - 选择顺序为“Mn 同级优先 → 就近向上 → 就近向下”：`T0=M0→M1→M2→M3`；`T1=M1→M2→M3→M0`；`T2=M2→M3→M1→M0`；`T3=M3→M2→M1→M0`（T3 任务无 M3 候选时依次尝试 M2、M1、M0）。多个同优先级候选再按模态、thinking 和任务适配度选择，不宣称按成本或规模自动比较。
-5. **主 Agent 回退（fallback）**：已配置精确组合经运行时可用性、scope 和 `thinking_supported` 过滤后为空（无论池原本为空还是全部孤立）时，允许使用当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel` 作为新建候选，但该组合自身也必须满足运行时可用、scope 和 thinking 支持；只要至少一个可执行已配置组合存在就不启用回退。**配置解析错误（配置失败）仍无候选时也不回退**。回退项在目录中标记 `source=main-agent-fallback`，没有 `level` 或 `tags`，不得编造；此时只能选目录给出的精确组合，不能改用其他模型或主模型的其他 thinking，并须按运行时 `modalities` 和 `thinking_supported` 判断能力边界。`resume` 沿用原配置，不受上述新建选路与回退规则影响。
+5. **主 Agent 回退（fallback）**：已配置精确组合经运行时可用性、scope 和 thinking 支持过滤后为空（无论池原本为空还是全部孤立）时，允许使用当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel` 作为新建候选，但该组合自身也必须满足运行时可用、scope 和 thinking 支持；只要至少一个可执行已配置组合存在就不启用回退。**配置解析错误（配置失败）仍无候选时也不回退**。回退项在目录中标记 `source=main-agent-fallback`，没有 `level` 或 `tags`，不得编造；此时只能选目录给出的精确组合，不能改用其他模型或主模型的其他 thinking，能力边界按目录行的 `modalities` 等字段判断。`resume` 沿用原配置，不受上述新建选路与回退规则影响。

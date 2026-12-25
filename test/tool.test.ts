@@ -1670,8 +1670,10 @@ test("Agent description and field schema descriptions expose pre-generation prot
 	assert.match(desc, /single-line without newline/);
 	assert.match(desc, /trimmed length 1-80/);
 	assert.match(desc, /raw string schema maxLength of 80/);
-	assert.match(desc, /exact provider\/modelId from the current ## 当前可用模型（委派候选） directory/);
-	assert.match(desc, /one single level supported by that combination/);
+	assert.match(desc, /model and thinking must both be copied from the same single record of the current ## 当前可用模型（委派候选） directory/);
+	assert.match(desc, /model is that record's exact provider\/modelId/);
+	assert.match(desc, /thinking is exactly that record's thinking= value/);
+	assert.match(desc, /never assemble a combination from the runtime base model catalog \(sharp_agents_runtime_models\) or from thinking_supported lists/);
 	assert.match(desc, /rejects the entire call before execute runs \(native Validation failed for tool "Agent"\)/);
 	assert.match(desc, /invalid_request, unknown_agent, agent_disabled, unknown_resume, model_unavailable, or unsupported_thinking/);
 	assert.match(desc, /other valid items still run/);
@@ -1691,8 +1693,10 @@ test("Agent description and field schema descriptions expose pre-generation prot
 	assert.match(resumeProps.label?.description ?? "", /trimmed length must be 1-80 characters/);
 	assert.match(createProps.agent_type?.description ?? "", /## 当前启用的 Agent/);
 	assert.match(createProps.model?.description ?? "", /provider\/modelId/);
-	assert.match(createProps.model?.description ?? "", /## 当前可用模型（委派候选）/);
-	assert.match(createProps.thinking?.description ?? "", /supported by that exact provider\/modelId/);
+	assert.match(createProps.model?.description ?? "", /one single record of the current ## 当前可用模型（委派候选） directory/);
+	assert.match(createProps.model?.description ?? "", /never from the runtime base model directory or thinking_supported/);
+	assert.match(createProps.thinking?.description ?? "", /copied exactly from the thinking= field of the same directory record that provided model/);
+	assert.match(createProps.thinking?.description ?? "", /never chosen from the runtime base model directory or thinking_supported/);
 	assert.match(resumeProps.resume?.description ?? "", /never a placeholder or invented ID/);
 	assert.match(resumeProps.prompt?.description ?? "", /inherited from the existing agent and must be omitted/);
 
@@ -1883,7 +1887,7 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	assert.equal(createUnavailable.details.results[0]?.error?.kind, "model_unavailable");
 	for (const text of [createUnavailable.details.results[0]?.error?.message ?? "", textOf(createUnavailable)]) {
 		assert.match(text, /not an available configured combination/);
-		assert.match(text, /Copy an exact provider\/modelId model and a supported thinking value from the current ## 当前可用模型（委派候选） catalog/);
+		assert.match(text, /Copy model and thinking from the same single record of the current ## 当前可用模型（委派候选） catalog: model must equal that record's model= value and thinking must equal that record's thinking= value exactly/);
 	}
 
 	const createThinking = await tool.execute("create-thinking-unsupported", {
@@ -1900,7 +1904,7 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	const resumeUnavailableError = resumeUnavailable.details.results[0]?.error;
 	assert.equal(resumeUnavailableError?.kind, "model_unavailable");
 	assert.match(resumeUnavailableError?.message ?? "", /outside scoped models: p\/runtime-model/);
-	assert.doesNotMatch(resumeUnavailableError?.message ?? "", /Copy an exact provider\/modelId model/);
+	assert.doesNotMatch(resumeUnavailableError?.message ?? "", /Copy model and thinking from the same single record/);
 	for (const text of [resumeUnavailableError?.message ?? "", textOf(resumeUnavailable)]) {
 		assert.match(text, /Resume inherits the original model and thinking and cannot override them/);
 		assert.match(text, /runtime model availability or scoped models changes/);
@@ -1915,7 +1919,7 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	assert.equal(resumeThinking.details.results[0]?.error?.kind, "unsupported_thinking");
 	assert.match(textOf(resumeThinking), /does not support thinking=low/);
 	assert.match(textOf(resumeThinking), /Resume inherits the original model and thinking and cannot override them/);
-	assert.doesNotMatch(textOf(resumeThinking), /Copy an exact provider\/modelId model/);
+	assert.doesNotMatch(textOf(resumeThinking), /Copy model and thinking from the same single record/);
 	assert.equal(managerCalls, 0);
 });
 

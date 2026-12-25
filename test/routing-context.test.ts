@@ -293,6 +293,8 @@ test("entry writes four ordered nonempty sections every run and replay emits onl
 	for (const key of sharpSectionKeys(first)) assert.ok((first[key]?.length ?? 0) > 0, `${key} must be nonempty`);
 	assert.equal(first.sharp_agents, buildStaticRoutingSection());
 	assert.match(first.sharp_agents_models ?? "", /source=main-agent-fallback/);
+	assert.doesNotMatch(first.sharp_agents_models ?? "", /thinking_supported=/);
+	assert.match(first.sharp_agents_runtime_models ?? "", /thinking_supported=/);
 	assert.doesNotMatch(first.sharp_agents ?? "", /## 当前启用的 Agent|## 当前可用模型（委派候选）|## Pi 运行时基础模型目录/);
 	assert.equal(firstEvent.systemPromptOptions.forceSystemPrompt, "existing-forced-prompt");
 	const repeatedResult = await harness.invoke("before_agent_start", promptEvent());

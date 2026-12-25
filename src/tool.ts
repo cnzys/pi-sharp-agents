@@ -50,8 +50,8 @@ const CreateTaskItem = Type.Object(
 		}),
 		agent_type: Type.String({ description: "Required exact enabled agent_type from the current ## 当前启用的 Agent directory. No implicit fallback and no invented types" }),
 		prompt: Type.String({ description: "Required self-contained delegated task with goal, scope, and acceptance criteria" }),
-		model: Type.String({ description: "Required exact provider/modelId copied from the current ## 当前可用模型（委派候选） directory" }),
-		thinking: StringEnum(THINKING_LEVELS, { description: "Required explicit single reasoning level supported by that exact provider/modelId combination in the current ## 当前可用模型（委派候选） directory" }),
+		model: Type.String({ description: "Required exact provider/modelId copied from one single record of the current ## 当前可用模型（委派候选） directory; never from the runtime base model directory or thinking_supported" }),
+		thinking: StringEnum(THINKING_LEVELS, { description: "Required explicit single reasoning level copied exactly from the thinking= field of the same directory record that provided model; never chosen from the runtime base model directory or thinking_supported" }),
 	},
 	{ additionalProperties: false },
 );
@@ -104,7 +104,7 @@ const RESUME_FIELDS = ["mode", "label", "resume", "prompt"] as const;
 const CREATE_SHAPE = "{ mode: create, label, agent_type, prompt, model, thinking }";
 const CREATE_SHAPE_HINT = `Use the complete create shape ${CREATE_SHAPE} and omit resume.`;
 const RESUME_OR_CREATE_HINT = `Resume with the real agent_id returned by an earlier visible run, or use mode=create with ${CREATE_SHAPE}; never invent an ID.`;
-const CREATE_MODEL_RECOVERY = "Copy an exact provider/modelId model and a supported thinking value from the current ## 当前可用模型（委派候选） catalog.";
+const CREATE_MODEL_RECOVERY = "Copy model and thinking from the same single record of the current ## 当前可用模型（委派候选） catalog: model must equal that record's model= value and thinking must equal that record's thinking= value exactly; never take either from the runtime base model catalog or from thinking_supported.";
 const RESUME_MODEL_RECOVERY = "Resume inherits the original model and thinking and cannot override them; this failure usually comes from runtime model availability or scoped models changes. Restore model availability/scope, or start a full mode=create with a self-contained handoff and an available model from the current catalog.";
 const RESUME_UNRECOVERABLE_HINT = "If this resume is not recoverable as-is and you need different model, configuration, working directory, or prompt snapshot settings, start a full mode=create with a self-contained handoff; never invent a resume ID.";
 
@@ -345,7 +345,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			"Every new task and resume run requires a concise task-specific label in the user's language; labels are titles, not model-pool combination identifiers. " +
 			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
 			"Labels must be unique within one subagent_arr and single-line without newline (\\n, \\r) or NUL, with trimmed length 1-80; create labels also have a raw string schema maxLength of 80, while resume labels are bounded at runtime after trim. " +
-			"For create, model must be the exact provider/modelId from the current ## 当前可用模型（委派候选） directory and thinking must be one single level supported by that combination. Resume inherits agent_type, model, and thinking; supply only mode, label, resume, and a new prompt. " +
+			"For create, model and thinking must both be copied from the same single record of the current ## 当前可用模型（委派候选） directory: model is that record's exact provider/modelId and thinking is exactly that record's thinking= value; never assemble a combination from the runtime base model catalog (sharp_agents_runtime_models) or from thinking_supported lists. Resume inherits agent_type, model, and thinking; supply only mode, label, resume, and a new prompt. " +
 			"Error stages: (1) schema validation rejects the entire call before execute runs (native Validation failed for tool \"Agent\") on missing required fields (including required values dropped as non-string or \"\"), invalid mode (whose uncleaned items may also retain extra fields), extra fields beside subagent_arr at the root, over-80 raw create labels, or non-enum thinking — fix and resend the batch; (2) execute preflight failures such as invalid_request, unknown_agent, agent_disabled, unknown_resume, model_unavailable, or unsupported_thinking normally fail only the affected items and other valid items still run, except batch size above the configured max_tasks_per_call (never above 8), which rejects the whole batch. Follow the recovery instructions in each returned error message in content first. " +
 			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
 		promptSnippet: "Agent accepts only subagent_arr: create={mode:create,label,agent_type,prompt,model,thinking}; resume={mode:resume,label,resume,prompt} with a real agent_id, never an invented ID",

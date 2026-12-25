@@ -20,8 +20,8 @@ disable-model-invocation: false
 主 Agent 负责理解需求、拆分独立任务并选择路由。它根据扩展注入的“当前启用的 Agent”“当前可用模型（委派候选）”目录和 routing 规则，为每个新建任务明确选择 `mode: "create"`，并明确：
 
 - 精确的 `agent_type`；
-- 完整的 `provider/modelId`；
-- 单值 `thinking`；
+- 完整的 `provider/modelId`（取自委派候选目录的同一条候选记录）；
+- 单值 `thinking`（精确复制同一条候选记录的 `thinking=` 值）；
 - 与用户语言一致的任务标题 `label`；
 - 自包含的任务说明 `prompt`。
 
@@ -45,9 +45,11 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 
 空 scope 表示不限制基础模型。非空 scope 也只限制基础模型，scope 条目附带的 `thinkingLevel` 不是委派的 thinking 白名单。只要按上述硬限制过滤后存在至少一个可执行已配置组合，就只在这些组合中按模型等级与标签规则选择，不启用主 Agent 回退（即使当前主 Agent 的组合没有配置）。
 
+委派候选目录（`sharp_agents_models` section）逐项提供该组合精确可用的 `thinking` 以及来源、label 与模态，不展示 `thinking_supported`。新建任务的 `model` 与 `thinking` 必须从同一条候选记录精确复制：`model` 等于该记录的 `model=` 值，`thinking` 等于该记录的 `thinking=` 值；不得从运行时基础模型目录或 `thinking_supported` 自选、跨记录拼接或猜测。
+
 过滤后可执行已配置组合为空时（合并后的模型池为空，或非空池中的条目全部超出 scope、模型运行时不可用或 thinking 不受支持而成为孤立配置），才可能使用主 Agent 回退。唯一候选是当前主 Agent 的精确 `ctx.model + ctx.thinkingLevel`，并且 `ctx.model` 与 `ctx.thinkingLevel` 均须存在，模型仍须运行时可用、位于 scope 内、支持该强度。目录以 `source=main-agent-fallback` 标记它；它没有 `level`，也没有从标签文件派生的 `tags`，不参与已配置组合的等级与标签筛选，不能改用其他模型或主 Agent 的其他强度，也不会被自动改派。配置解析失败（原子失败）时没有候选，也不启用主 Agent 回退。resume 忽略模型池与主 Agent 回退，沿用 runtime-only 规则。
 
-扩展另注入独立的 `sharp_agents_runtime_models` section，标题为“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”。该目录不受 scope 和模型池限制，只用于配置候选展示，不是可执行委派目录。四个固定 section 的排序、缓存限制与刷新边界见 `references/configuration.md`。
+扩展另注入独立的 `sharp_agents_runtime_models` section，标题为“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”。该目录不受 scope 和模型池限制，只供 `sharp-write-model-pool` 展示和接受配置候选，不是可执行委派目录；该目录保留的 `thinking_supported` 只供配置助手使用，主 Agent 不得据此选择委派模型或 thinking。四个固定 section 的排序、缓存限制与刷新边界见 `references/configuration.md`。
 
 模型在调用前从 `Agent` 工具 `description`、参数 schema 的字段 `description` 和一行 `promptSnippet` 获取调用约束；运行期纠错以工具返回 `content` 中的错误消息为准，不能只依赖 `details`。工具声明也随请求发送并占用 token，精简收益来自去重，不是把长文从 system 原样搬到工具声明。
 
@@ -82,7 +84,7 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 
 目录中的 `tags` 来自用户级 `<agent-dir>/sharp-agents/model-tag.toml` 的 `tags` 字段。扩展按完整 `provider/modelId` 精确派生内部 `tags`，同一模型的所有 thinking 组合继承同一个数组；`tags` 不写入 `model_pool.toml`。标签文件非法会使运行时配置加载原子失败。
 
-`tags` 只记录图片识别等确有区分度的标签，普通任务类型不作标签，没有标签时为 `[]`。标签路由先应用硬限制并筛选标签匹配组合：任务有标签需求时，若 `tags` 覆盖该需求的可执行已配置组合集合非空，只在标签集合内按上述等级顺序选择（允许低等级标签组合兜底，例如 `level=M1` 且 `tags` 含“图片识别”的组合可承接 `T2` 图片任务）；只有标签匹配集合为空时，才回退普通可执行已配置候选按同一顺序选择。任务无标签需求时直接在普通可执行已配置候选中按上述顺序选择。主 Agent 回退项没有 `level` 和 `tags`，不参与上述筛选。等级选择、降级与标签路由都不能绕过 scope、运行时可用性、运行时模态、`thinking_supported`、配置存在性或 `agent_type` 等硬限制。目录中的 `modalities` 是模型池配置与 Pi 运行时输入模态的交集。
+`tags` 只记录图片识别等确有区分度的标签，普通任务类型不作标签，没有标签时为 `[]`。标签路由先应用硬限制并筛选标签匹配组合：任务有标签需求时，若 `tags` 覆盖该需求的可执行已配置组合集合非空，只在标签集合内按上述等级顺序选择（允许低等级标签组合兜底，例如 `level=M1` 且 `tags` 含“图片识别”的组合可承接 `T2` 图片任务）；只有标签匹配集合为空时，才回退普通可执行已配置候选按同一顺序选择。任务无标签需求时直接在普通可执行已配置候选中按上述顺序选择。主 Agent 回退项没有 `level` 和 `tags`，不参与上述筛选。等级选择、降级与标签路由都不能绕过 scope、运行时可用性、运行时模态、组合 thinking 受运行时支持、配置存在性或 `agent_type` 等硬限制。目录中的 `modalities` 是模型池配置与 Pi 运行时输入模态的交集。
 
 修改 `model-tag.toml` 后无需重建模型池，但修改 `model-tag.toml` 或 `model_pool.toml` 后都须先等待所有排队和运行中的任务结束，再执行 `/reload`；重载会取消这些任务。修改 `config.toml` 的 `[model_pool]` 排除项后，需要重新调用配置助手全量重建模型池再 `/reload`。`model-tag.toml` 与 `[model_pool]` 排除项由用户手动维护，配置助手只读取，不创建或修改 `config.toml` 与 `model-tag.toml`。
 
@@ -101,8 +103,8 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 | `label` | string | create、resume | 本轮任务标题，无默认值；用户语言、单行无 `\r`/`\n`/NUL、trim 后 1–80 字符。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度；建议 20 字内不是硬上限 |
 | `agent_type` | string | create | 当前启用目录中的精确类型，无默认值 |
 | `prompt` | string | create、resume | 本轮完整、自包含指令，无默认值，不能为纯空白 |
-| `model` | string | create | 当前候选目录中的精确 `provider/modelId`，无默认值；resume 继承原模型 |
-| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值，且运行时支持；resume 继承原强度 |
+| `model` | string | create | 从当前委派候选目录的同一条记录复制的精确 `provider/modelId`，无默认值；resume 继承原模型 |
+| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值；必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选；resume 继承原强度 |
 | `resume` | string | resume | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；create 不接收此字段 |
 
 `mode` 合法后，运行时按模式白名单复制到新任务数组，不修改原始输入。create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段；resume 只保留 `mode`、`label`、`resume`、`prompt`，不保留 `agent_type`、`model`、`thinking` 或未知字段。`running_mode` 不属于任何模式白名单，不能代替 `mode`。
@@ -139,7 +141,7 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 }
 ```
 
-`label` 是本次运行的任务短标题，不是模型池的派生组合 label；`prompt` 是本轮完整、自包含的指令。建议任务标题尽量控制在 20 字以内（推荐值，不是硬上限）。统一硬约束是 trim 后非空、单行（原串不含 `\r`、`\n`、NUL）、硬上限 80 字符，保存与重复比较用 trim 后字符串。create 的 schema 先按原始字符串卡 `1..80`（首尾空格占额度），execute 再查 trim 后非空与原串无换行/NUL；resume 的 schema 只查原始 `minLength: 1`，execute 再按 trim 后长度 `1..80` 且原串无换行/NUL 检查。create 的 `agent_type`、`model`、`thinking` 分别指定精确启用类型、精确 `provider/modelId` 和受支持的思考强度。resume 的 `resume` 必须指向当前父会话可见 records 中已存在、非排队/运行中且有持久化子会话文件的真实 `agent_id`，并沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
+`label` 是本次运行的任务短标题，不是模型池的派生组合 label；`prompt` 是本轮完整、自包含的指令。建议任务标题尽量控制在 20 字以内（推荐值，不是硬上限）。统一硬约束是 trim 后非空、单行（原串不含 `\r`、`\n`、NUL）、硬上限 80 字符，保存与重复比较用 trim 后字符串。create 的 schema 先按原始字符串卡 `1..80`（首尾空格占额度），execute 再查 trim 后非空与原串无换行/NUL；resume 的 schema 只查原始 `minLength: 1`，execute 再按 trim 后长度 `1..80` 且原串无换行/NUL 检查。create 的 `agent_type`、`model`、`thinking` 分别指定精确启用类型、从同一条候选记录复制的精确 `provider/modelId` 与 `thinking=` 值。resume 的 `resume` 必须指向当前父会话可见 records 中已存在、非排队/运行中且有持久化子会话文件的真实 `agent_id`，并沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
 
 链路顺序是 `prepareArguments` → Pi schema 校验 → `execute`，`AgentParams` 严格 schema 不变：
 
@@ -171,8 +173,8 @@ resume 忽略模型池条目和主 Agent 回退，准入要求 records 中存在
 | `unknown_resume` | ID 未知或不可见；使用真实 ID，或携带自包含 handoff 完整 create |
 | `resume_busy` | agent 忙碌或同批重复 resume 同一 ID；等待后按依赖顺序重试 |
 | `resume_unavailable` | 持久会话缺失、快照损坏/缺失、快照安全归一化失败，或工作目录不一致/已失效；按具体原因恢复，需变更配置时完整 create |
-| `model_unavailable` | create 从当前候选目录复制精确 `model`/`thinking`；resume 沿用原配置，失败多因运行时可用性或 scope 变化 |
-| `unsupported_thinking` | create 选受支持组合；resume 必要时携带 handoff 新建 |
+| `model_unavailable` | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 沿用原配置，失败多因运行时可用性或 scope 变化 |
+| `unsupported_thinking` | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 必要时携带 handoff 新建 |
 | `spawn_failed` | 检查 provider、扩展白名单与运行环境 |
 | `provider_error` | 按 provider 错误证据排查，不自动换模型 |
 | `model_mismatch` | 返回模型与请求不一致；保留证据排查 provider 或运行时 |

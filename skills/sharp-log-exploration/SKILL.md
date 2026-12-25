@@ -33,7 +33,7 @@ disable-model-invocation: false
 
 - 新建提取任务使用 `mode: "create"`、`agent_type: "explore"`。
 - `label` 使用与用户语言一致的短标题，trim 后非空、单行且不含换行或 NUL，硬上限 80 字符；建议控制在 20 字以内（推荐值，不是硬上限），同批标题不得重复。
-- `model` 从当前注入的委派候选目录中精确选择 `provider/modelId`，`thinking` 从该目录项支持的取值中选择单值思考强度；不要猜测模型名或省略这两个字段。
+- `model` 与 `thinking` 必须从当前注入的委派候选目录的同一条记录精确复制：`model` 取该记录的 `model=` 值，`thinking` 取该记录的 `thinking=` 值；不得从运行时基础模型目录或 `thinking_supported` 自选，不要猜测模型名或省略这两个字段。
 - `prompt` 必须脱离父对话也能读懂，写全背景、任务目标与下面 5 个要素。
 
 ### prompt 必含的 5 要素
@@ -51,7 +51,7 @@ disable-model-invocation: false
 
 ### 完整委派示例
 
-下面示例中的 `model` 必须替换为当前委派候选目录里真实可用的精确组合，确认该组合支持所选 `thinking`；示例路径 `/var/log/app/error.log` 也要替换为本次确认的实际日志路径后再提交：
+下面示例中的 `model` 与 `thinking` 必须整体取自当前委派候选目录的同一条记录（同一行的 `model=` 与 `thinking=` 值精确复制），不得从运行时基础模型目录或 `thinking_supported` 自选；示例路径 `/var/log/app/error.log` 也要替换为本次确认的实际日志路径后再提交：
 
 ```json
 {
@@ -60,8 +60,8 @@ disable-model-invocation: false
       "mode": "create",
       "label": "提取支付超时日志事实",
       "agent_type": "explore",
-      "model": "<从当前候选目录选择的 provider/modelId>",
-      "thinking": "low",
+      "model": "<从同一条候选记录复制的 provider/modelId>",
+      "thinking": "<从同一条候选记录复制的 thinking 值>",
       "prompt": "只读提取支付服务错误日志事实，供主 Agent 汇总与归因。约束：只读，不修改任何文件，不运行修复命令，不启动或停止服务，不做根因分析或修复建议。路径范围：仅读取 /var/log/app/error.log，时间范围为 2026-05-01 10:00:00 至 10:30:00（UTC+8），不扫描其他目录。筛选条件：逐字包含关键字 timeout 或错误码 ERR_PAY_504 的记录，并提取其上下文各 5 行中的明确字段。保留规则：保留关键原文措辞、时间戳、错误码和请求 ID；重复消息可聚合，但每组给出出现次数、首尾时间、少量代表原文和文件名行号；不同异常分开保留，只出现一次的异常不省略；秘密值用 <已省略敏感值> 脱敏；无法精确计数时明确标注未精确统计。元信息与篇幅：说明实际读取范围、实际筛选条件、读取失败或工具截断或未覆盖部分，用紧凑表格或列表返回，不倾倒大段原始日志。"
     }
   ]

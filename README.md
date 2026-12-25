@@ -8,7 +8,7 @@ pi-sharp-agents 是一个 Pi 扩展。它让主模型通过 `Agent` 工具委派
 - 禁止 subagent 继续委派：子进程代码会排除委派工具，系统提示明确禁止，`Agent` 工具执行层也会拒绝嵌套调用。该限制不是操作系统沙箱，无法阻止拥有 shell 的 agent 主动启动独立 Pi 进程。
 - 支持通过稳定的 `agent_id` 恢复已经结束的子会话；resume 只返回本轮新增结果，并沿用创建时的 agent、模型和 thinking 配置。
 - 内置 `coder`、`explore`、`reviewer`、`documentalist` 和 `generalist`，并加载用户级和受信任项目级的自定义 agent。
-- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。新建委派候选来自已配置的精确 `model + thinking` 组合中满足运行时可用、scope 与 thinking 支持等硬限制的部分；过滤后可执行已配置组合为空时（空池或非空池全部孤立），才允许符合条件的主 Agent 精确组合回退。目录逐项展示来源、label、模态与运行时强度上限，已配置组合还展示模型组合等级和从用户级标签文件 `model-tag.toml` 派生的标签，显示为 `level=M2` 和 `tags=图片识别`。
+- 直接读取 Pi 当前可用模型和 `/scoped-models` 范围。新建委派候选来自已配置的精确 `model + thinking` 组合中满足运行时可用、scope 与 thinking 支持等硬限制的部分；过滤后可执行已配置组合为空时（空池或非空池全部孤立），才允许符合条件的主 Agent 精确组合回退。目录逐项提供该组合精确可用的 `thinking` 以及来源、label 与模态，不展示 `thinking_supported`；已配置组合还展示模型组合等级和从用户级标签文件 `model-tag.toml` 派生的标签，显示为 `level=M2` 和 `tags=图片识别`。新建任务的 `model` 与 `thinking` 必须从目录的同一条候选记录精确复制，不得从运行时基础模型目录或 `thinking_supported` 自选。
 - 为每个 agent 保存提示词、工具、模型和推理强度快照。新建与跨分支克隆时已写入禁止继续委派提示并剔除 5 个委派工具；resume 对早期缺少这些限制的历史快照，先核对快照一致性，再补齐提示与工具限制并写回 `prompt.md` 与 `record.json`，模型、thinking、agent 类型、`AgentRecord.label` 和历史 run 均不改。父会话分支恢复历史 agent 时复制子会话，避免并发写入同一文件。
 - 每个 `run.output` 非空的 run 将完整纯文本输出原子写入 `record.sessionDir/runs/run-<runIndex>-output.md`，内容未变化时跳过重写；`record.json` 的 `runs[i]` 只保存指向该文件的 `outputPath`，不重复存 `output` 全文。扩展加载记录时自动从 `outputPath` 读取正文并还原到内存的 `run.output`，文件缺失时按空字符串处理；旧版含 `output` 字段的记录仍可读取，并在下次保存时转为只存引用，记录 `version` 保持为 1。`Agent` 工具返回头部以 `output_file` 给出该 `.md` 文件的绝对路径，便于直接用 `read` 读取完整方案；返回正文超过 50KB 而截断时，正文与截断提示都指向该全文文件。
 - 使用会话级并发池，支持排队、取消、超时、部分失败和每任务输出限制。
@@ -256,7 +256,7 @@ extensions = [
 
 过滤后可执行已配置组合为空时（模型池为空，或非空池中的条目全部因超出 scope、模型运行时不可用、thinking 不受支持等原因成为孤立配置），如果当前主 Agent 的 `ctx.model` 和 `ctx.thinkingLevel` 均存在，基础模型仍在 Pi 运行时可用列表与 scope 内，并且 Pi 支持该强度，扩展会把这一精确组合作为唯一新建候选。目录和 `/agents` 诊断用 `source=main-agent-fallback` 标记它，label 按模型池配置的同一规则派生，但没有 `level` 字段，也没有从标签文件派生的 `tags`，不参与这两项筛选。请求其他模型或主 Agent 的其他强度都会被拒绝，不会自动替换或改派。主模型运行时信息不足、不可用、超出 scope 或强度不受支持时，仍然没有可委派候选。配置解析失败（如非法 TOML、旧字段或非法 `level` 值导致原子失败）时没有任何候选，也不启用主模型回退。resume 始终沿用 runtime-only 规则，不受主模型回退影响。
 
-扩展还向主 Agent 注入独立的 `sharp_agents_runtime_models` section，标题为“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”，逐项包含 `provider/modelId`、输入模态和 `thinking_supported`。该目录不受 scope 或模型池配置限制，只供 `sharp-write-model-pool` 展示和接受配置候选，不是委派候选。
+扩展还向主 Agent 注入独立的 `sharp_agents_runtime_models` section，标题为“Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）”，逐项包含 `provider/modelId`、输入模态和 `thinking_supported`。该目录不受 scope 或模型池配置限制，只供 `sharp-write-model-pool` 展示和接受配置候选，不是委派候选；其中保留的 `thinking_supported` 只供配置助手判断可配置的 thinking，主 Agent 不得据此选择委派模型或 thinking，委派的 `model` 与 `thinking` 只能从委派候选目录的同一条候选记录精确复制。
 
 模型排除配置位于用户级 `config.toml` 的 `[model_pool]` 表（`excluded_models` 与 `excluded_prefixes`），由 `loadConfiguration` 读取和校验字段类型与取值，非法类型或非法值会使整份配置原子失败；但运行时不用排除项过滤候选，因此不改变 `buildModelCatalog`、`resolveModel`、resume 或 `scopedModels`。排除项只供 `sharp-write-model-pool` 构建候选时过滤。`excluded_models` 对完整 `provider/modelId` 做精确匹配，`excluded_prefixes` 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配，两者都是字符串数组，默认 `[]`。`config.toml` 不存在、`[model_pool]` 表不存在或字段省略时按 `[]` 处理；非法 TOML、`[model_pool]` 未知字段、字段类型错误或读取失败会阻止 skill 写入 `model_pool.toml`。配置助手从全部运行时模型中应用这些排除规则，完整展示剩余模型及其思考强度、输入模态和标签，并报告运行时总数、可选数和排除并集数量。示例默认不排除任何模型，见 `examples/config.toml`。
 
@@ -295,7 +295,7 @@ extensions = [
 - `T2`：`M2` → `M3` → `M1` → `M0`
 - `T3`：`M3` → `M2` → `M1` → `M0`
 
-因此允许 `T3` 任务在没有可用 `M3` 时降级选择 `M2`、再 `M1`、最后 `M0`，模型等级只决定偏好顺序，不构成承接准入限制，`T3` 也不限定只能使用 `M3`；同一等级内多个候选再按模态、thinking 与任务适配度选择。“只有任务本身就是 `T3` 时，首次任务定级才能直接定为 `T3`”是任务定级规则，不是模型选择限制。`model-tag.toml` 中的 `tags` 只记录图片识别等确有区分度的标签，普通任务类型不作标签，无标签时用 `[]`。标签路由先应用硬限制并筛选 `tags` 覆盖任务需求的可执行已配置组合：标签匹配集合非空时，只在标签集合内按上述等级顺序选择（允许低等级标签组合兜底，例如 `level=M1` 且带 `tags=图片识别` 的组合可承接 `T2` 图片任务）；标签匹配集合为空时，才回退普通可执行已配置候选按同一顺序选择。任务无标签需求时直接在普通可执行已配置候选中按上述顺序选择。等级选择、降级与标签路由都不能绕过 scope、运行时可用性、运行时模态、`thinking_supported`、配置存在性或 `agent_type` 等硬限制。
+因此允许 `T3` 任务在没有可用 `M3` 时降级选择 `M2`、再 `M1`、最后 `M0`，模型等级只决定偏好顺序，不构成承接准入限制，`T3` 也不限定只能使用 `M3`；同一等级内多个候选再按模态、thinking 与任务适配度选择。“只有任务本身就是 `T3` 时，首次任务定级才能直接定为 `T3`”是任务定级规则，不是模型选择限制。`model-tag.toml` 中的 `tags` 只记录图片识别等确有区分度的标签，普通任务类型不作标签，无标签时用 `[]`。标签路由先应用硬限制并筛选 `tags` 覆盖任务需求的可执行已配置组合：标签匹配集合非空时，只在标签集合内按上述等级顺序选择（允许低等级标签组合兜底，例如 `level=M1` 且带 `tags=图片识别` 的组合可承接 `T2` 图片任务）；标签匹配集合为空时，才回退普通可执行已配置候选按同一顺序选择。任务无标签需求时直接在普通可执行已配置候选中按上述顺序选择。等级选择、降级与标签路由都不能绕过 scope、运行时可用性、运行时模态、组合 thinking 受运行时支持、配置存在性或 `agent_type` 等硬限制。
 
 `billing_type`、`size`、`strengths`、`excluded_tasks`、`notes`、`thinking_levels` 不是当前结构的有效字段，出现时会明确报错。无法读取、非法 TOML 或结构校验失败都会使整份配置原子失败，需要用户或开发者手动修正。配置错误时，扩展仍注入完整运行时目录供配置助手查看和用户修正，但不提供任何可执行委派候选，也不启用主 Agent 回退。
 
@@ -360,8 +360,8 @@ tools: read, grep, find, ls
 | `label` | string | create、resume | 无默认值；本次运行的任务短标题；trim 后非空、单行（原串不含 `\r`、`\n`、NUL），硬上限 80 字符；create 先由 schema 按原始字符串卡 `1..80`，再由 execute 查 trim 后非空与无换行/NUL；resume 由 schema 查原始 `minLength: 1`，execute 按 trim 后长度 `1..80` 且原串无换行/NUL 检查；保存与重复比较用 trim 后字符串；建议控制在 20 字以内（推荐值，不是硬上限）；resume 必须根据本轮任务重新生成，不得沿用旧标题 |
 | `agent_type` | string | create | 无默认值；当前启用目录中的精确 agent 类型 |
 | `prompt` | string | create、resume | 无默认值；本轮完整、自包含的任务指令 |
-| `model` | string | create | 无默认值；精确的 `provider/modelId` |
-| `thinking` | string | create | 无默认值；只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，且为 Pi 运行时支持的单值思考强度 |
+| `model` | string | create | 无默认值；从当前委派候选目录的同一条记录复制的精确 `provider/modelId` |
+| `thinking` | string | create | 无默认值；只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，且必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选 |
 | `resume` | string | resume | 无默认值；当前父会话可见 records 中存在、当前不在排队或运行中、且具有磁盘上已落盘持久子会话文件（`sessionFile`）的真实 `agent_id`；不要求上一轮 `status` 为 `completed` |
 
 `mode` 合法后，运行时按模式白名单复制到新任务数组，不修改原始输入。create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段；resume 只保留 `mode`、`label`、`resume`、`prompt`，不保留 `agent_type`、`model`、`thinking` 或未知字段。`running_mode` 不属于任何模式白名单，不能代替 `mode`。
@@ -432,8 +432,8 @@ resume 沿用创建时的 agent 定义快照、工具、模型和 thinking，但
 | `unknown_resume` | ID 未知或当前父会话不可见；使用真实可见 ID，或携带自包含 handoff 完整 create |
 | `resume_busy` | agent 正在排队/运行，或同批重复 resume 同一 ID；等待结束后按依赖顺序重试 |
 | `resume_unavailable` | 持久会话缺失、快照损坏/缺失、快照安全归一化失败，或工作目录不一致/已失效；按具体原因恢复，需变更配置时完整 create 并携带 handoff |
-| `model_unavailable` | 模型不可用或不满足新建组合条件；create 从当前候选目录复制精确 `model`/`thinking`，resume 沿用原配置，失败多因运行时可用性或 scope 变化 |
-| `unsupported_thinking` | 原模型或目标 thinking 不受运行时支持；create 从候选目录选受支持组合，resume 必要时携带 handoff 新建 |
+| `model_unavailable` | 模型不可用或不满足新建组合条件；create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`，resume 沿用原配置，失败多因运行时可用性或 scope 变化 |
+| `unsupported_thinking` | 原模型或目标 thinking 不受运行时支持；create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`，resume 必要时携带 handoff 新建 |
 | `spawn_failed` | 子进程启动失败；检查 provider、扩展白名单和运行环境 |
 | `provider_error` | provider 执行失败；按返回的错误证据排查，不自动换模型 |
 | `model_mismatch` | 返回模型与请求不一致；保留证据并排查 provider 或运行时 |
