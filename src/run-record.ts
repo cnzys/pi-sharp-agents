@@ -68,6 +68,15 @@ function truncateEvidence(text: string, maxBytes: number, maxLines: number): str
 		: text;
 }
 
+// Timeout guidance for the main agent. A timeout usually means the worker ran out of wall-clock
+// budget, not that the task failed, so the model needs explicit recovery instructions. It is kept
+// out of run.error.message so persisted diagnostics stay a single stable sentence.
+const TIMEOUT_RESUME_RECOVERY =
+	"recovery: This run can be resumed: prefer mode=resume with the real agent_id shown above, a new label, and a self-contained prompt telling the original agent to continue from its existing context, partial results, and file changes. A resume is a new run under the same execution.task_timeout_sec limit and does not bypass the timeout; the extension never retries automatically. Do not resume mechanically: if timeouts repeat without substantive progress, or evidence shows the task needs splitting, a blocked tool or environment, or an unsuitable configuration, adjust accordingly (split the task, unblock it, or change execution.task_timeout_sec in config.toml after all queued and running tasks finish, then /reload). A timeout alone is not evidence of insufficient model capability. If resume is rejected (for example resume_unavailable), start mode=create with a complete handoff and never invent an agent_id.";
+
+const TIMEOUT_CREATE_RECOVERY =
+	"recovery: This run has no resumable persistent child session (the session file or a real agent_id is missing), so it cannot be resumed; start mode=create with a complete handoff covering the partial results, evidence, and file changes available for this run, and never invent an agent_id. A timeout alone is not evidence of insufficient model capability; if the same task times out again, split it or change execution.task_timeout_sec in config.toml after all queued and running tasks finish, then /reload. The extension never retries automatically.";
+
 export function getFailureEvidence(run: AgentRun): string {
 	const evidence: string[] = [];
 	if (run.error) {
@@ -77,6 +86,10 @@ export function getFailureEvidence(run: AgentRun): string {
 		if (run.error.diagnosticPath) evidence.push(`diagnostics: ${run.error.diagnosticPath}`);
 		if (run.error.stderr?.trim()) {
 			evidence.push(`stderr:\n${truncateEvidence(run.error.stderr.trim(), 12 * 1024, 300)}`);
+		}
+		// Recovery guidance goes before partial output so a long partial output cannot truncate it away.
+		if (run.error.kind === "timeout") {
+			evidence.push(run.sessionFile && run.agentId ? TIMEOUT_RESUME_RECOVERY : TIMEOUT_CREATE_RECOVERY);
 		}
 	}
 	if (run.output.trim()) evidence.push(`partial output:\n${truncateEvidence(run.output.trim(), 24 * 1024, 1000)}`);

@@ -20,9 +20,18 @@
 
 子进程不做 skill 或 context 文件隔离：子进程未传 `--no-skills` 或 `--no-context-files`，`--no-extensions` 只过滤扩展路径。用户级 skills、包通过 `pi.skills` 声明的 skills（含 `-e` 包源附带 skills）及符合 Pi 项目信任规则的项目级 skills 仍按 Pi 规则加载，子代理可用 `read` 按需读取 `SKILL.md`；context 文件（如 `AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`）按 Pi 规则从 agentDir 与 cwd 向上祖先目录加载，context 加载不额外检查 `projectTrusted`。skill 是指令引导而非权限沙箱，不授予也不收回工具权限。
 
-修改任务按条件 Explore → `coder`/`documentalist` Worker → 固定 `reviewer` → 主 Agent 交付执行报告执行。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，必须先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可直接把局部任务契约派给对应 Worker；主 Agent 不亲自写源码或文档。
+修改任务按条件 Explore → `coder`/`documentalist` Worker →（需要时）`reviewer` → 主 Agent 交付执行报告执行。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，必须先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可直接把局部任务契约派给对应 Worker；主 Agent 不亲自写源码或文档。
 
-Explore 路径中，`explore` 只读分析需求与项目现状并设计执行方案，遇到歧义返回问题清单请求“替我询问用户”，由主 Agent 代 Explore 向用户询问后 resume 原 `explore` 直至方案明确。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`（严禁传 `agent_type="Worker"`），尽可能按清晰边界拆成独立小任务并行执行（不为拆分而拆分，有依赖分批串行）。所有修改由 Worker 自检后首次新建 `reviewer` 单独成批调用（subagent_arr 只含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批）。首次审核依据分两种：Explore 路径的首次 reviewer 审核在 prompt 中附上 Explore 最终方案原文文件的真实绝对路径（`output_file`）、关键验收摘要、改动范围与验证结果，Reviewer 用 `read` 读全原文再审，残缺、截断或无法完整读取时不得通过；直接局部路径不得伪造 `output_file` 或写假方案 `.md`，须在自包含 prompt 中写明 `【审核依据类型】直接局部任务契约`、用户原始目标与已确认决策、精确目标文件、明确行为/修改内容、验收标准、改动范围与验证结果，关键信息缺失或矛盾时审核不通过。不通过时 resume 原 Worker 修复再 resume 原 `reviewer` 复审，明确审核通过后主 Agent 才交付执行报告。纯读取、检索、解释、日志统计和只读调研只做只读委派并由主 Agent 汇总，不创建 Worker、不追加 `reviewer`，`explore` 对纯事实检索直接返回事实。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
+是否委派 `reviewer`：
+- **必须委派**：跨模块改动、行为影响较大、需求模糊、权限或安全相关，或 Worker 自检不足以覆盖风险时，必须委派 `reviewer` 审核，并在 `reviewer` 明确“审核通过”后交付。
+- **无需委派**：低风险、边界明确的局部修改，Worker 自检充分并在交接中说明修改内容、验证命令与结果后，可直接交付，不强制委派 `reviewer`。
+- **主 Agent 自行判断**：介于上述两者之间时，由主 Agent 判断是否需要独立检查；需要就委派 `reviewer`，不需要就跳过。
+
+主 Agent 不增加一道实质检查：认为需要独立检查时委派 `reviewer`；决定不委派时，相信 Worker 自检与交接报告并交付，不亲自检查实际 diff 或独立复核。
+
+首次审核新建且单独成批、Explore `output_file` / 直接局部任务契约审核依据、审核不通过后的返工与复审规则，仅在本次决定需要 `reviewer` 时适用。
+
+Explore 路径中，`explore` 只读分析需求与项目现状并设计执行方案，遇到歧义返回问题清单请求“替我询问用户”，由主 Agent 代 Explore 向用户询问后 resume 原 `explore` 直至方案明确。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`（严禁传 `agent_type="Worker"`），尽可能按清晰边界拆成独立小任务并行执行（不为拆分而拆分，有依赖分批串行）。需要 reviewer 时，由 Worker 自检后首次新建 `reviewer` 单独成批调用（subagent_arr 只含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批）。需要 Reviewer 时，首次审核依据分两种：Explore 路径的首次 reviewer 审核在 prompt 中附上 Explore 最终方案原文文件的真实绝对路径（`output_file`）、关键验收摘要、改动范围与验证结果，Reviewer 用 `read` 读全原文再审，残缺、截断或无法完整读取时不得通过；直接局部路径不得伪造 `output_file` 或写假方案 `.md`，须在自包含 prompt 中写明 `【审核依据类型】直接局部任务契约`、用户原始目标与已确认决策、精确目标文件、明确行为/修改内容、验收标准、改动范围与验证结果，关键信息缺失或矛盾时审核不通过。需要 Reviewer 且不通过时 resume 原 Worker 修复再 resume 原 `reviewer` 复审；需要 Reviewer 时，明确审核通过后主 Agent 才交付执行报告；未委派 Reviewer 时，主 Agent 直接按 Worker 自检与交接报告交付，不亲自检查实际 diff 或独立复核。纯读取、检索、解释、日志统计和只读调研只做只读委派并由主 Agent 汇总，不创建 Worker、不追加 `reviewer`，`explore` 对纯事实检索直接返回事实。外部资料调研不能交给没有外部工具的 `explore`，应根据目的选择有相应工具的专业类型；没有合适类型时才使用 `generalist`。
 
 ## 委派参数与排障参考
 
@@ -58,7 +67,7 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 | `spawn_failed` | 检查 provider、扩展白名单与运行环境 |
 | `provider_error` | 按 provider 错误证据排查，不自动换模型 |
 | `model_mismatch` | 保留证据并排查 provider 或运行时 |
-| `timeout` | 缩小任务或调整配置后重新委派 |
+| `timeout` | 超过任务超时；若原 `agent_id` 可 resume（持久化子会话文件存在），优先用真实 `agent_id` 携带本轮新 `label` 和自包含 `prompt` resume，让原 Worker 利用已有上下文、部分结果和文件改动继续完成任务。resume 是仍受 `execution.task_timeout_sec` 约束的新运行，不是绕过超时，扩展不会自动重试；不要机械无限 resume：多次超时无实质进展、任务需要拆分、工具/环境阻塞或原配置不适用时，按证据拆分任务、修复阻塞或等待所有任务结束后修改配置并 `/reload`，需更换模型/配置时携带完整 handoff 新建。原会话不可 resume 时携带完整 handoff 新建；超时本身不是模型能力不足的证据 |
 | `output_limit` | 拆分任务或要求结构化摘要 |
 | `aborted` | 确认取消原因后重新委派 |
 | `unknown_failure` | 依据完整失败证据报告，不猜测原因 |

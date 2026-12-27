@@ -102,6 +102,11 @@ test("reviewer covers code, documentation, and mixed-change review responsibilit
 	assert.match(prompt, /先按严重度（高 \/ 中 \/ 低），再按归属模块或负责 Worker/);
 	assert.match(prompt, /收到 resume 复审请求时，必须对照上一轮报告中的问题逐项核验是否已解决，并检查本轮修复是否引入新的缺陷/);
 	assert.ok(prompt.includes("shell：仅允许只读 git 命令——`git status`、`git diff`、`git log`、`git show`、`git blame`。禁止执行其他一切命令"));
+	assert.match(prompt, /## 验证边界与未验证事项/);
+	assert.match(prompt, /能用只读手段核实的事项/);
+	assert.match(prompt, /应实际核对后再作为结论，不把猜测写成事实/);
+	assert.match(prompt, /需要写操作、执行破坏性命令、访问生产环境或超出上述权限的验证不由你执行，也不作为审核通过的前提/);
+	assert.match(prompt, /在报告中列为未验证事项并说明原因/);
 });
 
 test("coder excludes documentation and returns mixed-task documentation work", (t) => {
@@ -122,6 +127,14 @@ test("coder excludes documentation and returns mixed-task documentation work", (
 	assert.match(prompt, /收到 resume 带来的 Reviewer 问题清单时，逐项修复归属自己负责的问题，保留仍然有效的既有改动/);
 	assert.match(prompt, /供主 Agent resume 原 Reviewer 复审/);
 	assert.match(prompt, /不擅自修改需求或替用户决策；将问题、相关证据与可选处理方向作为阻塞项返回主 Agent/);
+	assert.match(prompt, /# 验证与复现/);
+	assert.match(prompt, /先用当前权限内安全可用的手段复现或取证/);
+	assert.match(prompt, /再判断原因；不要只凭代码推测就下结论/);
+	assert.match(prompt, /通过 `run_service` 查看本地开发\/测试服务状态与日志/);
+	assert.match(prompt, /不为验证重复已有充分证据的检查，也不要求每项任务都做界面或浏览器操作/);
+	assert.match(prompt, /不要求验证，但在交接中说明未验证的原因与范围/);
+	assert.match(prompt, /权限、只读边界与高风险操作确认优先于本条/);
+	assert.match(prompt, /不得为验证越权访问生产环境、扩大授权范围或执行破坏性、不可逆操作/);
 });
 
 test("explore excludes external research from its local read-only scope", (t) => {
@@ -152,6 +165,12 @@ test("explore excludes external research from its local read-only scope", (t) =>
 	assert.match(prompt, /在修改类任务中按条件承担类似 Plan 模式的需求分析与方案设计职责/);
 	assert.match(prompt, /直接局部路径/);
 	assert.match(prompt, /不经你产出方案/);
+	assert.match(prompt, /## 只读验证与未验证事项/);
+	assert.match(prompt, /能用只读工具核实的事实/);
+	assert.match(prompt, /应实际核实后再作为结论，不凭推测补全/);
+	assert.match(prompt, /需要 shell、写操作、界面操作或外部连接才能验证的事项不在你的权限内/);
+	assert.match(prompt, /列为未验证事项并写明原因/);
+	assert.match(prompt, /由主 Agent 安排具备工具的 Worker 执行/);
 });
 
 test("documentalist only changes assigned documents and leaves implementation work to coder", (t) => {
@@ -175,6 +194,19 @@ test("documentalist only changes assigned documents and leaves implementation wo
 	assert.match(prompt, /收到 resume 带来的 Reviewer 问题清单时，逐项修复归属自己负责的问题，保留仍然有效的既有改动/);
 	assert.match(prompt, /供主 Agent resume 原 Reviewer 复审/);
 	assert.match(prompt, /不擅自改动需求或自行定案/);
+});
+
+test("generalist keeps inherited tools and requires safe verification before conclusions", (t) => {
+	const cwd = tempDir(t);
+	const config = configFor(cwd, path.join(cwd, "agent"), "user");
+	const generalist = discoverAgents(config).agents.get("generalist");
+	const prompt = generalist?.systemPrompt;
+	assert.ok(generalist && prompt);
+	assert.equal(generalist.tools, undefined);
+	assert.match(prompt, /能用现有工具安全验证或复现的事项/);
+	assert.match(prompt, /应先实际验证再下结论；无法验证时说明原因与未验证范围/);
+	assert.match(prompt, /不为验证而越权访问生产环境、扩大授权范围或执行破坏性操作/);
+	assert.match(prompt, /也不要求所有任务都做界面或浏览器操作/);
 });
 
 test("trusted project agents override user agents, which override built-ins", (t) => {

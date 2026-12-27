@@ -27,13 +27,22 @@ disable-model-invocation: false
 
 `Agent` 工具负责校验这些参数、执行子进程并返回结果。扩展不会根据任务内容自动分类后更换模型，不会省略显式路由参数，也不会在失败后自动替换模型、重试或升级难度。
 
-修改任务按条件 Explore → `coder`/`documentalist` Worker → 固定 `reviewer` → 主 Agent 交付执行报告执行。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可直接把局部任务契约派给对应 Worker。主 Agent 不亲自写源码或文档。
+修改任务按条件 Explore → `coder`/`documentalist` Worker →（需要时）`reviewer` → 主 Agent 交付执行报告执行。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可直接把局部任务契约派给对应 Worker。主 Agent 不亲自写源码或文档。
 
-Explore 路径中，`explore` 只读分析需求与项目现状并设计执行方案；遇到不明确问题时返回问题清单请求“替我询问用户”，主 Agent 代 Explore 向用户询问后 resume 原 `explore`（可反复多轮，直到形成明确的最终执行方案），不自行替用户做需求决策。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`：调用时仍填写精确的 `coder`、`documentalist` 等类型，并尽可能拆成职责与文件边界清晰、无共享可变状态和同批冲突的独立小任务并行执行（不为拆分而拆分，有依赖则分批串行）。Worker 自检后首次新建 `reviewer` 并单独成批调用（subagent_arr 仅含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批）。首次审核依据分两种：Explore 路径的首次 reviewer 审核在 prompt 中附上 Explore 最终方案原文文件的真实绝对路径（工具返回头部的 `output_file`）、关键验收摘要、改动范围与验证结果，Reviewer 先用 `read` 读全原文再审，方案残缺、截断或无法完整读取时不得通过；直接局部路径不得伪造 Explore `output_file`，也不写假方案 `.md` 凑路径，而是在自包含 prompt 中写明 `【审核依据类型】直接局部任务契约`、用户原始目标与已确认决策、精确目标文件、明确行为/修改内容、验收标准、改动范围与验证结果，关键信息缺失或矛盾时审核不通过。审核不通过时按归属 resume 原 Worker 修复、再 resume 原 `reviewer` 复审，Reviewer 明确审核通过后才由主 Agent 向你交付任务执行报告。
+是否委派 `reviewer`：
+- **必须委派**：跨模块改动、行为影响较大、需求模糊、权限或安全相关，或 Worker 自检不足以覆盖风险时，必须委派 `reviewer` 审核，并在 `reviewer` 明确“审核通过”后交付。
+- **无需委派**：低风险、边界明确的局部修改，Worker 自检充分并在交接中说明修改内容、验证命令与结果后，可直接交付，不强制委派 `reviewer`。
+- **主 Agent 自行判断**：介于上述两者之间时，由主 Agent 判断是否需要独立检查；需要就委派 `reviewer`，不需要就跳过。
+
+主 Agent 不增加一道实质检查：认为需要独立检查时委派 `reviewer`；决定不委派时，相信 Worker 自检与交接报告并交付，不亲自检查实际 diff 或独立复核。
+
+首次审核新建且单独成批、Explore `output_file` / 直接局部任务契约审核依据、审核不通过后的返工与复审规则，仅在本次决定需要 `reviewer` 时适用。
+
+Explore 路径中，`explore` 只读分析需求与项目现状并设计执行方案；遇到不明确问题时返回问题清单请求“替我询问用户”，主 Agent 代 Explore 向用户询问后 resume 原 `explore`（可反复多轮，直到形成明确的最终执行方案），不自行替用户做需求决策。“Worker”是 `coder`、`documentalist` 等工作 subagent 的统称，不是 `agent_type`：调用时仍填写精确的 `coder`、`documentalist` 等类型，并尽可能拆成职责与文件边界清晰、无共享可变状态和同批冲突的独立小任务并行执行（不为拆分而拆分，有依赖则分批串行）。需要 reviewer 时，Worker 自检后首次新建 `reviewer` 并单独成批调用（subagent_arr 仅含这 1 个任务，不与其他任务或其他首次审核 reviewer 混批）。需要 Reviewer 时，首次审核依据分两种：Explore 路径的首次 reviewer 审核在 prompt 中附上 Explore 最终方案原文文件的真实绝对路径（工具返回头部的 `output_file`）、关键验收摘要、改动范围与验证结果，Reviewer 先用 `read` 读全原文再审，方案残缺、截断或无法完整读取时不得通过；直接局部路径不得伪造 Explore `output_file`，也不写假方案 `.md` 凑路径，而是在自包含 prompt 中写明 `【审核依据类型】直接局部任务契约`、用户原始目标与已确认决策、精确目标文件、明确行为/修改内容、验收标准、改动范围与验证结果，关键信息缺失或矛盾时审核不通过。需要 Reviewer 且审核不通过时，按归属 resume 原 Worker 修复、再 resume 原 `reviewer` 复审；需要 Reviewer 时，Reviewer 明确审核通过后才由主 Agent 向你交付任务执行报告；未委派 Reviewer 时，主 Agent 直接按 Worker 自检与交接报告交付，不亲自检查实际 diff 或独立复核。
 
 纯读取、检索、解释、日志统计和只读调研只进行只读委派并由主 Agent 汇总回答，不创建 Worker，也不追加 `reviewer`；`explore` 对纯事实检索直接返回事实，不强行出方案或追问。外部资料调研不能交给没有外部工具的 `explore`，应选择具备相应工具的专业类型。文档撰写、修改、重构和审校交给 `documentalist`，源代码、测试和运行配置交给 `coder`，没有更合适的专业类型时才使用 `generalist`。子 agent 不得继续委派。
 
-同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，必须按依赖顺序分次调用，不能为了合并而并行。首次新建 reviewer 审核须单独成批调用，不与上述同轮任务合并进同一个 subagent_arr。
+同一轮已经确定且彼此独立的 create/resume 任务，应尽可能收集到同一个 `subagent_arr`，只调用一次 `Agent`，让界面把该批任务显示为一棵多节点树。存在结果依赖、需要串行返工或需要对同一 agent 连续 resume 时，必须按依赖顺序分次调用，不能为了合并而并行。需要首次新建 reviewer 审核时须单独成批调用，不与上述同轮任务合并进同一个 subagent_arr。
 
 ## 新建委派的模型候选
 
@@ -90,7 +99,7 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 
 ## 新建与 resume
 
-`subagent_arr` 是必填调用参数，每一项可以是新建任务，也可以是 resume 任务。每项必须显式提供 `mode`，严格取 `"create"` 或 `"resume"`；字段名是 `mode`，不是 `running_mode`。参数先经 `prepareArguments` 处理，再进入 Pi schema 校验和 `execute`；`mode` 缺失、空串、非字符串或非法值（含只传 `running_mode`）会在 schema 阶段被拒绝，不根据 `resume` 推断模式，不 trim，也不忽略大小写。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同批任务保持原始顺序并共享一次批次执行，同一数组内的任务标题必须唯一。没有真实现存 `agent_id` 时必须使用完整 create。严禁虚构 ID，或使用空串、`none`、`create`、`__create__`、`__new__` 等占位值。
+`subagent_arr` 是必填调用参数，每一项可以是新建任务，也可以是 resume 任务。每项必须显式提供 `mode`，严格取 `"create"` 或 `"resume"`；字段名是 `mode`，不是 `running_mode`。参数先经 `prepareArguments` 处理，再进入 Pi schema 校验和 `execute`；`mode` 缺失、空串、非字符串或非法值（含只传 `running_mode`）会在 schema 阶段被拒绝，不根据 `resume` 推断模式，不 trim，也不忽略大小写。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同批任务保持原始顺序并共享一次批次执行，同一数组内的任务标题必须唯一。没有真实现存 `agent_id` 时必须使用完整 create。严禁虚构 ID。
 
 两种模式的完整形状为：
 
@@ -178,7 +187,7 @@ resume 忽略模型池条目和主 Agent 回退，准入要求 records 中存在
 | `spawn_failed` | 检查 provider、扩展白名单与运行环境 |
 | `provider_error` | 按 provider 错误证据排查，不自动换模型 |
 | `model_mismatch` | 返回模型与请求不一致；保留证据排查 provider 或运行时 |
-| `timeout` | 缩小任务或调整配置后重新委派 |
+| `timeout` | 超过任务超时；若原 `agent_id` 可 resume（持久化子会话文件存在），优先用真实 `agent_id` 携带本轮新 `label` 和自包含 `prompt` resume，让原 Worker 利用已有上下文、部分结果和文件改动继续完成任务。resume 是仍受 `execution.task_timeout_sec` 约束的新运行，不是绕过超时，扩展不会自动重试；不要机械无限 resume：多次超时无实质进展、任务需要拆分、工具/环境阻塞或原配置不适用时，按证据拆分任务、修复阻塞或等待所有任务结束后修改配置并 `/reload`，需更换模型/配置时携带完整 handoff 新建。原会话不可 resume 时携带完整 handoff 新建；超时本身不是模型能力不足的证据 |
 | `output_limit` | 拆分任务或要求结构化摘要 |
 | `aborted` | 确认取消原因后重新委派 |
 | `unknown_failure` | 依据完整失败证据报告，不猜测原因 |

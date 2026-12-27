@@ -764,6 +764,7 @@ test("timeout uses the failure kind timeout and cancelAll terminates every owned
 	await t.test("timeout", async () => {
 		const current = fixture();
 		current.request.timeoutSec = 0.01;
+		const sessionFile = current.writeSession();
 		const signals: string[] = [];
 		const { executor, children } = harness({
 			killGraceMs: 50,
@@ -773,11 +774,16 @@ test("timeout uses the failure kind timeout and cancelAll terminates every owned
 			},
 		});
 		const run = await executor.execute(current.request, undefined);
+		// A timeout ends the single run: the persisted child session is backfilled for a later
+		// explicit resume, and the extension never spawns a retry on its own.
 		assert.equal(children.length, 1);
 		assert.equal(run.status, "failed");
 		assert.equal(run.error?.kind, "timeout");
+		assert.equal(run.error?.message, "Subagent timed out after 0.01 seconds");
+		assert.equal(run.sessionFile, sessionFile);
 		assert.deepEqual(signals, ["SIGTERM"]);
 		assert.equal(executor.activeCount(), 0);
+		assert.equal(children.length, 1);
 	});
 
 	await t.test("cancelAll", async () => {

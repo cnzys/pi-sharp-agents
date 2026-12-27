@@ -1835,6 +1835,83 @@ test("unknown_agent, agent_disabled, and resume_unavailable recovery hints reach
 	assert.equal(managerCalls, 1);
 });
 
+test("timeout runs return resume-first recovery guidance while provider errors do not", async (t) => {
+	clearSubagentMarker(t);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-tool-timeout-recovery-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+	const agentDef = (name: string) => ({
+		name, description: name, systemPrompt: name, source: "user", filePath: `${name}.md`, ignoredDirectives: [],
+	});
+	const runtime = {
+		pi: { appendEntry: () => {} },
+		records,
+		manager: {
+			isAgentBusy: () => false,
+			runBatch: async (batch: ExecutionRequest[]) => {
+				for (const request of batch) {
+					request.run.sessionFile = path.join(root, "sessions", `${request.run.agentId}.jsonl`);
+					if (request.run.label === "Timed out task") {
+						request.run.status = "failed";
+						request.run.error = { kind: "timeout", message: "Subagent timed out after 900 seconds" };
+					} else {
+						request.run.status = "failed";
+						request.run.error = { kind: "provider_error", message: "provider failed" };
+					}
+				}
+				return batch.map((request) => request.run);
+			},
+		},
+		getConfig: () => ({
+			version: 1,
+			execution: { maxTasksPerCall: 8, maxConcurrency: 2, taskTimeoutSec: 900, agentScope: "user", confirmProjectAgents: false },
+			subagentExtensions: [],
+			paths: {},
+		}) as unknown as ConfigSnapshot,
+		getConfigError: () => undefined,
+		getRegistry: () => ({ agents: new Map([["coder", agentDef("coder")]]), diagnostics: [] }),
+		getModelPoolEntries: () => ({
+			"runtime-model-low": {
+				model: "p/runtime-model", thinking: "low", level: "M1", label: "runtime-model-low",
+				tags: [], modalities: ["text"],
+			} satisfies ModelPoolEntry,
+		}),
+	} as unknown as AgentToolRuntime;
+	const ctx = {
+		cwd: root,
+		sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+		modelRegistry: { getAvailable: () => [model] },
+		model,
+		thinkingLevel: "low",
+		scopedModels: [],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionToolContext;
+	const tool = createAgentTool(runtime);
+	const result = await tool.execute("timeout-recovery", {
+		subagent_arr: [
+			{ mode: "create", label: "Timed out task", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low" },
+			{ mode: "create", label: "Provider error task", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low" },
+		],
+	}, undefined, undefined, ctx);
+	const [timeoutRun, providerRun] = result.details.results;
+	assert.equal(timeoutRun?.error?.kind, "timeout");
+	assert.equal(providerRun?.error?.kind, "provider_error");
+	const [timeoutBlock, providerBlock] = textOf(result).split("\n\n---\n\n");
+	assert.ok(timeoutRun?.agentId, "timeout run must carry a real agent_id");
+	assert.ok(timeoutBlock!.includes(`agent_id: ${timeoutRun!.agentId}`));
+	assert.match(timeoutBlock!, /timeout: Subagent timed out after 900 seconds/);
+	assert.match(timeoutBlock!, /recovery: /);
+	assert.match(timeoutBlock!, /prefer mode=resume/);
+	assert.match(timeoutBlock!, /real agent_id shown above/);
+	assert.match(timeoutBlock!, /does not bypass the timeout/);
+	assert.match(timeoutBlock!, /never retries automatically/);
+	assert.match(providerBlock!, /provider_error: provider failed/);
+	assert.doesNotMatch(providerBlock!, /recovery:/);
+	assert.doesNotMatch(providerBlock!, /mode=resume/);
+	assert.doesNotMatch(providerBlock!, /complete handoff/);
+});
+
 test("create and resume model preflight errors emit branch-specific recovery hints in result content", async (t) => {
 	clearSubagentMarker(t);
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-tool-model-recovery-"));
