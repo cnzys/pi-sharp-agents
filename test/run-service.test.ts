@@ -423,6 +423,40 @@ test("stopAll stops every active service", async (t) => {
 	assert.deepEqual(list.services.map((service) => service.status), ["stopped", "stopped"]);
 });
 
+test("win32 termination runs taskkill asynchronously and stops the service", async (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "sharp-run-service-win32-"));
+	const script = writeScript(root, `
+const fs = require("node:fs");
+const path = require("node:path");
+fs.writeFileSync(path.join(process.cwd(), "ready.pid"), String(process.pid));
+setInterval(() => {}, 1000);
+`);
+	const manager = new RunServiceManager({
+		projectRoot: root,
+		trustedProject: true,
+		sessionId: "win32-session",
+		platform: "win32",
+	});
+	t.after(async () => {
+		await manager.stopAll(3000);
+		fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+	});
+	started(await manager.start(startInput(script, "svc")));
+	await waitForStatus(manager, "svc", "running");
+
+	const startedAt = Date.now();
+	const result = await manager.stop("svc");
+	const elapsed = Date.now() - startedAt;
+	assert.ok("taskId" in result, JSON.stringify(result));
+	assert.equal(result.status, "stopping");
+	assert.ok(elapsed < 500, `stop() blocked for ${elapsed}ms`);
+
+	await waitFor(async () => {
+		const list = await manager.list();
+		return "services" in list && list.services.some((service) => service.service === "svc" && service.status === "stopped");
+	}, 3000);
+});
+
 interface HttpResponse {
 	status: number;
 	headers: IncomingHttpHeaders;

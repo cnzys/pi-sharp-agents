@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, realpath, rename, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -22,6 +22,8 @@ export interface RunServiceManagerOptions {
 	projectRoot: string;
 	trustedProject: boolean;
 	sessionId: string;
+	/** Test-injectable platform override; defaults to process.platform. */
+	platform?: NodeJS.Platform | undefined;
 }
 
 export type RunServiceTaskStatus = "starting" | "running" | "stopping" | "stopped" | "failed";
@@ -272,6 +274,7 @@ async function closeParentFds(task: RunServiceTask): Promise<void> {
 export class RunServiceManager {
 	private readonly projectRoot: string;
 	private readonly sessionId: string;
+	private readonly platform: NodeJS.Platform;
 	private readonly tasks = new Map<string, RunServiceTask>();
 	private readonly startQueues = new Map<string, Promise<void>>();
 	private readonly pendingStarts = new Set<Promise<void>>();
@@ -281,6 +284,7 @@ export class RunServiceManager {
 	constructor(private readonly options: RunServiceManagerOptions) {
 		this.projectRoot = path.resolve(options.projectRoot);
 		this.sessionId = safeSessionId(options.sessionId);
+		this.platform = options.platform ?? process.platform;
 	}
 
 	async start(input: RunServiceStartInput): Promise<RunServiceManagerStartResult> {
@@ -531,7 +535,7 @@ export class RunServiceManager {
 				cwd,
 				env,
 				shell: false,
-				detached: process.platform !== "win32",
+				detached: this.platform !== "win32",
 				windowsHide: true,
 				stdio: ["ignore", task.stdoutFd!.fd, task.stderrFd!.fd],
 			});
@@ -655,18 +659,8 @@ export class RunServiceManager {
 	private terminate(task: RunServiceTask): void {
 		const pid = task.pid ?? task.child?.pid;
 		if (pid === undefined) return;
-		if (process.platform === "win32") {
-			const taskkill = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-			const result = spawnSync(taskkill, ["/PID", String(pid), "/T", "/F"], {
-				stdio: "ignore",
-				windowsHide: true,
-				timeout: 2000,
-			});
-			if (result.error || result.status !== 0) {
-				task.message = `taskkill failed: ${result.error?.message ?? `exit code ${String(result.status)}`}`;
-				task.error = task.message;
-				this.persistMeta(task);
-			}
+		if (this.platform === "win32") {
+			this.terminateWindows(task, pid);
 			return;
 		}
 
@@ -700,6 +694,45 @@ export class RunServiceManager {
 					this.finishCleanup(task);
 				}
 			}, STOP_GRACE_MS);
+			task.killTimer.unref?.();
+		}
+	}
+
+	private terminateWindows(task: RunServiceTask, pid: number): void {
+		const taskkill = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+		let killer: ChildProcess;
+		try {
+			killer = spawn(taskkill, ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+		} catch (error) {
+			this.recordTerminationFailure(task, `taskkill failed: ${errorMessage(error)}`);
+			this.killChildFallback(task);
+			return;
+		}
+		let settled = false;
+		const failure = (message: string) => {
+			if (settled) return;
+			settled = true;
+			this.recordTerminationFailure(task, message);
+			this.killChildFallback(task);
+		};
+		killer.once("error", (error) => failure(`taskkill failed: ${errorMessage(error)}`));
+		killer.once("exit", (code) => {
+			if (code === 0) settled = true;
+			else failure(`taskkill failed: exit code ${String(code)}`);
+		});
+	}
+
+	private recordTerminationFailure(task: RunServiceTask, message: string): void {
+		task.message = message;
+		task.error = message;
+		this.persistMeta(task);
+	}
+
+	private killChildFallback(task: RunServiceTask): void {
+		try {
+			task.child?.kill("SIGTERM");
+		} catch {
+			// The child may already have exited; onExit/onClose advance the state machine.
 		}
 	}
 
