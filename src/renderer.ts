@@ -1,14 +1,24 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, Spacer, Text, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import {
+	Markdown,
+	Text,
+	truncateToWidth,
+	type Component,
+	type TuiMouseEvent,
+	type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 import type { AgentRun, AgentToolDetails, AgentToolInput } from "./types.ts";
 
 export const AGENT_SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 export const AGENT_SPINNER_INTERVAL_MS = 80;
+export const AGENT_RESULT_HINT = "click a row to view its details";
 
 export interface AgentRendererState {
 	timer?: NodeJS.Timeout | undefined;
 	frameIndex?: number;
+	/** 用户点击选中的 run 索引；undefined 表示从未点击，展开时显示全部 run（旧行为）。 */
+	selectedRunIndex?: number | undefined;
 }
 
 interface RendererContext {
@@ -108,6 +118,12 @@ export function formatRunList(runs: AgentRun[], width = 100, now = Date.now(), s
 		.join("\n");
 }
 
+function formatRunRow(run: AgentRun, index: number, total: number, width: number, now: number, spinner: string): string {
+	if (width <= 0) return "";
+	if (width <= 3) return truncateToWidth(index === total - 1 ? "└─ " : "├─ ", width, "");
+	return prefixTreeItem(formatRunSummary(run, width - 3, now, spinner), index === total - 1);
+}
+
 function formatUsage(run: AgentRun): string {
 	if (!run.usage) return "usage: —";
 	const usage = run.usage;
@@ -141,6 +157,125 @@ export function renderAgentCall(args: AgentToolInput, theme: Theme): Component {
 	return new Text(theme.fg("accent", theme.bold(title)), 0, 0);
 }
 
+function renderRunDetail(run: AgentRun, spinner: string, theme: Theme, width: number): string[] {
+	const lines: string[] = [];
+	const pushText = (text: string) => {
+		lines.push(...new Text(text, 0, 0).render(width));
+	};
+	pushText(
+		theme.fg(
+			"muted",
+			`${run.agentId || "(not created)"} · run ${run.runIndex} · ${formatModelThinking(run.requestedModel, run.requestedThinking)}`,
+		),
+	);
+	pushText(theme.fg("muted", "─── Prompt ───"));
+	pushText(theme.fg("dim", run.prompt));
+	if (run.activities.length > 0) {
+		pushText(theme.fg("muted", "─── Activity ───"));
+		pushText(formatActivity(run, spinner).join("\n"));
+	}
+	if (run.error) {
+		pushText(theme.fg("error", `${run.error.kind}: ${run.error.message}`));
+		if (run.error.stderr) pushText(theme.fg("error", run.error.stderr));
+		const diagnostic = run.error.diagnosticPath ?? run.diagnosticPath;
+		if (diagnostic) pushText(theme.fg("muted", `Diagnostics: ${diagnostic}`));
+	}
+	if (run.output) {
+		pushText(theme.fg("muted", "─── Output ───"));
+		lines.push(...new Markdown(run.output, 0, 0, getMarkdownTheme()).render(width));
+	}
+	pushText(theme.fg("dim", formatUsage(run)));
+	return lines;
+}
+
+export interface AgentResultComponentOptions {
+	runs: AgentRun[];
+	expanded: boolean;
+	spinner: string;
+	theme: Theme;
+	state: AgentRendererState;
+	requestInvalidate: () => void;
+	now?: number | undefined;
+	defaultWidth?: number | undefined;
+}
+
+/** Interactive result view: summary rows on top, details for the clicked run below. */
+export class AgentResultComponent implements Component {
+	private readonly runs: AgentRun[];
+	private readonly expanded: boolean;
+	private readonly spinner: string;
+	private readonly theme: Theme;
+	private readonly state: AgentRendererState;
+	private readonly requestInvalidate: () => void;
+	private readonly now: number;
+	private readonly defaultWidth: number;
+
+	constructor(options: AgentResultComponentOptions) {
+		this.runs = options.runs;
+		this.expanded = options.expanded;
+		this.spinner = options.spinner;
+		this.theme = options.theme;
+		this.state = options.state;
+		this.requestInvalidate = options.requestInvalidate;
+		this.now = options.now ?? Date.now();
+		this.defaultWidth = options.defaultWidth ?? 100;
+	}
+
+	private effectiveSelectedIndex(): number | undefined {
+		const selected = this.state.selectedRunIndex;
+		if (selected === undefined) return undefined;
+		if (this.runs.length === 0) return undefined;
+		if (!Number.isInteger(selected) || selected < 0 || selected >= this.runs.length) return 0;
+		return selected;
+	}
+
+	render(width: number): string[] {
+		if (this.runs.length === 0) return [];
+		const effectiveWidth = Number.isFinite(width) ? width : this.defaultWidth;
+		if (effectiveWidth <= 0) return [];
+		const selected = this.effectiveSelectedIndex();
+		const total = this.runs.length;
+		const lines: string[] = [];
+		for (let index = 0; index < total; index++) {
+			const run = this.runs[index];
+			if (!run) continue;
+			const row = formatRunRow(run, index, total, effectiveWidth, this.now, this.spinner);
+			lines.push(index === selected ? this.theme.style(row, { fg: "accent", bold: true }) : row);
+		}
+		lines.push(this.theme.fg("dim", truncateToWidth(AGENT_RESULT_HINT, effectiveWidth, "")));
+		if (!this.expanded) return lines;
+		if (selected === undefined) {
+			for (const run of this.runs) {
+				lines.push("");
+				lines.push(...renderRunDetail(run, this.spinner, this.theme, effectiveWidth));
+			}
+			return lines;
+		}
+		const selectedRun = this.runs[selected];
+		if (selectedRun) {
+			lines.push("");
+			lines.push(...renderRunDetail(selectedRun, this.spinner, this.theme, effectiveWidth));
+		}
+		return lines;
+	}
+
+	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+		if (event.type !== "click" || event.button !== "left") return undefined;
+		const clicked = event.y;
+		if (clicked < 0 || clicked >= this.runs.length) return undefined;
+		if (!this.expanded) {
+			this.state.selectedRunIndex = clicked;
+			return undefined;
+		}
+		if (this.effectiveSelectedIndex() === clicked) return undefined;
+		this.state.selectedRunIndex = clicked;
+		this.requestInvalidate();
+		return { handled: true };
+	}
+
+	invalidate(): void {}
+}
+
 export function renderAgentResult(
 	result: AgentToolResult<AgentToolDetails>,
 	options: { expanded: boolean; isPartial: boolean },
@@ -168,41 +303,14 @@ export function renderAgentResult(
 		const content = result.content[0];
 		return new Text(content?.type === "text" ? content.text : "Agent: no result", 0, 0);
 	}
-	if (!options.expanded) {
-		return new Text(formatRunList(details.results, width, Date.now(), spinner), 0, 0);
-	}
-
-	const container = new Container();
-	for (const [index, run] of details.results.entries()) {
-		if (index > 0) container.addChild(new Spacer(1));
-		container.addChild(new Text(formatRunSummary(run, width, Date.now(), spinner), 0, 0));
-		container.addChild(
-			new Text(
-				theme.fg(
-					"muted",
-					`${run.agentId || "(not created)"} · run ${run.runIndex} · ${formatModelThinking(run.requestedModel, run.requestedThinking)}`,
-				),
-				0,
-				0,
-			),
-		);
-		container.addChild(new Text(theme.fg("muted", "─── Prompt ───"), 0, 0));
-		container.addChild(new Text(theme.fg("dim", run.prompt), 0, 0));
-		if (run.activities.length > 0) {
-			container.addChild(new Text(theme.fg("muted", "─── Activity ───"), 0, 0));
-			container.addChild(new Text(formatActivity(run, spinner).join("\n"), 0, 0));
-		}
-		if (run.error) {
-			container.addChild(new Text(theme.fg("error", `${run.error.kind}: ${run.error.message}`), 0, 0));
-			if (run.error.stderr) container.addChild(new Text(theme.fg("error", run.error.stderr), 0, 0));
-			const diagnostic = run.error.diagnosticPath ?? run.diagnosticPath;
-			if (diagnostic) container.addChild(new Text(theme.fg("muted", `Diagnostics: ${diagnostic}`), 0, 0));
-		}
-		if (run.output) {
-			container.addChild(new Text(theme.fg("muted", "─── Output ───"), 0, 0));
-			container.addChild(new Markdown(run.output, 0, 0, getMarkdownTheme()));
-		}
-		container.addChild(new Text(theme.fg("dim", formatUsage(run)), 0, 0));
-	}
-	return container;
+	return new AgentResultComponent({
+		runs: details.results,
+		expanded: options.expanded,
+		spinner,
+		theme,
+		state: context.state,
+		requestInvalidate: () => context.invalidate(),
+		now: Date.now(),
+		defaultWidth: width,
+	});
 }

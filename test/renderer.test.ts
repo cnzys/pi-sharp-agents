@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import {
+	AGENT_RESULT_HINT,
 	AGENT_SPINNER_FRAMES,
 	AGENT_SPINNER_INTERVAL_MS,
+	AgentResultComponent,
 	formatDuration,
 	formatModelThinking,
 	formatRunList,
@@ -34,7 +36,7 @@ function run(): AgentRun {
 	);
 }
 
-const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
+const theme = { fg: (_color: string, text: string) => text, style: (text: string) => text } as unknown as Theme;
 
 function toolResult(value: AgentRun): AgentToolResult<AgentToolDetails> {
 	return {
@@ -158,7 +160,7 @@ test("collapsed and expanded summaries keep the task title and model thinking", 
 		content: [{ type: "text" as const, text: "" }],
 		details: { mode: "resume" as const, results: [value], isError: false },
 	};
-	const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
+	const theme = { fg: (_color: string, text: string) => text, style: (text: string) => text } as unknown as Theme;
 	const context = { state: {}, invalidate: () => {} };
 	for (const expanded of [false, true]) {
 		const rendered = renderAgentResult(result, { expanded, isPartial: false }, theme, context, 200).render(200).join("\n");
@@ -329,6 +331,7 @@ test("single-item agent call titles use the task count and accent theme color", 
 	const theme = {
 		fg: (color: string, text: string) => `[${color}]${text}`,
 		bold: (text: string) => text,
+		style: (text: string) => text,
 	} as unknown as Theme;
 	const rendered = renderAgentCall({
 		subagent_arr: [{ mode: "resume", resume: "agent-id", label: "继续修复认证问题", prompt: "continue" }],
@@ -404,7 +407,11 @@ test("parallel results keep one tree row per subagent at narrow widths", () => {
 });
 
 test("mixed create and resume batches retain the task-count title and ordered result tree", () => {
-	const callTheme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
+	const callTheme = {
+		fg: (_color: string, text: string) => text,
+		bold: (text: string) => text,
+		style: (text: string) => text,
+	} as unknown as Theme;
 	const call = renderAgentCall({ subagent_arr: [
 		{ mode: "create", label: "Create review", agent_type: "reviewer", prompt: "review", model: "provider/model", thinking: "low" },
 		{ mode: "resume", label: "Resume implementation", resume: "agent-existing", prompt: "continue" },
@@ -427,10 +434,236 @@ test("mixed create and resume batches retain the task-count title and ordered re
 	const context = { state: {}, invalidate: () => {} };
 	const collapsed = renderAgentResult(result, { expanded: false, isPartial: false }, theme, context, 200).render(200).join("\n");
 	const rows = collapsed.split("\n");
-	assert.equal(rows.length, 2);
+	assert.equal(rows.length, 3);
 	assert.match(rows[0]!, /^├─ ✓ N Explore.*Create review/);
 	assert.match(rows[1]!, /^└─ ✓ R Explore.*Resume implementation/);
+	assert.equal(rows[2], AGENT_RESULT_HINT);
 	const expanded = renderAgentResult(result, { expanded: true, isPartial: false }, theme, context, 200).render(200).join("\n");
 	assert.match(expanded, /agent-cloned · run 2/);
 	assert.ok(expanded.indexOf("Create review") < expanded.indexOf("Resume implementation"));
+});
+
+function detailRun(index: number): AgentRun {
+	const value = run();
+	value.label = `task-${index}`;
+	value.agentId = `agent-${index}`;
+	value.runIndex = index + 1;
+	value.status = "completed";
+	value.prompt = `prompt-${index}`;
+	value.output = `output-${index}`;
+	return value;
+}
+
+function clickEvent(y: number): TuiMouseEvent {
+	return {
+		type: "click",
+		button: "left",
+		x: 0,
+		y,
+		screenX: 0,
+		screenY: y,
+		width: 200,
+		height: 40,
+		shift: false,
+		alt: false,
+		ctrl: false,
+	};
+}
+
+function resultHarness(
+	runs: AgentRun[],
+	options: { expanded?: boolean; state?: AgentRendererState; theme?: Theme; now?: number } = {},
+) {
+	const state = options.state ?? {};
+	let invalidations = 0;
+	const component = new AgentResultComponent({
+		runs,
+		expanded: options.expanded ?? false,
+		spinner: "⠋",
+		theme: options.theme ?? theme,
+		state,
+		requestInvalidate: () => {
+			invalidations++;
+		},
+		now: options.now ?? 0,
+		defaultWidth: 200,
+	});
+	return {
+		component,
+		state,
+		get invalidations() {
+			return invalidations;
+		},
+	};
+}
+
+test("collapsed result component renders summary rows plus a hint within the width", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	assert.deepEqual(resultHarness([]).component.render(200), []);
+	for (const width of [1, 2, 3, 40, 200]) {
+		const { component } = resultHarness(runs);
+		const rows = component.render(width);
+		assert.equal(rows.length, runs.length + 1);
+		for (const row of rows) assert.ok(visibleWidth(row) <= width);
+		if (width === 200) assert.equal(rows[2], AGENT_RESULT_HINT);
+		else assert.ok(rows[2]!.length > 0);
+	}
+
+	const styledTheme = {
+		fg: (_color: string, text: string) => text,
+		style: (text: string) => `[accent]${text}`,
+	} as unknown as Theme;
+	const styled = resultHarness(runs, { state: { selectedRunIndex: 1 }, theme: styledTheme });
+	const styledRows = styled.component.render(200);
+	assert.ok(styledRows[0]!.startsWith("├─ "));
+	assert.ok(styledRows[1]!.startsWith("[accent]"));
+	assert.equal(styledRows[2], AGENT_RESULT_HINT);
+});
+
+test("clicking a row while collapsed records the selection and defers to the outer toggle", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	const harness = resultHarness(runs, { expanded: false });
+	assert.equal(harness.component.handleMouse(clickEvent(1)), undefined);
+	assert.equal(harness.state.selectedRunIndex, 1);
+	assert.equal(harness.component.handleMouse(clickEvent(0)), undefined);
+	assert.equal(harness.state.selectedRunIndex, 0);
+	assert.equal(harness.invalidations, 0);
+});
+
+test("clicking a row in the default expanded view switches to that run and stops propagation", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	const harness = resultHarness(runs, { expanded: true });
+	const before = harness.component.render(200).join("\n");
+	assert.match(before, /agent-0 · run 1/);
+	assert.match(before, /agent-1 · run 2/);
+	assert.match(before, /prompt-0/);
+	assert.match(before, /prompt-1/);
+	assert.deepEqual(harness.component.handleMouse(clickEvent(1)), { handled: true });
+	assert.equal(harness.invalidations, 1);
+	assert.equal(harness.state.selectedRunIndex, 1);
+	const after = harness.component.render(200).join("\n");
+	assert.match(after, /agent-1 · run 2/);
+	assert.doesNotMatch(after, /agent-0 · run 1/);
+	assert.match(after, /prompt-1/);
+	assert.doesNotMatch(after, /prompt-0/);
+	assert.match(after, /output-1/);
+	assert.doesNotMatch(after, /output-0/);
+});
+
+test("single-row expanded view switches details when another row is clicked", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	const harness = resultHarness(runs, { expanded: true, state: { selectedRunIndex: 0 } });
+	const initial = harness.component.render(200).join("\n");
+	assert.match(initial, /prompt-0/);
+	assert.doesNotMatch(initial, /prompt-1/);
+	assert.deepEqual(harness.component.handleMouse(clickEvent(1)), { handled: true });
+	assert.equal(harness.invalidations, 1);
+	const switched = harness.component.render(200).join("\n");
+	assert.match(switched, /prompt-1/);
+	assert.doesNotMatch(switched, /prompt-0/);
+});
+
+test("clicking the selected row collapses by deferring to the outer toggle and keeps selection", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	const harness = resultHarness(runs, { expanded: true, state: { selectedRunIndex: 1 } });
+	assert.equal(harness.component.handleMouse(clickEvent(1)), undefined);
+	assert.equal(harness.invalidations, 0);
+	assert.equal(harness.state.selectedRunIndex, 1);
+	const rerendered = harness.component.render(200).join("\n");
+	assert.match(rerendered, /agent-1 · run 2/);
+	assert.match(rerendered, /prompt-1/);
+	assert.match(rerendered, /output-1/);
+	assert.doesNotMatch(rerendered, /agent-0 · run 1/);
+	assert.doesNotMatch(rerendered, /prompt-0/);
+	assert.doesNotMatch(rerendered, /output-0/);
+});
+
+test("clicking the hint or detail area defers to the outer toggle without changing selection", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	const expanded = resultHarness(runs, { expanded: true, state: { selectedRunIndex: 0 } });
+	for (const y of [runs.length, runs.length + 3, -1]) {
+		assert.equal(expanded.component.handleMouse(clickEvent(y)), undefined);
+		assert.equal(expanded.state.selectedRunIndex, 0);
+	}
+	assert.equal(expanded.invalidations, 0);
+
+	const collapsed = resultHarness(runs, { expanded: false, state: { selectedRunIndex: 1 } });
+	assert.equal(collapsed.component.handleMouse(clickEvent(runs.length)), undefined);
+	assert.equal(collapsed.state.selectedRunIndex, 1);
+	assert.equal(collapsed.invalidations, 0);
+});
+
+test("non-click and non-left mouse events are ignored", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	const harness = resultHarness(runs, { expanded: true, state: { selectedRunIndex: 0 } });
+	const events: TuiMouseEvent[] = [
+		{ ...clickEvent(1), type: "press" },
+		{ ...clickEvent(1), type: "release" },
+		{ ...clickEvent(1), button: "right" },
+		{ ...clickEvent(1), button: "middle" },
+	];
+	for (const event of events) {
+		assert.equal(harness.component.handleMouse(event), undefined);
+		assert.equal(harness.state.selectedRunIndex, 0);
+	}
+	assert.equal(harness.invalidations, 0);
+});
+
+test("out-of-range selected indices render as the first run without being rewritten", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	for (const selected of [99, -1]) {
+		const harness = resultHarness(runs, { expanded: true, state: { selectedRunIndex: selected } });
+		const rendered = harness.component.render(200).join("\n");
+		assert.match(rendered, /prompt-0/);
+		assert.doesNotMatch(rendered, /prompt-1/);
+		assert.match(rendered, /output-0/);
+		assert.doesNotMatch(rendered, /output-1/);
+		assert.equal(harness.state.selectedRunIndex, selected);
+		assert.equal(harness.component.handleMouse(clickEvent(0)), undefined);
+		assert.equal(harness.state.selectedRunIndex, selected);
+	}
+});
+
+test("expanded results render every run detail until a row is clicked", () => {
+	const runs = [detailRun(0), detailRun(1)];
+	const harness = resultHarness(runs, { expanded: true });
+	const rows = harness.component.render(200);
+	assert.equal(rows[2], AGENT_RESULT_HINT);
+	assert.equal(rows[3], "");
+	assert.equal(rows.filter((row) => row === "").length, 2);
+	const rendered = rows.join("\n");
+	assert.match(rendered, /agent-0 · run 1/);
+	assert.match(rendered, /agent-1 · run 2/);
+	assert.match(rendered, /prompt-0/);
+	assert.match(rendered, /prompt-1/);
+	assert.match(rendered, /output-0/);
+	assert.match(rendered, /output-1/);
+});
+
+test("clicking a row does not affect the animation timer", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.after(() => t.mock.timers.reset());
+	const first = runningRun();
+	const second = { ...runningRun(), label: "research" };
+	const context: { state: AgentRendererState; invalidations: number; invalidate(): void } = {
+		state: {},
+		invalidations: 0,
+		invalidate() {
+			this.invalidations++;
+		},
+	};
+	const result: AgentToolResult<AgentToolDetails> = {
+		content: [{ type: "text", text: "" }],
+		details: { mode: "create", results: [first, second], isError: false },
+	};
+	const component = renderAgentResult(result, { expanded: false, isPartial: true }, theme, context, 200);
+	const timer = context.state.timer;
+	assert.ok(timer);
+	assert.equal(component.handleMouse?.(clickEvent(1)), undefined);
+	assert.equal(context.state.selectedRunIndex, 1);
+	assert.equal(context.state.timer, timer);
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+	const rendered = renderAgentResult(result, { expanded: false, isPartial: true }, theme, context, 200).render(200).join("\n");
+	assert.match(rendered, /⠙ N Explore/);
+	assert.equal(context.state.timer, timer);
 });
