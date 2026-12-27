@@ -667,3 +667,88 @@ test("clicking a row does not affect the animation timer", (t) => {
 	assert.match(rendered, /⠙ N Explore/);
 	assert.equal(context.state.timer, timer);
 });
+
+function missingFieldRun(): AgentRun {
+	const broken = { ...run() } as Record<string, unknown>;
+	delete broken.metrics;
+	delete broken.agentType;
+	delete broken.activities;
+	delete broken.requestedModel;
+	delete broken.requestedThinking;
+	delete broken.effectiveModel;
+	delete broken.effectiveThinking;
+	return broken as unknown as AgentRun;
+}
+
+test("missing or non-array details.results falls back to content text", () => {
+	const fallbackDetails: unknown[] = [
+		undefined,
+		{ mode: "create", isError: false },
+		{ mode: "create", results: null, isError: false },
+		{ mode: "create", results: "broken", isError: false },
+	];
+	for (const details of fallbackDetails) {
+		const result: AgentToolResult<AgentToolDetails> = {
+			content: [{ type: "text", text: "fallback text" }],
+			details: details as AgentToolDetails,
+		};
+		const context = { state: {} as AgentRendererState, invalidate: () => {} };
+		const rendered = renderAgentResult(result, { expanded: false, isPartial: true }, theme, context, 200)
+			.render(200)
+			.join("\n");
+		assert.equal(rendered.trimEnd(), "fallback text");
+		assert.equal(context.state.timer, undefined);
+	}
+});
+
+test("runs missing metrics, agentType, activities and model fields render safely", () => {
+	const broken = missingFieldRun();
+	const summary = formatRunSummary(broken, 200);
+	assert.equal(summary, "✗ N Agent · ? (?) · inspect · — · — · ?/? (?%) · —");
+	assert.doesNotMatch(summary, /undefined/);
+	assert.equal(formatRunMetrics(broken), "— · — · ?/? (?%) · —");
+	assert.equal(formatModelThinking(undefined, undefined), "? (?)");
+	assert.doesNotMatch(formatRunList([broken], 200), /undefined/);
+
+	const harness = resultHarness([broken], { expanded: true });
+	const rendered = harness.component.render(200).join("\n");
+	assert.doesNotMatch(rendered, /undefined/);
+	assert.doesNotMatch(rendered, /Activity/);
+});
+
+test("unknown status and non-array activities degrade gracefully", () => {
+	const value = { ...run(), status: "weird", activities: null } as unknown as AgentRun;
+	const summary = formatRunSummary(value, 200);
+	assert.match(summary, /^\? N Explore ·/);
+	assert.doesNotMatch(summary, /undefined/);
+	const harness = resultHarness([value], { expanded: true });
+	const rendered = harness.component.render(200).join("\n");
+	assert.doesNotMatch(rendered, /Activity/);
+});
+
+test("complete runs keep their exact rendered output", () => {
+	const value = run();
+	value.status = "completed";
+	value.startedAt = new Date(0).toISOString();
+	value.metrics = {
+		executionMs: 12_700,
+		generationMs: 1000,
+		outputTokens: 28,
+		tokensPerSecond: 28,
+		cachePercent: 97,
+		contextTokens: 36_800,
+		contextWindow: 1_000_000,
+		contextPercent: 3.68,
+	};
+	assert.equal(formatRunMetrics(value), "28 tok/s · 97% · 36.8k/1.0M (4%) · 12s");
+	assert.equal(
+		formatRunSummary(value, 200),
+		"✓ N Explore · model (low) · inspect · 28 tok/s · 97% · 36.8k/1.0M (4%) · 12s",
+	);
+	assert.equal(formatModelThinking("provider/model", "low"), "model (low)");
+	const harness = resultHarness([value], { expanded: false });
+	const rows = harness.component.render(200);
+	assert.equal(rows.length, 2);
+	assert.match(rows[0]!, /^└─ ✓ N Explore · model \(low\) · inspect/);
+	assert.equal(rows[1], AGENT_RESULT_HINT);
+});

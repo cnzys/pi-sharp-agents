@@ -57,25 +57,27 @@ function elapsedMilliseconds(run: AgentRun, now: number): number | undefined {
 		const started = Date.parse(run.startedAt);
 		if (Number.isFinite(started)) return Math.max(0, now - started);
 	}
-	return validNumber(run.metrics.executionMs) ? run.metrics.executionMs : undefined;
+	const executionMs = run.metrics?.executionMs;
+	return validNumber(executionMs) ? executionMs : undefined;
 }
 
 export function formatRunMetrics(run: AgentRun, now = Date.now()): string {
 	const elapsed = formatDuration(elapsedMilliseconds(run, now));
-	const speed = validNumber(run.metrics.tokensPerSecond)
-		? `${Math.round(run.metrics.tokensPerSecond)} tok/s`
-		: "—";
-	const cache = validNumber(run.metrics.cachePercent) ? `${Math.round(run.metrics.cachePercent)}%` : "—";
-	const contextTokens = formatTokens(run.metrics.contextTokens);
-	const contextWindow = formatTokens(run.metrics.contextWindow);
-	const contextPercent = validNumber(run.metrics.contextPercent) ? `${Math.round(run.metrics.contextPercent)}%` : "?%";
+	const metrics = run.metrics;
+	const speed = validNumber(metrics?.tokensPerSecond) ? `${Math.round(metrics.tokensPerSecond)} tok/s` : "—";
+	const cache = validNumber(metrics?.cachePercent) ? `${Math.round(metrics.cachePercent)}%` : "—";
+	const contextTokens = formatTokens(metrics?.contextTokens);
+	const contextWindow = formatTokens(metrics?.contextWindow);
+	const contextPercent = validNumber(metrics?.contextPercent) ? `${Math.round(metrics.contextPercent)}%` : "?%";
 	return `${speed} · ${cache} · ${contextTokens}/${contextWindow} (${contextPercent}) · ${elapsed}`;
 }
 
-export function formatModelThinking(model: string, thinking: string): string {
-	const separator = model.indexOf("/");
-	const modelId = separator >= 0 ? model.slice(separator + 1) : model;
-	return `${modelId} (${thinking})`;
+export function formatModelThinking(model: string | undefined, thinking: string | undefined): string {
+	const modelValue = typeof model === "string" && model ? model : "?";
+	const thinkingValue = typeof thinking === "string" && thinking ? thinking : "?";
+	const separator = modelValue.indexOf("/");
+	const modelId = separator >= 0 ? modelValue.slice(separator + 1) : modelValue;
+	return `${modelId} (${thinkingValue})`;
 }
 
 function runLabel(run: AgentRun): string {
@@ -86,7 +88,7 @@ function runLabel(run: AgentRun): string {
 }
 
 export function formatRunSummary(run: AgentRun, width = 100, now = Date.now(), spinner = "⠋"): string {
-	const icons: Record<AgentRun["status"], string> = {
+	const icons: Record<string, string> = {
 		queued: "⋯",
 		running: spinner,
 		completed: "✓",
@@ -94,7 +96,8 @@ export function formatRunSummary(run: AgentRun, width = 100, now = Date.now(), s
 		aborted: "■",
 	};
 	const kind = run.kind === "resume" ? "R" : "N";
-	const title = `${icons[run.status]} ${kind} ${run.agentType.charAt(0).toUpperCase()}${run.agentType.slice(1)}`;
+	const agentType = typeof run.agentType === "string" && run.agentType ? run.agentType : "agent";
+	const title = `${icons[run.status] ?? "?"} ${kind} ${agentType.charAt(0).toUpperCase()}${agentType.slice(1)}`;
 	const model = run.effectiveModel ?? run.requestedModel;
 	const thinking = run.effectiveThinking ?? run.requestedThinking;
 	const execution = formatModelThinking(model, thinking);
@@ -138,7 +141,8 @@ function formatUsage(run: AgentRun): string {
 }
 
 function formatActivity(run: AgentRun, spinner: string): string[] {
-	return run.activities.map((activity) => {
+	const activities = Array.isArray(run.activities) ? run.activities : [];
+	return activities.map((activity) => {
 		let args = "";
 		try {
 			args = JSON.stringify(activity.args);
@@ -170,7 +174,7 @@ function renderRunDetail(run: AgentRun, spinner: string, theme: Theme, width: nu
 	);
 	pushText(theme.fg("muted", "─── Prompt ───"));
 	pushText(theme.fg("dim", run.prompt));
-	if (run.activities.length > 0) {
+	if (Array.isArray(run.activities) && run.activities.length > 0) {
 		pushText(theme.fg("muted", "─── Activity ───"));
 		pushText(formatActivity(run, spinner).join("\n"));
 	}
@@ -284,8 +288,9 @@ export function renderAgentResult(
 	width = process.stdout.columns ?? 100,
 ): Component {
 	const details = result.details;
+	const runs = details && Array.isArray(details.results) ? details.results : [];
 	// Pi rebuilds the result component on every invalidate; the row-local state must retain one timer and its frame.
-	const animating = options.isPartial && (details?.results.some((run) => run.status === "running") ?? false);
+	const animating = options.isPartial && runs.some((run) => run?.status === "running");
 	if (!animating) {
 		if (context.state.timer) clearInterval(context.state.timer);
 		context.state.timer = undefined;
@@ -299,12 +304,12 @@ export function renderAgentResult(
 		context.state.timer.unref();
 	}
 	const spinner = AGENT_SPINNER_FRAMES[context.state.frameIndex ?? 0] ?? "⠋";
-	if (!details || details.results.length === 0) {
-		const content = result.content[0];
+	if (runs.length === 0) {
+		const content = Array.isArray(result.content) ? result.content[0] : undefined;
 		return new Text(content?.type === "text" ? content.text : "Agent: no result", 0, 0);
 	}
 	return new AgentResultComponent({
-		runs: details.results,
+		runs,
 		expanded: options.expanded,
 		spinner,
 		theme,
