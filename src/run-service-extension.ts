@@ -35,7 +35,7 @@ export default function runServiceExtension(pi: ExtensionAPI): void {
 		label: "Run Service",
 		description: "Run and inspect long-running services in the main Agent while developing and testing software in the current project. Requests are forwarded to the main Agent; services are never spawned locally by a subagent.",
 		parameters: RunServiceParams,
-		async execute(_toolCallId, params): Promise<AgentToolResult<unknown>> {
+		async execute(_toolCallId, params, signal): Promise<AgentToolResult<unknown>> {
 			const input = parseRunServiceArguments(params);
 			const endpoint = process.env[RUN_SERVICE_ENDPOINT_ENV];
 			const token = process.env[RUN_SERVICE_TOKEN_ENV];
@@ -47,7 +47,7 @@ export default function runServiceExtension(pi: ExtensionAPI): void {
 			}
 
 			try {
-				const result = await new RunServiceClient({ endpoint, token }).request(input);
+				const result = await new RunServiceClient({ endpoint, token }).request(input, { signal });
 				return {
 					content: [{ type: "text" as const, text: formatRunServiceResult(result) }],
 					details: result,

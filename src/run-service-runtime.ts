@@ -8,16 +8,28 @@ import {
 	type RunServiceManagerStopResult,
 } from "./run-service-manager.ts";
 import { RunServiceServer, type RunServiceServerInfo } from "./run-service-server.ts";
-import type { RunServiceToolInput } from "./run-service-tool.ts";
+import type { RunServiceAction, RunServiceToolInput } from "./run-service-tool.ts";
 
 const STOP_ALL_TIMEOUT_MS = 3000;
+
+export interface RunServiceAbortedResult {
+	action: RunServiceAction;
+	status: "failed";
+	code: "aborted";
+	message: string;
+}
+
+export interface RunServiceExecuteOptions {
+	signal?: AbortSignal | undefined;
+}
 
 export type RunServiceRuntimeResult =
 	| RunServiceManagerStartResult
 	| RunServiceStatusResult
 	| RunServiceManagerLogsResult
 	| RunServiceManagerStopResult
-	| RunServiceManagerListResult;
+	| RunServiceManagerListResult
+	| RunServiceAbortedResult;
 
 /** Session-scoped owner of the run-service manager and its loopback HTTP server. */
 export class RunServiceRuntime {
@@ -38,8 +50,49 @@ export class RunServiceRuntime {
 		return info;
 	}
 
-	async execute(args: RunServiceToolInput): Promise<RunServiceRuntimeResult> {
+	async execute(args: RunServiceToolInput, options: RunServiceExecuteOptions = {}): Promise<RunServiceRuntimeResult> {
 		if (this.shuttingDown) throw new Error("Run service runtime is shutting down");
+		const pending = this.dispatch(args);
+		const signal = options.signal;
+		if (!signal) return pending;
+		const aborted = (): RunServiceRuntimeResult => ({
+			action: args.action,
+			status: "failed",
+			code: "aborted",
+			message: "Run service request was cancelled",
+		});
+		if (signal.aborted) {
+			// The manager keeps running the abandoned operation; swallow its eventual rejection.
+			pending.catch(() => {});
+			return aborted();
+		}
+		return await new Promise<RunServiceRuntimeResult>((resolve, reject) => {
+			let settled = false;
+			const onAbort = () => {
+				if (settled) return;
+				settled = true;
+				pending.catch(() => {});
+				resolve(aborted());
+			};
+			signal.addEventListener("abort", onAbort, { once: true });
+			pending.then(
+				(result) => {
+					if (settled) return;
+					settled = true;
+					signal.removeEventListener("abort", onAbort);
+					resolve(result);
+				},
+				(error) => {
+					if (settled) return;
+					settled = true;
+					signal.removeEventListener("abort", onAbort);
+					reject(error);
+				},
+			);
+		});
+	}
+
+	private dispatch(args: RunServiceToolInput): Promise<RunServiceRuntimeResult> {
 		switch (args.action) {
 			case "start":
 				return this.manager.start(args);

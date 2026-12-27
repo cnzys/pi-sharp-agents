@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as http from "node:http";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -456,6 +458,111 @@ test("main run_service tool formats logs failures with code and message", { time
 	assert.match(text, /code: not_found/);
 	assert.match(text, /message: No run service named "missing" exists in this session/);
 	assert.doesNotMatch(text, /\(no output\)/);
+	assert.equal(result.isError, undefined, "non-aborted failures must not be marked isError");
+});
+
+test("main run_service tool returns an aborted result with isError when the signal aborts", { timeout: 15_000 }, async (t) => {
+	const harness = createIndexHarness(t);
+	await harness.invoke("session_start", { type: "session_start" });
+	const controller = new AbortController();
+	const pending = harness.tool("run_service").execute("aborted-logs", { action: "logs", service: "missing" }, controller.signal);
+	controller.abort();
+	const result = await pending;
+	assert.equal(result.isError, true);
+	const details = result.details as { action?: string; status?: string; code?: string; message?: string };
+	assert.equal(details.action, "logs");
+	assert.equal(details.status, "failed");
+	assert.equal(details.code, "aborted");
+	assert.equal(details.message, "Run service request was cancelled");
+	assert.match(textOf(result), /code: aborted/);
+});
+
+test("serv command disposes the overlay when ui.custom rejects", { timeout: 15_000 }, async (t) => {
+	const intervals = trackIntervals(t);
+	const harness = createIndexHarness(t, { mode: "tui", hasUI: true });
+	await harness.invoke("session_start", { type: "session_start" });
+	assert.equal(intervals.activeCount, 1);
+	const theme = { fg: (_token: string, text: string) => text, style: (text: string) => text } as unknown as Theme;
+	harness.ctx.ui.custom = ((factory) => {
+		factory(
+			{ requestRender: () => {} } as unknown as TUI,
+			theme,
+			new KeybindingsManager(TUI_KEYBINDINGS) as unknown as Parameters<typeof factory>[2],
+			(() => {}) as Parameters<typeof factory>[3],
+		);
+		return Promise.reject(new Error("overlay failed"));
+	}) as ExtensionContext["ui"]["custom"];
+	await assert.rejects(harness.command("serv").handler("", harness.ctx) as Promise<unknown>, /overlay failed/);
+	assert.equal(intervals.activeCount, 1, "the overlay timer must be cleared when ui.custom rejects");
+});
+
+test("session_start reports initialization failures and keeps serving configuration_error", { timeout: 15_000 }, async (t) => {
+	const harness = createIndexHarness(t, { hasUI: true });
+	harness.ctx.isProjectTrusted = () => { throw new Error("boom"); };
+	await harness.invoke("session_start", { type: "session_start" });
+	assert.ok(
+		harness.notifications.some((message) => message.includes("Sharp Agents failed to initialize: boom")),
+		`expected an initialization failure notification, got: ${JSON.stringify(harness.notifications)}`,
+	);
+	const result = await harness.tool("Agent").execute(
+		"agent-after-init-failure",
+		{ subagent_arr: [{ mode: "create", label: "Check configuration", agent_type: "coder", prompt: "test", model: "p/runtime-model", thinking: "low" }] },
+		undefined,
+		undefined,
+		harness.ctx,
+	);
+	assert.equal(result.isError, true);
+	const details = result.details as { results?: Array<{ error?: { kind?: string; message?: string } }> };
+	assert.equal(details.results?.[0]?.error?.kind, "configuration_error");
+	assert.match(details.results?.[0]?.error?.message ?? "", /boom/);
+	assert.match(textOf(result), /boom/);
+});
+
+function createHangingServer(t: TestContext): Promise<string> {
+	const server = http.createServer(() => {
+		// Accept the request and never respond so the caller has to cancel.
+	});
+	server.listen(0, "127.0.0.1");
+	return new Promise<string>((resolve, reject) => {
+		server.once("error", reject);
+		server.once("listening", () => {
+			const address = server.address() as AddressInfo;
+			t.after(async () => {
+				server.closeAllConnections?.();
+				await new Promise<void>((done) => server.close(() => done()));
+			});
+			resolve(`http://127.0.0.1:${address.port}`);
+		});
+	});
+}
+
+test("RunServiceClient rejects with aborted and destroys the request when the signal aborts", { timeout: 15_000 }, async (t) => {
+	const endpoint = await createHangingServer(t);
+	const client = new RunServiceClient({ endpoint, token: "token", timeoutMs: 10_000 });
+	const controller = new AbortController();
+	setTimeout(() => controller.abort(), 20);
+	const startedAt = Date.now();
+	await assert.rejects(client.request({ action: "list" }, { signal: controller.signal }), (error: unknown) => {
+		assert.ok(error instanceof RunServiceClientError);
+		assert.equal(error.code, "aborted");
+		assert.equal(error.message, "Run service request was cancelled");
+		return true;
+	});
+	assert.ok(Date.now() - startedAt < 500, "abort must settle well before the request timeout");
+});
+
+test("RunServiceClient rejects immediately when given an already aborted signal", { timeout: 15_000 }, async (t) => {
+	const endpoint = await createHangingServer(t);
+	const client = new RunServiceClient({ endpoint, token: "token", timeoutMs: 10_000 });
+	const controller = new AbortController();
+	controller.abort();
+	const startedAt = Date.now();
+	await assert.rejects(client.request({ action: "list" }, { signal: controller.signal }), (error: unknown) => {
+		assert.ok(error instanceof RunServiceClientError);
+		assert.equal(error.code, "aborted");
+		return true;
+	});
+	assert.ok(Date.now() - startedAt < 500);
 });
 
 function createCompanionHarness(t: TestContext) {
@@ -479,6 +586,23 @@ function createCompanionHarness(t: TestContext) {
 	assert.equal(tools.length, 1);
 	return { root, tool: tools[0]! };
 }
+
+test("companion run_service reports aborted when the request signal aborts", { timeout: 15_000 }, async (t) => {
+	const endpoint = await createHangingServer(t);
+	const harness = createCompanionHarness(t);
+	process.env[RUN_SERVICE_ENDPOINT_ENV] = endpoint;
+	process.env[RUN_SERVICE_TOKEN_ENV] = "token";
+	const controller = new AbortController();
+	setTimeout(() => controller.abort(), 20);
+	const startedAt = Date.now();
+	const result = await harness.tool.execute("companion-abort", { action: "list" }, controller.signal);
+	assert.ok(Date.now() - startedAt < 500, "companion abort must settle well before the request timeout");
+	assert.equal(result.isError, true);
+	const details = result.details as { error: { code: string; message: string } };
+	assert.equal(details.error.code, "aborted");
+	assert.equal(details.error.message, "Run service request was cancelled");
+	assert.match(textOf(result), /"code":"aborted"/);
+});
 
 test("companion run_service registers a flat object parameter schema", (t) => {
 	const harness = createCompanionHarness(t);

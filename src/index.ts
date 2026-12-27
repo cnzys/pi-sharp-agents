@@ -148,7 +148,20 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 
 	pi.on("session_start", async (_event, ctx) => {
 		stopRunServiceUi(ctx);
-		initialize(ctx);
+		let initializeFailed = false;
+		try {
+			initialize(ctx);
+		} catch (error) {
+			initializeFailed = true;
+			const message = error instanceof Error ? error.message : String(error);
+			config = undefined;
+			configError = `Sharp Agents initialization failed: ${message}`;
+			modelPoolEntries = {};
+			registry = EMPTY_REGISTRY;
+			records = undefined;
+			manager = undefined;
+			if (ctx.hasUI) ctx.ui.notify(`Sharp Agents failed to initialize: ${message}`, "error");
+		}
 
 		const previousRuntime = runServiceRuntime;
 		runServiceRuntime = undefined;
@@ -168,7 +181,8 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		} else {
 			const runtime = new RunServiceRuntime({
 				projectRoot: ctx.cwd,
-				trustedProject: ctx.isProjectTrusted(),
+				// initialize() may have thrown from the trust check itself; never re-throw here.
+				trustedProject: initializeFailed ? false : ctx.isProjectTrusted(),
 				sessionId,
 			});
 			runServiceRuntime = runtime;
@@ -249,7 +263,10 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 					blocked: { kind: "question", message: "Run services" },
 				});
 			} finally {
-				if (component) activeServiceOverlays.delete(component);
+				if (component) {
+					activeServiceOverlays.delete(component);
+					component.dispose();
+				}
 			}
 		},
 	});
@@ -298,14 +315,17 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 			"Use run_service for long-running development or test services that must stay alive across tool calls; use bash for short-lived commands.",
 		],
 		parameters: RunServiceParams,
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const input = parseRunServiceArguments(params);
-			if (!runServiceRuntime) throw new Error("run_service is unavailable because its session runtime is not initialized");
+			const runtime = runServiceRuntime;
+			if (!runtime) throw new Error("run_service is unavailable because its session runtime is not initialized");
 			try {
-				const result = await runServiceRuntime.execute(input);
+				const result = await runtime.execute(input, { signal });
+				const aborted = "code" in result && result.code === "aborted";
 				return {
 					content: [{ type: "text" as const, text: formatRunServiceResult(result) }],
 					details: result,
+					...(aborted ? { isError: true } : {}),
 				};
 			} finally {
 				if (ctx) await refreshRunServiceStatus(ctx);

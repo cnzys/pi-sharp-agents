@@ -10,7 +10,11 @@ export interface RunServiceClientOptions {
 	timeoutMs?: number;
 }
 
-export type RunServiceClientErrorCode = "main_unavailable" | "service_error";
+export type RunServiceClientErrorCode = "main_unavailable" | "service_error" | "aborted";
+
+export interface RunServiceRequestOptions {
+	signal?: AbortSignal | undefined;
+}
 
 export interface RunServiceClientErrorOptions {
 	status?: number;
@@ -104,7 +108,8 @@ export class RunServiceClient {
 		}
 	}
 
-	request(args: RunServiceInput): Promise<RunServiceResult> {
+	request(args: RunServiceInput, options: RunServiceRequestOptions = {}): Promise<RunServiceResult> {
+		const signal = options.signal;
 		let url: URL;
 		try {
 			url = new URL(this.endpoint);
@@ -124,16 +129,21 @@ export class RunServiceClient {
 			let settled = false;
 			let timedOut = false;
 			let timer: ReturnType<typeof setTimeout> | undefined;
+			let abortListener: (() => void) | undefined;
 			const finish = (callback: () => void) => {
 				if (settled) return;
 				settled = true;
 				if (timer) clearTimeout(timer);
+				if (signal && abortListener) signal.removeEventListener("abort", abortListener);
 				callback();
 			};
 			const failUnavailable = (message: string, status?: number) => {
 				finish(() => reject(new RunServiceClientError("main_unavailable", message, {
 					...(status !== undefined ? { status } : {}),
 				})));
+			};
+			const failAborted = () => {
+				finish(() => reject(new RunServiceClientError("aborted", "Run service request was cancelled")));
 			};
 
 			const request = transport(url, {
@@ -173,6 +183,23 @@ export class RunServiceClient {
 				});
 			});
 
+			request.on("error", (error) => {
+				if (timedOut) return;
+				failUnavailable(`Run service is unavailable: ${errorMessage(error)}`);
+			});
+
+			if (signal) {
+				abortListener = () => {
+					failAborted();
+					request.destroy();
+				};
+				if (signal.aborted) {
+					abortListener();
+					return;
+				}
+				signal.addEventListener("abort", abortListener, { once: true });
+			}
+
 			timer = setTimeout(() => {
 				timedOut = true;
 				failUnavailable(`Run service request timed out after ${this.timeoutMs}ms`);
@@ -180,10 +207,6 @@ export class RunServiceClient {
 			}, this.timeoutMs);
 			timer.unref();
 
-			request.on("error", (error) => {
-				if (timedOut) return;
-				failUnavailable(`Run service is unavailable: ${errorMessage(error)}`);
-			});
 			if (body !== undefined) request.write(body);
 			request.end();
 		});
