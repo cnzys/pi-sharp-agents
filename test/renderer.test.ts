@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Markdown, stripTerminalSequences, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import {
 	AGENT_RESULT_HINT,
 	AGENT_SPINNER_FRAMES,
@@ -19,7 +19,7 @@ import {
 	type AgentRendererState,
 } from "../src/renderer.ts";
 import { createFailureRun } from "../src/run-record.ts";
-import type { AgentRun, AgentToolDetails } from "../src/types.ts";
+import type { AgentRun, AgentToolDetails, AgentToolInput } from "../src/types.ts";
 
 function run(): AgentRun {
 	return createFailureRun(
@@ -751,4 +751,99 @@ test("complete runs keep their exact rendered output", () => {
 	assert.equal(rows.length, 2);
 	assert.match(rows[0]!, /^└─ ✓ N Explore · model \(low\) · inspect/);
 	assert.equal(rows[1], AGENT_RESULT_HINT);
+});
+
+test("agent call titles tolerate partial or malformed streaming arguments", () => {
+	const callTheme = {
+		fg: (_color: string, text: string) => text,
+		bold: (text: string) => text,
+		style: (text: string) => text,
+	} as unknown as Theme;
+	for (const args of [{}, undefined, { subagent_arr: null }, { subagent_arr: "x" }]) {
+		const rendered = renderAgentCall(args as unknown as AgentToolInput, callTheme).render(80).join("\n").trimEnd();
+		assert.match(rendered, /Agent/);
+		assert.doesNotMatch(rendered, /undefined/);
+	}
+});
+
+test("animation timer stops itself after two ticks without a new render", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.after(() => t.mock.timers.reset());
+	const harness = rendererHarness(runningRun(), false);
+	harness.render();
+	assert.ok(harness.context.state.timer);
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+	assert.equal(harness.context.invalidations, 1);
+	assert.equal(harness.context.state.idleTicks, 1);
+	assert.ok(harness.context.state.timer);
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS);
+	assert.equal(harness.context.state.timer, undefined);
+	assert.equal(harness.context.state.frameIndex, 0);
+	assert.equal(harness.context.state.idleTicks, 0);
+	assert.equal(harness.context.invalidations, 1);
+	t.mock.timers.tick(AGENT_SPINNER_INTERVAL_MS * 3);
+	assert.equal(harness.context.invalidations, 1);
+});
+
+test("result components are reused and expanded details are memoized until invalidated", (t) => {
+	const value = detailRun(0);
+	const result = toolResult(value);
+	const context: {
+		state: AgentRendererState;
+		invalidate(): void;
+		lastComponent?: ReturnType<typeof renderAgentResult> | undefined;
+	} = { state: {}, invalidate() {} };
+	const render = () => renderAgentResult(result, { expanded: true, isPartial: false }, theme, context, 200);
+	const markdownRender = t.mock.method(Markdown.prototype, "render");
+
+	const first = render();
+	context.lastComponent = first;
+	const firstLines = first.render(200);
+	assert.equal(markdownRender.mock.callCount(), 1);
+
+	const second = render();
+	assert.equal(second, first);
+	assert.deepEqual(second.render(200), firstLines);
+	assert.equal(markdownRender.mock.callCount(), 1);
+
+	value.output = "changed-output";
+	assert.match(second.render(200).join("\n"), /changed-output/);
+	assert.equal(markdownRender.mock.callCount(), 2);
+
+	second.invalidate();
+	second.render(200);
+	assert.equal(markdownRender.mock.callCount(), 3);
+});
+
+test("result hint appends the expand keybinding only when context provides keyHint", () => {
+	const result: AgentToolResult<AgentToolDetails> = {
+		content: [{ type: "text", text: "" }],
+		details: { mode: "create", results: [detailRun(0), detailRun(1)], isError: false },
+	};
+	const withoutHint = renderAgentResult(
+		result,
+		{ expanded: false, isPartial: false },
+		theme,
+		{ state: {}, invalidate: () => {} },
+		200,
+	).render(200);
+	assert.equal(withoutHint[2], AGENT_RESULT_HINT);
+
+	const calls: Array<[string, string]> = [];
+	const withHint = renderAgentResult(
+		result,
+		{ expanded: false, isPartial: false },
+		theme,
+		{
+			state: {},
+			invalidate: () => {},
+			keyHint: (keybinding: string, description: string) => {
+				calls.push([keybinding, description]);
+				return "ctrl+o to expand";
+			},
+		},
+		200,
+	).render(200);
+	assert.equal(withHint[2], `${AGENT_RESULT_HINT} · ctrl+o to expand`);
+	assert.deepEqual(calls[0], ["app.tools.expand", "to expand"]);
 });

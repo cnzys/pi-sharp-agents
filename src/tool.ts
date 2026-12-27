@@ -396,8 +396,8 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			return executeBatch(tasks, config, ctx, runtime, records, manager, signal, onUpdate);
 		},
 
-		renderCall(args, theme) {
-			return renderAgentCall(args as AgentToolInput, theme);
+		renderCall(args, theme, context) {
+			return renderAgentCall(args as AgentToolInput, theme, context);
 		},
 
 		renderResult(result, options, theme, context) {
