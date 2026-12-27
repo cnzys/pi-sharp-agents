@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { NESTED_DELEGATION_TOOLS, RECORD_VERSION, SUBAGENT_DELEGATION_NOTICE } from "./constants.ts";
@@ -7,6 +7,16 @@ import type { AgentDefinition, AgentRecord, AgentSnapshot, ThinkingLevel } from 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 const BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const BLOCKED_CHILD_TOOLS = new Set<string>(NESTED_DELEGATION_TOOLS);
+
+/**
+ * 本进程已写入的输出文件指纹：outputPath → sha1(content)，用于跳过重复的同步读比较。
+ * 输出文件是扩展自有文件，外部篡改不在支持范围内；外部删除仍会被存在性检查兜住。
+ */
+const writtenOutputFingerprints = new Map<string, string>();
+
+function outputFingerprint(content: string): string {
+	return createHash("sha1").update(content, "utf8").digest("hex");
+}
 
 function subagentTools(tools: string[] | undefined): string[] | undefined {
 	return tools?.filter((tool) => !BLOCKED_CHILD_TOOLS.has(tool));
@@ -245,13 +255,24 @@ export class SessionStore {
 			if (typeof run.output === "string" && run.output.length > 0) {
 				const safeRunIndex = String(run.runIndex).replace(/[^A-Za-z0-9._-]/g, "_");
 				const outputPath = path.join(record.sessionDir, "runs", `run-${safeRunIndex}-output.md`);
-				let existingOutput: string | undefined;
-				try {
-					existingOutput = fs.readFileSync(outputPath, "utf8");
-				} catch {
-					// Missing or unreadable output files are rewritten below.
+				const fingerprint = outputFingerprint(run.output);
+				const cached = writtenOutputFingerprints.get(outputPath);
+				if (cached === fingerprint) {
+					// 内容未变：只做一次廉价的存在性检查，文件缺失才重写。
+					if (!fs.existsSync(outputPath)) atomicWriteText(outputPath, run.output);
+				} else if (cached === undefined) {
+					// 本进程首次写该路径（例如 /resume 后重建）：保持原语义，读一次比较。
+					let existingOutput: string | undefined;
+					try {
+						existingOutput = fs.readFileSync(outputPath, "utf8");
+					} catch {
+						// Missing or unreadable output files are rewritten below.
+					}
+					if (existingOutput !== run.output) atomicWriteText(outputPath, run.output);
+				} else {
+					atomicWriteText(outputPath, run.output);
 				}
-				if (existingOutput !== run.output) atomicWriteText(outputPath, run.output);
+				writtenOutputFingerprints.set(outputPath, fingerprint);
 				run.outputPath = outputPath;
 			} else {
 				delete run.outputPath;

@@ -284,6 +284,35 @@ test("saveRecord skips unchanged output files, updates changed output, and toler
 	assert.equal(loaded.runs[0]?.output, "");
 });
 
+test("saveRecord skips reading unchanged output and rewrites the file after it is deleted", () => {
+	const store = new SessionStore(temporaryDirectory());
+	const record = store.createRecord({
+		parentSessionId: "parent-one",
+		label: "cached-output",
+		definition,
+		model: "provider/model",
+		thinking: "low",
+		cwd: process.cwd(),
+		projectTrusted: false,
+	});
+	const output = "cached output body";
+	const run = createRun(record, "create", "plan");
+	run.output = output;
+	record.runs.push(run);
+	record.runCount = 1;
+	store.saveRecord(record);
+
+	const outputPath = path.join(record.sessionDir, "runs", "run-1-output.md");
+	assert.equal(run.outputPath, outputPath);
+	assert.equal(fs.readFileSync(outputPath, "utf8"), output);
+
+	fs.unlinkSync(outputPath);
+	store.saveRecord(record);
+	assert.equal(run.outputPath, outputPath);
+	assert.equal(fs.existsSync(outputPath), true);
+	assert.equal(fs.readFileSync(outputPath, "utf8"), output);
+});
+
 test("loadRecord preserves inline output from legacy records", () => {
 	const store = new SessionStore(temporaryDirectory());
 	const record = store.createRecord({

@@ -615,6 +615,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 		};
 
 		updateTimer = setInterval(() => collector.emit(this.now()), STREAM_UPDATE_INTERVAL_MS);
+		updateTimer.unref?.();
 
 		const terminate = (child: ChildProcess, signalToSend: "SIGTERM" | "SIGKILL") => {
 			try {
@@ -672,6 +673,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 			active.killTimer = setTimeout(() => {
 				if (!active.closed && active.child) terminate(active.child, "SIGKILL");
 			}, this.killGraceMs);
+			active.killTimer.unref?.();
 		};
 
 		active.stop = (reason) => {
@@ -693,6 +695,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 		}
 		if (Number.isFinite(request.timeoutSec) && request.timeoutSec >= 0) {
 			timeoutTimer = setTimeout(() => active.stop("timeout"), request.timeoutSec * 1000);
+			timeoutTimer.unref?.();
 		}
 
 		try {

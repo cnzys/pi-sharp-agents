@@ -818,6 +818,53 @@ test("an external abort signal terminates only the associated process", async ()
 	assert.equal(executor.activeCount(), 0);
 });
 
+test("executor timers are unref'd so they cannot keep the process alive", async (t) => {
+	const unrefed = new WeakSet<object>();
+	const track = (timer: NodeJS.Timeout) => {
+		const originalUnref = timer.unref.bind(timer);
+		timer.unref = () => {
+			unrefed.add(timer);
+			return originalUnref();
+		};
+		return timer;
+	};
+	const realSetInterval = globalThis.setInterval;
+	const realSetTimeout = globalThis.setTimeout;
+	const intervals = t.mock.method(globalThis, "setInterval", ((handler: () => void, ms?: number) =>
+		track(realSetInterval(handler, ms))) as typeof setInterval);
+	const timeouts = t.mock.method(globalThis, "setTimeout", ((handler: () => void, ms?: number) =>
+		track(realSetTimeout(handler, ms))) as typeof setTimeout);
+	const current = fixture();
+	const { executor, children } = harness({
+		killGraceMs: 5,
+		terminate: (child, signal) => {
+			const fake = child as unknown as FakeChild;
+			if (signal === "SIGTERM") return;
+			fake.close(null, "SIGKILL");
+		},
+	});
+	const pending = executor.execute(current.request, undefined);
+	// Avoid setTimeout here so every recorded timeout comes from the executor.
+	while (children.length === 0) await new Promise((resolve) => setImmediate(resolve));
+	const cancelled = executor.cancel(current.record.id);
+	const run = await cancelled.then(() => pending);
+	assert.equal(run.status, "aborted");
+
+	assert.equal(intervals.mock.callCount(), 1);
+	const updateTimer = intervals.mock.calls[0]?.result as unknown as NodeJS.Timeout;
+	assert.equal(unrefed.has(updateTimer), true);
+	const createdTimeouts = timeouts.mock.calls.map((call) => ({
+		ms: call.arguments[1] as number | undefined,
+		timer: call.result as unknown as NodeJS.Timeout,
+	}));
+	const timeoutTimer = createdTimeouts.find((entry) => entry.ms === 30_000);
+	const killTimer = createdTimeouts.find((entry) => entry.ms === 5);
+	assert.ok(timeoutTimer, "expected a timeout timer");
+	assert.ok(killTimer, "expected a kill grace timer");
+	assert.equal(unrefed.has(timeoutTimer.timer), true);
+	assert.equal(unrefed.has(killTimer.timer), true);
+});
+
 test("an already aborted signal does not spawn a process", async () => {
 	const current = fixture();
 	const controller = new AbortController();
