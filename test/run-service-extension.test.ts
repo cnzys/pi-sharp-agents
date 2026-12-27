@@ -22,6 +22,8 @@ type ExtensionMode = ExtensionContext["mode"];
 interface RegisteredTool {
 	name: string;
 	parameters: unknown;
+	renderCall?: unknown;
+	renderResult?: unknown;
 	execute: (
 		toolCallId: string,
 		params: unknown,
@@ -172,6 +174,7 @@ function createIndexHarness(t: TestContext, options: { mode?: ExtensionMode; has
 		notifications,
 		statuses,
 		commands,
+		tools,
 		invoke,
 		tool,
 		command: (name: string): RegisteredCommand => {
@@ -192,6 +195,20 @@ setInterval(() => {}, 1000);
 test("main run_service registers a flat object parameter schema", (t) => {
 	const harness = createIndexHarness(t);
 	assertFlatObjectSchema(harness.tool("run_service").parameters);
+});
+
+test("Agent tool is registered at extension load so resumed history renders with its own renderer", (t) => {
+	const harness = createIndexHarness(t);
+	const agent = harness.tools.get("Agent");
+	assert.ok(agent, "Agent tool must be registered before session_start binds the session");
+	assert.equal(typeof agent.renderCall, "function");
+	assert.equal(typeof agent.renderResult, "function");
+	const schema = JSON.parse(JSON.stringify(agent.parameters)) as {
+		type?: unknown;
+		properties?: Record<string, { type?: unknown }>;
+	};
+	assert.equal(schema.type, "object");
+	assert.equal(schema.properties?.subagent_arr?.type, "array");
 });
 
 function trackIntervals(t: TestContext) {

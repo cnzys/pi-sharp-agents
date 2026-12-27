@@ -28,7 +28,7 @@ import {
 } from "./routing-context.ts";
 import { runScopedAgentsCommand } from "./scoped-agents.ts";
 import { SessionStore } from "./session-store.ts";
-import { createAgentTool } from "./tool.ts";
+import { createAgentTool, type AgentToolRuntime } from "./tool.ts";
 import type { AgentRegistry, ConfigSnapshot, ModelPoolEntry } from "./types.ts";
 
 const EMPTY_REGISTRY: AgentRegistry = { agents: new Map(), diagnostics: [] };
@@ -77,7 +77,6 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	let runServicePollTimer: ReturnType<typeof setInterval> | undefined;
 	let publishedRunServiceStatus: string | undefined;
 	const activeServiceOverlays = new Set<ServicesOverlayComponent>();
-	let toolRegistered = false;
 
 	const publishRunServiceStatus = (ctx: ExtensionContext, text: string): void => {
 		if (publishedRunServiceStatus === text) return;
@@ -145,23 +144,6 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 			records,
 			config?.execution.maxConcurrency ?? 1,
 		);
-
-		if (!toolRegistered && records && manager) {
-			const activeRecords = records;
-			const activeManager = manager;
-			pi.registerTool(
-				createAgentTool({
-					pi,
-					records: activeRecords,
-					manager: activeManager,
-					getConfig: () => config,
-					getConfigError: () => configError,
-					getRegistry: () => registry,
-					getModelPoolEntries: () => modelPoolEntries,
-				}),
-			);
-			toolRegistered = true;
-		}
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -293,6 +275,19 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		activeCount: manager?.activeCount() ?? 0,
 		queuedCount: manager?.queuedCount() ?? 0,
 	}));
+
+	const agentToolRuntime: AgentToolRuntime = {
+		pi,
+		// The tool is registered at load time, but session-scoped state is created later by
+		// initialize() on session_start: getters make every access read the current session's instances.
+		get records() { return records; },
+		get manager() { return manager; },
+		getConfig: () => config,
+		getConfigError: () => configError,
+		getRegistry: () => registry,
+		getModelPoolEntries: () => modelPoolEntries,
+	};
+	pi.registerTool(createAgentTool(agentToolRuntime));
 
 	pi.registerTool(defineTool({
 		name: RUN_SERVICE_TOOL_NAME,

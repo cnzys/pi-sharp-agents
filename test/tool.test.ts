@@ -10,6 +10,7 @@ import type { AgentRun, AgentToolInput, ConfigSnapshot, ExecutionRequest, ModelP
 import { SUBAGENT_ENV } from "../src/constants.ts";
 import { AgentParams, createAgentTool, prepareAgentArguments, type AgentToolRuntime } from "../src/tool.ts";
 import { createRun } from "../src/run-record.ts";
+import type { ExecutionManager } from "../src/execution-manager.ts";
 import { RecordStore } from "../src/record-store.ts";
 import { SessionStore } from "../src/session-store.ts";
 
@@ -197,6 +198,119 @@ test("Agent tool does not execute the manager after a configuration error", asyn
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
 		else process.env[SUBAGENT_ENV] = previousMarker;
 	}
+});
+
+test("Agent tool returns configuration_error instead of throwing before session state exists", async (t) => {
+	clearSubagentMarker(t);
+	const config = {
+		version: 1,
+		execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+		subagentExtensions: [],
+		paths: {},
+	} as unknown as ConfigSnapshot;
+	// Load-time registration has no session state yet: records/manager stay undefined until session_start.
+	const runtime = {
+		getConfig: () => config,
+		getConfigError: () => undefined,
+		getRegistry: () => ({ agents: new Map(), diagnostics: [] }),
+		getModelPoolEntries: () => ({}),
+	} as unknown as AgentToolRuntime;
+	const tool = createAgentTool(runtime);
+
+	const created = await tool.execute(
+		"uninitialized-create",
+		{ subagent_arr: [{ mode: "create", label: "Create before session start", agent_type: "coder", prompt: "test", model: "p/runtime-model", thinking: "low" }] },
+		undefined,
+		undefined,
+		{} as ExtensionToolContext,
+	);
+	assert.equal(created.isError, true);
+	assert.ok(created.details.results.every((run) => run.error?.kind === "configuration_error"));
+	assert.match(created.details.results[0]?.error?.message ?? "", /session state is not initialized yet/);
+
+	const resumed = await tool.execute(
+		"uninitialized-resume",
+		{ subagent_arr: [{ mode: "resume", label: "Resume before session start", resume: "agent-existing", prompt: "continue" }] },
+		undefined,
+		undefined,
+		{} as ExtensionToolContext,
+	);
+	assert.equal(resumed.isError, true);
+	assert.ok(resumed.details.results.every((run) => run.error?.kind === "configuration_error"));
+	const resumedRun = resumed.details.results[0];
+	assert.equal(resumedRun?.label, "Resume before session start");
+	assert.equal(resumedRun?.agentType, "unknown");
+	assert.equal(resumedRun?.requestedModel, "unknown");
+	assert.equal(resumedRun?.requestedThinking, "off");
+	assert.equal(resumedRun?.runIndex, 0);
+});
+
+test("Agent tool reads records/manager lazily so a load-time runtime can serve a later session", async (t) => {
+	clearSubagentMarker(t);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-lazy-runtime-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const model = { provider: "p", id: "runtime-model", input: ["text"], reasoning: true, contextWindow: 1000 } as Model<Api>;
+	const config = {
+		version: 1,
+		execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },
+		subagentExtensions: [],
+		paths: {},
+	} as unknown as ConfigSnapshot;
+	let records: RecordStore | undefined;
+	let manager: ExecutionManager | undefined;
+	const runtime = {
+		pi: { appendEntry: () => {} },
+		get records() { return records; },
+		get manager() { return manager; },
+		getConfig: () => config,
+		getConfigError: () => undefined,
+		getRegistry: () => ({ agents: new Map([["coder", {
+			name: "coder", description: "coder", systemPrompt: "coder", source: "user", filePath: "coder.md", ignoredDirectives: [],
+		}]]), diagnostics: [] }),
+		getModelPoolEntries: () => ({
+			"runtime-model-low": {
+				model: "p/runtime-model", thinking: "low", level: "M1", label: "runtime-model-low",
+				tags: [], modalities: ["text"],
+			} satisfies ModelPoolEntry,
+		}),
+	} as unknown as AgentToolRuntime;
+	const ctx = {
+		cwd: root,
+		sessionManager: { getSessionId: () => "parent", getSessionFile: () => undefined },
+		modelRegistry: { getAvailable: () => [model] },
+		model,
+		thinkingLevel: "low",
+		scopedModels: [],
+		isProjectTrusted: () => false,
+	} as unknown as ExtensionToolContext;
+	const tool = createAgentTool(runtime);
+	const params = {
+		subagent_arr: [{ mode: "create", label: "Serve later session", agent_type: "coder", prompt: "create", model: "p/runtime-model", thinking: "low" }],
+	};
+
+	const before = await tool.execute("before-session-state", params, undefined, undefined, ctx);
+	assert.equal(before.isError, true);
+	assert.equal(before.details.results[0]?.error?.kind, "configuration_error");
+
+	records = new RecordStore(new SessionStore(path.join(root, "sessions")));
+	const activeRecords = records;
+	manager = {
+		isAgentBusy: () => false,
+		runBatch: async (batch: ExecutionRequest[]) => {
+			for (const request of batch) {
+				request.run.status = "completed";
+				request.record.runCount += 1;
+				request.record.runs.push(request.run);
+				activeRecords.save(request.record);
+			}
+			return batch.map((request) => request.run);
+		},
+	} as unknown as ExecutionManager;
+
+	const after = await tool.execute("after-session-state", params, undefined, undefined, ctx);
+	assert.equal(after.isError, false);
+	assert.equal(after.details.results[0]?.status, "completed");
+	assert.equal(activeRecords.all().length, 1);
 });
 
 test("Agent tool uses the current resume label and preserves visible metadata after a configuration error", async (t) => {
@@ -457,6 +571,7 @@ test("Agent tool rejects an unconfigured main combination when an executable con
 			paths: {},
 		} as unknown as ConfigSnapshot;
 		const runtime = {
+			records: unusedRecords(),
 			getConfig: () => config,
 			getConfigError: () => undefined,
 			getRegistry: () => ({ agents: new Map([["coder", {
@@ -524,6 +639,7 @@ test("Agent tool with an all-orphan pool falls back only to the exact main combi
 			paths: {},
 		} as unknown as ConfigSnapshot;
 		const runtime = {
+			records: unusedRecords(),
 			getConfig: () => config,
 			getConfigError: () => undefined,
 			getRegistry: () => ({ agents: new Map([["coder", {
@@ -575,6 +691,7 @@ test("Agent tool requires a non-empty task title for every new task", async () =
 		} as unknown as ConfigSnapshot;
 		let managerCalls = 0;
 		const runtime = {
+			records: unusedRecords(),
 			getConfig: () => config,
 			getConfigError: () => undefined,
 			getRegistry: () => ({ agents: new Map(), diagnostics: [] }),
@@ -1051,6 +1168,10 @@ test("prepareAgentArguments applies mode whitelists without mutating the input",
 	assert.doesNotThrow(() => validatePrepared(createAgentTool({} as AgentToolRuntime), prepared));
 });
 
+function unusedRecords(): RecordStore {
+	return new RecordStore(new SessionStore(path.join(os.tmpdir(), "pi-sharp-unused-records")));
+}
+
 function nonExecutingRuntime(counter: { managerCalls: number }): AgentToolRuntime {
 	const config = {
 		version: 1,
@@ -1059,6 +1180,7 @@ function nonExecutingRuntime(counter: { managerCalls: number }): AgentToolRuntim
 		paths: {},
 	} as unknown as ConfigSnapshot;
 	return {
+		records: unusedRecords(),
 		getConfig: () => config,
 		getConfigError: () => undefined,
 		getRegistry: () => ({ agents: new Map(), diagnostics: [] }),
@@ -1514,6 +1636,7 @@ test("unknown_agent Available lists only enabled agents or none while disabled t
 		paths: {},
 	}) as unknown as ConfigSnapshot;
 	const runtime = {
+		records: unusedRecords(),
 		getConfig: config,
 		getConfigError: () => undefined,
 		getRegistry: () => ({ agents: new Map([["coder", agentDef("coder")], ["explore", agentDef("explore")]]), diagnostics: [] }),
@@ -1568,6 +1691,7 @@ test("create returns unsupported_thinking only when the model is available and i
 	let scopedModels: Array<{ model: Model<Api> }> = [];
 	let managerCalls = 0;
 	const runtime = {
+		records: unusedRecords(),
 		getConfig: () => ({
 			version: 1,
 			execution: { maxTasksPerCall: 8, maxConcurrency: 1, taskTimeoutSec: 10, agentScope: "user", confirmProjectAgents: false },

@@ -86,8 +86,12 @@ export const AgentParams = Type.Object(
 
 export interface AgentToolRuntime {
 	pi: ExtensionAPI;
-	records: RecordStore;
-	manager: ExecutionManager;
+	/**
+	 * Session-scoped state: created or rebuilt by initialize() in session_start, absent at load time.
+	 * index.ts exposes live values through getters; callers must tolerate undefined.
+	 */
+	records: RecordStore | undefined;
+	manager: ExecutionManager | undefined;
 	getConfig(): ConfigSnapshot | undefined;
 	getConfigError(): string | undefined;
 	getRegistry(): AgentRegistry;
@@ -357,10 +361,13 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			const params = prepareAgentArguments(rawParams);
 			const tasks = params.subagent_arr;
 			const mode = taskMode(tasks);
+			// Read live session state on each call (the tool is registered at load time; state is assigned after session_start)
+			const records = runtime.records;
+			const manager = runtime.manager;
 			if (process.env[SUBAGENT_ENV] === "1") {
 				const results = tasks.map((task) =>
 					createFailureRun(
-						failureInput(task, runtime.records),
+						failureInput(task, records),
 						"nested_delegation",
 						"Subagents cannot delegate to other subagents; return the requested follow-up to the parent agent",
 					),
@@ -371,11 +378,22 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			const configError = runtime.getConfigError();
 			if (!config || configError) {
 				const results = tasks.map((task) =>
-					createFailureRun(failureInput(task, runtime.records), "configuration_error", configError ?? "Configuration is not initialized"),
+					createFailureRun(failureInput(task, records), "configuration_error", configError ?? "Configuration is not initialized"),
 				);
 				return makeResult(mode, results, true);
 			}
-			return executeBatch(tasks, config, ctx, runtime, signal, onUpdate);
+			// Config is ready but session state is missing: initialize() failed, or the call happened before binding.
+			if (!records || !manager) {
+				const results = tasks.map((task) =>
+					createFailureRun(
+						failureInput(task, records),
+						"configuration_error",
+						"sharp-agents session state is not initialized yet; wait for session start to finish, then retry (if it persists, run /reload or check /sharp-agents diagnostics)",
+					),
+				);
+				return makeResult(mode, results, true);
+			}
+			return executeBatch(tasks, config, ctx, runtime, records, manager, signal, onUpdate);
 		},
 
 		renderCall(args, theme) {
@@ -412,6 +430,8 @@ async function executeBatch(
 	config: ConfigSnapshot,
 	ctx: ExtensionToolContext,
 	runtime: AgentToolRuntime,
+	records: RecordStore,
+	manager: ExecutionManager,
 	signal: AbortSignal | undefined,
 	onUpdate: ((result: AgentToolResult<AgentToolDetails>) => void) | undefined,
 ): Promise<AgentToolResult<AgentToolDetails>> {
@@ -421,7 +441,7 @@ async function executeBatch(
 	const results: Array<AgentRun | undefined> = new Array(tasks.length);
 	const fail = (index: number, kind: FailureKind, message: string) => {
 		const task = tasks[index];
-		if (task) results[index] = createFailureRun(failureInput(task, runtime.records), kind, message);
+		if (task) results[index] = createFailureRun(failureInput(task, records), kind, message);
 	};
 	for (const [index, error] of shapeErrors.entries()) {
 		if (error) fail(index, "invalid_request", error);
@@ -462,12 +482,12 @@ async function executeBatch(
 			continue;
 		}
 		resumedAgentIds.add(agentId);
-		const existing = runtime.records.get(agentId);
+		const existing = records.get(agentId);
 		if (!existing) {
 			fail(index, "unknown_resume", `Unknown or invisible agent ID: ${agentId}. ${RESUME_OR_CREATE_HINT}`);
 			continue;
 		}
-		if (runtime.manager.isAgentBusy(agentId) || ["queued", "running"].includes(existing.runs.at(-1)?.status ?? "")) {
+		if (manager.isAgentBusy(agentId) || ["queued", "running"].includes(existing.runs.at(-1)?.status ?? "")) {
 			fail(index, "resume_busy", `Agent ${agentId} is still running`);
 			continue;
 		}
@@ -486,7 +506,7 @@ async function executeBatch(
 			continue;
 		}
 		try {
-			runtime.records.sessions.ensureSubagentRestrictions(existing);
+			records.sessions.ensureSubagentRestrictions(existing);
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
 			fail(index, "resume_unavailable", `${reason} ${RESUME_UNRECOVERABLE_HINT}`);
@@ -548,7 +568,7 @@ async function executeBatch(
 			let forkFromSessionFile: string | undefined;
 			if (candidate.kind === "create") {
 				const parentSessionFile = ctx.sessionManager.getSessionFile();
-				record = runtime.records.sessions.createRecord({
+				record = records.sessions.createRecord({
 					parentSessionId: ctx.sessionManager.getSessionId(),
 					...(parentSessionFile ? { parentSessionFile } : {}),
 					label: candidate.task.label.trim(),
@@ -559,14 +579,14 @@ async function executeBatch(
 					cwd: ctx.cwd,
 					projectTrusted: ctx.isProjectTrusted(),
 				});
-				runtime.records.register(record, runtime.pi);
+				records.register(record, runtime.pi);
 				prompt = candidate.task.prompt.trim();
 				run = createRun(record, "create", prompt);
 			} else {
 				record = candidate.existing;
 				if (candidate.existing.ownerParentSessionId !== ctx.sessionManager.getSessionId()) {
 					forkFromSessionFile = candidate.existing.sessionFile;
-					record = runtime.records.cloneForParent(candidate.existing, ctx, runtime.pi);
+					record = records.cloneForParent(candidate.existing, ctx, runtime.pi);
 				}
 				// Model and thinking stay frozen; the runtime context window is refreshed
 				// so this run's context percentage uses the current model metadata.
@@ -605,7 +625,7 @@ async function executeBatch(
 	};
 	emitUpdate();
 	if (prepared.length > 0) {
-		const runs = await runtime.manager.runBatch(prepared.map((item) => item.request), signal);
+		const runs = await manager.runBatch(prepared.map((item) => item.request), signal);
 		for (const [batchIndex, run] of runs.entries()) {
 			const item = prepared[batchIndex];
 			if (item) results[item.index] = run;
@@ -614,7 +634,7 @@ async function executeBatch(
 	const finalResults = results.map((run, index) => {
 		if (run) return run;
 		const task = tasks[index]!;
-		return createFailureRun(failureInput(task, runtime.records), "unknown_failure", "The task did not produce a result");
+		return createFailureRun(failureInput(task, records), "unknown_failure", "The task did not produce a result");
 	});
 	return makeResult(mode, finalResults, true);
 }
