@@ -87,8 +87,8 @@ export const AgentParams = Type.Object(
 export interface AgentToolRuntime {
 	pi: ExtensionAPI;
 	/**
-	 * Session-scoped state: created or rebuilt by initialize() in session_start, absent at load time.
-	 * index.ts exposes live values through getters; callers must tolerate undefined.
+	 * 会话级状态：在 session_start 中由 initialize() 创建或重建，加载时不存在。
+	 * index.ts 通过 getter 暴露实时值；调用方必须容忍 undefined。
 	 */
 	records: RecordStore | undefined;
 	manager: ExecutionManager | undefined;
@@ -116,7 +116,7 @@ function disabledAgentMessage(agentType: string): string {
 	return `agent_type ${agentType} is disabled in the current session. Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory instead. Only the user can change the enabled agent list in config.toml (scoped_agents.enabled); disk changes require /reload to take effect, and /reload cancels all active and queued tasks, so it must wait until all tasks finish.`;
 }
 
-/** Applies the selected task whitelist and removes empty or non-string allowed fields before Pi coercion. */
+/** 应用选定任务白名单，并在 Pi 类型强制转换前剔除允许字段中的空值或非字符串值。 */
 export function prepareAgentArguments(args: unknown): AgentToolInput {
 	if (!args || typeof args !== "object" || Array.isArray(args)) return args as AgentToolInput;
 	const input = args as Record<string, unknown>;
@@ -134,7 +134,7 @@ export function prepareAgentArguments(args: unknown): AgentToolInput {
 				prepared[field] = value;
 				continue;
 			}
-			// Pi coerces null and scalar values to strings; omit every non-string so required-field validation rejects it.
+			// Pi 会把 null 和标量值强制转成字符串；剔除所有非字符串值，让必填字段校验拒绝它。
 			if (typeof value !== "string" || value === "") continue;
 			prepared[field] = value;
 		}
@@ -366,7 +366,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			const params = prepareAgentArguments(rawParams);
 			const tasks = params.subagent_arr;
 			const mode = taskMode(tasks);
-			// Read live session state on each call (the tool is registered at load time; state is assigned after session_start)
+			// 每次调用都读取会话实时状态（工具在加载时注册，状态在 session_start 之后才赋值）
 			const records = runtime.records;
 			const manager = runtime.manager;
 			if (process.env[SUBAGENT_ENV] === "1") {
@@ -387,7 +387,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 				);
 				return makeResult(mode, results, true);
 			}
-			// Config is ready but session state is missing: initialize() failed, or the call happened before binding.
+			// 配置已就绪但会话状态缺失：要么 initialize() 失败，要么调用发生在绑定之前。
 			if (!records || !manager) {
 				const results = tasks.map((task) =>
 					createFailureRun(
@@ -593,8 +593,8 @@ async function executeBatch(
 					forkFromSessionFile = candidate.existing.sessionFile;
 					record = records.cloneForParent(candidate.existing, ctx, runtime.pi);
 				}
-				// Model and thinking stay frozen; the runtime context window is refreshed
-				// so this run's context percentage uses the current model metadata.
+				// model 与 thinking 保持不变；刷新运行时上下文窗口，
+				// 使本次运行的上下文百分比使用当前模型元数据。
 				record.contextWindow = candidate.entry.contextWindow;
 				prompt = candidate.task.prompt.trim();
 				run = createRun(record, "resume", prompt, candidate.task.label.trim());

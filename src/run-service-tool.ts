@@ -310,7 +310,7 @@ function normalizedLogs(input: Record<string, unknown>): NormalizedRunServiceLog
 	};
 }
 
-/** Validates untrusted tool arguments without throwing and applies log-tail defaults. */
+/** 校验不可信的工具参数且不抛异常，并应用日志尾部的默认值。 */
 export function validateRunServiceArguments(value: unknown): RunServiceValidationResult {
 	if (!isRecord(value)) {
 		return { ok: false, errors: [error("$", "invalid_type", "run_service arguments must be an object")] };
@@ -343,7 +343,7 @@ export function validateRunServiceArguments(value: unknown): RunServiceValidatio
 		validateService(value, errors);
 		validateLogTail(value, errors);
 	} else if (action === "list") {
-		// list has no service or launch fields.
+		// list 没有 service 或启动相关字段。
 	} else validateService(value, errors);
 
 	if (errors.length > 0) return { ok: false, errors };
@@ -358,14 +358,14 @@ export function formatRunServiceValidationErrors(errors: RunServiceValidationIss
 	return errors.map((item) => `${item.path}: ${item.message}`).join("; ");
 }
 
-/** Parsing entry point for callers that prefer exceptions to structured failures. */
+/** 供偏好异常而非结构化失败的调用方使用的解析入口。 */
 export function parseRunServiceArguments(value: unknown): NormalizedRunServiceInput {
 	const result = validateRunServiceArguments(value);
 	if (!result.ok) throw new RunServiceValidationError(result.errors);
 	return result.input;
 }
 
-/** Returns a detached launch spec with deterministic environment-key ordering. */
+/** 返回与输入不共享引用的独立启动规格，环境变量键顺序确定。 */
 export function normalizeLaunchSpec(input: LaunchSpecInput): NormalizedLaunchSpec {
 	const env = Object.fromEntries(Object.entries(input.env ?? {}).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0));
 	const spec: NormalizedLaunchSpec = {
@@ -378,7 +378,7 @@ export function normalizeLaunchSpec(input: LaunchSpecInput): NormalizedLaunchSpe
 	return spec;
 }
 
-/** Hashes the normalized launch identity; equivalent environment maps produce the same digest. */
+/** 对归一化后的启动身份做哈希；等价的环境映射产生相同的摘要。 */
 export function launchSpecHash(input: RunServiceStartInput | NormalizedLaunchSpec): string {
 	const normalized = normalizeLaunchSpec(input);
 	return createHash("sha256").update(JSON.stringify(normalized), "utf8").digest("hex");
@@ -396,7 +396,7 @@ function formatServiceSummary(summary: RunServiceSummary): string[] {
 	];
 }
 
-/** Produces stable, model-readable text for run_service results. */
+/** 为 run_service 结果生成稳定、可供模型阅读的文本。 */
 export function formatRunServiceResult(result: RunServiceResult): string {
 	if ("code" in result) {
 		const lines = [`### run_service ${result.action} · ${result.status}`];

@@ -39,8 +39,8 @@ function terminateHostAndDescendants(rootPid: number): void {
 		const processGroups = new Set(
 			rows.filter((row) => descendants.has(row.pid)).map((row) => row.pgid),
 		);
-		// Kill child groups before the host group. Every production subagent has
-		// its own group, so killing only the host's group is not sufficient.
+		// 先杀子进程组再杀宿主组。每个生产 subagent 都有自己的组，
+		// 只杀宿主组不够。
 		for (const pgid of processGroups) {
 			try {
 				process.kill(-pgid, "SIGKILL");
@@ -52,7 +52,7 @@ function terminateHostAndDescendants(rootPid: number): void {
 		try {
 			process.kill(-rootPid, "SIGKILL");
 		} catch {
-			// The host may already have exited.
+			// 宿主可能已经退出。
 		}
 	}
 }

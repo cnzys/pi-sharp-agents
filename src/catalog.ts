@@ -82,9 +82,8 @@ function compareCatalogEntries(a: CatalogEntry, b: CatalogEntry): number {
 }
 
 /**
- * Executable configured entries are the normal candidates. Only when no
- * configured combination is executable (empty or fully orphaned pool) is the
- * eligible current main Agent exact combination used as a fallback.
+ * 可执行的配置条目是常规候选。只有当没有任何配置组合可执行时
+ * （池为空或全部被孤儿化），才用当前合格主 Agent 的精确组合作为回退。
  */
 export function buildModelCatalog(ctx: ModelCatalogContext, modelPoolEntries: Record<string, ModelPoolEntry>): CatalogEntry[] {
 	const catalog: CatalogEntry[] = [];
@@ -126,7 +125,7 @@ function buildMainAgentFallback(ctx: ModelCatalogContext): MainAgentFallbackCata
 	};
 }
 
-/** Runtime-only lookup is used by resume, which deliberately ignores model_pool. */
+/** 仅运行时查找，供 resume 使用；resume 有意忽略 model_pool。 */
 export function resolveRuntimeModel(ctx: ModelCatalogContext, exactKey: string): ModelResolution {
 	const entry = ctx.modelRegistry.getAvailable()
 		.filter((model) => isInScope(ctx, modelKey(model)))
@@ -165,9 +164,8 @@ export function formatCatalogLine(entry: CatalogEntry): string {
 	if (entry.source === "configured") {
 		fields.push(`level=${inline(entry.info.level)}`);
 	}
-	// Candidate rows deliberately omit thinking_supported: delegation requires copying the
-	// exact configured thinking= value from the same row, and exposing the full supported
-	// level list here invites mixing candidate values with the runtime base model directory.
+	// 候选行有意省略 thinking_supported：委派要求从同一行复制精确的配置 thinking= 值，
+	// 在此暴露完整的受支持级别列表会诱导把候选值与运行时基础模型目录混用。
 	fields.push(
 		`label=${inline(info.label)}`,
 		`context=${entry.contextWindow}`,

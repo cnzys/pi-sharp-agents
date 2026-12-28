@@ -520,7 +520,7 @@ test("session_start reports initialization failures and keeps serving configurat
 
 function createHangingServer(t: TestContext): Promise<string> {
 	const server = http.createServer(() => {
-		// Accept the request and never respond so the caller has to cancel.
+		// 接受请求但从不响应，迫使调用方取消。
 	});
 	server.listen(0, "127.0.0.1");
 	return new Promise<string>((resolve, reject) => {

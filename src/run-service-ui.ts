@@ -57,7 +57,7 @@ function statusColor(status: RunServiceTaskSummary["status"]): "success" | "warn
 	return "dim";
 }
 
-/** Interactive run-service list and log viewer. All runtime IO happens outside render(). */
+/** 交互式 run-service 列表与日志查看器。所有运行时 IO 都在 render() 之外进行。 */
 export class ServicesOverlayComponent implements Component {
 	private readonly tui: TUI;
 	private readonly theme: Theme;

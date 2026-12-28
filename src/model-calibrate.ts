@@ -16,15 +16,15 @@ function percentEncodeAscii(character: string): string {
 }
 
 /**
- * Keep common lowercase model IDs readable while producing safe, distinct
- * filenames on case-insensitive Windows file systems.
+ * 保持常见的小写模型 ID 的可读性，同时在大小写不敏感的
+ * Windows 文件系统上生成安全且互不冲突的文件名。
  */
 export function encodeModelId(modelId: string): string {
 	const isWindowsReserved = WINDOWS_RESERVED_NAME.test(modelId);
 
 	return Array.from(modelId, (character, index) => {
-		// encodeURIComponent leaves '*' and uppercase ASCII unchanged. Encode
-		// both so filenames are valid on Windows and case-only IDs cannot collide.
+		// encodeURIComponent 不会编码 '*' 和大写 ASCII。把两者都编码，
+		// 既保证文件名在 Windows 上合法，也避免仅大小写不同的 ID 相互冲突。
 		if ((isWindowsReserved && index === 0) || /^[A-Z*]$/.test(character)) {
 			return percentEncodeAscii(character);
 		}
@@ -73,8 +73,7 @@ function formatError(error: unknown): string {
 }
 
 /**
- * Create the extension with an explicit directory so its behavior can be
- * tested without changing the real Pi agent directory.
+ * 用显式指定的目录创建扩展，以便在不改动真实 Pi agent 目录的情况下测试其行为。
  */
 export function createModelCalibrateExtension(calibrationDir: string): (pi: ExtensionAPI) => void {
 	return (pi: ExtensionAPI): void => {
@@ -109,7 +108,7 @@ export function createModelCalibrateExtension(calibrationDir: string): (pi: Exte
 				return;
 			}
 
-			// Read on every run so edits take effect without reloading Pi.
+			// 每次运行都读取，这样修改无需重载 Pi 即可生效。
 			const isSubagent = process.env[SUBAGENT_ENV] === "1";
 			const filePath = getCalibrationFilePath(calibrationDir, modelId);
 
@@ -129,7 +128,7 @@ export function createModelCalibrateExtension(calibrationDir: string): (pi: Exte
 				}
 				lastReportedError = undefined;
 			} catch (error) {
-				// Never leave a previous model's instructions active after a failure.
+				// 失败后绝不保留上一个模型的指令仍然生效。
 				delete sections[MODEL_CALIBRATE_SECTION];
 
 				if ((error as NodeJS.ErrnoException).code === "ENOENT") {

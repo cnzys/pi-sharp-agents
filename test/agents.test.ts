@@ -71,7 +71,7 @@ test("reviewer covers code, documentation, and mixed-change review responsibilit
 	assert.match(prompt, /文档改动必须审查事实准确性、引用或依据、术语一致性、跨文档一致性及目标偏差/);
 	assert.match(prompt, /混合改动还要核对代码与文档是否同步/);
 	assert.match(prompt, /各实现角色是否守住分配边界/);
-	// Dual review bases: full Explore output_file or self-contained direct local task contract.
+	// 双重审核依据：完整的 Explore output_file，或自包含的直接本地任务契约。
 	assert.match(prompt, /两种审核依据之一/);
 	assert.match(prompt, /Explore 的最终执行方案原文文件路径（output_file）与关键验收摘要/);
 	assert.match(prompt, /【Explore 最终方案原文文件】/);

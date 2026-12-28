@@ -17,7 +17,7 @@ const RESUME_SHAPE =
 export type AgentSchemaFailureMode = "create" | "resume" | "mixed" | "unknown";
 
 export interface AgentSchemaFailureSummary {
-	/** Short, non-reversible hash prefix of the raw arguments and error text. */
+	/** 原始参数与错误文本的短哈希前缀，不可逆。 */
 	signature: string;
 	mode: AgentSchemaFailureMode;
 	missingFields: string[];
@@ -41,7 +41,7 @@ interface PendingCorrection {
 	repeats: number;
 }
 
-/** Stable stringify with sorted object keys so the signature ignores property insertion order. */
+/** 对对象键排序的稳定序列化，使签名不受属性插入顺序影响。 */
 function stableStringify(value: unknown): string {
 	if (value === null) return "null";
 	if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
@@ -147,12 +147,12 @@ function buildCorrectionMessage(correction: PendingCorrection): string {
 }
 
 /**
- * Session-scoped guard for Agent schema validation failures.
+ * 会话级守卫，针对 Agent schema 校验失败。
  *
- * Pi skips `tool_call`/`tool_result` and never runs `execute()` for invalid arguments, so schema
- * failures are observed through `tool_execution_start` (raw arguments) and `tool_execution_end`
- * (error result). When the same failure signature repeats consecutively, one correction message
- * is appended on the next `context` hook; the guard never retries, executes, or rewrites arguments.
+ * 对非法参数，Pi 会跳过 `tool_call`/`tool_result` 且从不执行 `execute()`，因此 schema 失败
+ * 只能通过 `tool_execution_start`（原始参数）与 `tool_execution_end`（错误结果）观察。
+ * 同一失败签名连续重复时，会在下一次 `context` 钩子追加一条纠正消息；
+ * 守卫从不重试、执行或改写参数。
  */
 export class AgentToolGuard {
 	private readonly rawArgsByCallId = new Map<string, unknown>();
@@ -179,7 +179,7 @@ export class AgentToolGuard {
 			this.clearRepeatState();
 			return;
 		}
-		// Native schema validation fails before execute(), so Pi omits durationMs; executed errors carry it.
+		// 原生 schema 校验在 execute() 之前失败，Pi 会省略 durationMs；真正执行过的错误才带有它。
 		if (event.durationMs !== undefined) return;
 
 		const errorText = extractSchemaErrorText(event.result);

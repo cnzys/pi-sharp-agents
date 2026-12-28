@@ -372,7 +372,7 @@ test("user workflow documents stay consistent on Explore, Worker and Reviewer ha
 		assert.match(document, /单独成批/, `${name}: first Reviewer runs in its own batch`);
 		assert.match(document, /output_file/, `${name}: references persisted Explore output file`);
 
-		// Conditional Explore vs direct local path conditions and Worker boundaries.
+		// 条件式 Explore 与直接本地路径的适用条件，以及 Worker 边界。
 		assert.match(document, /主 Agent 不亲自写源码或文档/, `${name}: main Agent never edits source or docs directly`);
 		assert.match(document, /精确目标文件/, `${name}: direct path requires exact target files`);
 		assert.match(document, /明确行为/, `${name}: direct path requires explicit behavior`);
@@ -381,7 +381,7 @@ test("user workflow documents stay consistent on Explore, Worker and Reviewer ha
 		assert.match(document, /根因不明/, `${name}: Explore trigger covers unclear root cause`);
 		assert.match(document, /未明确要求先做/, `${name}: direct path requires user not asking for Explore/plan first`);
 
-		// Risk-based Reviewer delegation and the review loop scoped to needing Reviewer.
+		// 基于风险的 Reviewer 委派，以及仅限需要 Reviewer 时的审核循环。
 		assertRiskBasedReviewerPolicy(name, document);
 		assert.match(
 			document,
@@ -452,7 +452,7 @@ test("resident routing keeps core behavior contracts, priority boundaries and no
 	assert.match(routing, /首次审核：新建且单独成批/);
 	assert.match(routing, /【Explore 最终方案原文文件】/);
 
-	// Risk-based Reviewer delegation and conditional review loop.
+	// 基于风险的 Reviewer 委派与条件式审核循环。
 	assertRiskBasedReviewerPolicy("routing", routing);
 	assert.match(routing, /本次决定需要\s*`?reviewer`?\s*时，才执行首次审核/, "routing: first review runs only when reviewer is needed");
 	assert.match(
@@ -473,7 +473,7 @@ test("resident routing keeps core behavior contracts, priority boundaries and no
 	);
 	assert.match(routing, /不构成对 Worker 改动的独立复核/, "routing: delivery checklist is not an independent re-check");
 
-	// Timeout prefers resuming the original agent instead of mechanical re-delegation.
+	// 超时优先 resume 原 agent，而不是机械地重新委派。
 	const timeoutResumeEntry = routing.split("\n").find((line) => line.includes("超时优先 resume"));
 	assert.ok(timeoutResumeEntry, "routing must include the timeout-prefers-resume entry");
 	assert.match(

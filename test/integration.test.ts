@@ -74,8 +74,8 @@ test(
 			});
 			const models = new ModelRegistry(runtime);
 			models.registerProvider(faux.provider);
-			// Native providers start with a synchronous catalog and an asynchronous
-			// authentication snapshot. Wait for the same refresh used by Pi startup.
+			// 原生 provider 启动时先有同步目录，认证快照是异步的。
+			// 等待与 Pi 启动相同的刷新。
 			await models.refresh({ allowNetwork: false });
 			assert.ok(models.getAvailable().some((model) => model.provider === "sharp-test" && model.id === "model-a"));
 
@@ -377,7 +377,7 @@ test(
 				level: "M2",
 				label: "model-a-high",
 				tags: [],
-				// This changed configuration must not rewrite an existing resume snapshot.
+				// 这份变更后的配置不得重写已有的 resume 快照。
 			};
 			const modelPoolTool = createAgentTool({
 				pi: reopenedPi,

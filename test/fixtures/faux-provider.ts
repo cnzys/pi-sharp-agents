@@ -113,8 +113,8 @@ const respond: FauxResponseFactory = async (context, options, state) => {
 		};
 };
 
-// A host run can need one response for its Agent tool call and another for the
-// final answer. Each isolated child normally consumes only the first response.
+// 宿主运行可能需要一份响应给 Agent 工具调用、另一份给最终回答。
+// 每个隔离的子进程通常只消耗第一份响应。
 faux.setResponses([respond, respond]);
 
 export default function sharpTestProvider(pi: ExtensionAPI): void {

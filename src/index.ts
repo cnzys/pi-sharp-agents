@@ -64,8 +64,8 @@ async function settleShutdownOperations(operations: Promise<void>[]): Promise<vo
 }
 
 export default function sharpAgents(pi: ExtensionAPI): void {
-	// The child extension set is controlled by the user-level subagent whitelist.
-	// This extension never registers itself or discovered project extensions there.
+	// 子进程扩展集合由用户级 subagent 白名单控制。
+	// 本扩展绝不会把自己或发现的项目扩展注册到那里。
 	if (process.env[SUBAGENT_ENV] === "1") return;
 
 	let config: ConfigSnapshot | undefined;
@@ -96,7 +96,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 					running = result.services.filter((service) => service.status === "running").length;
 				}
 			} catch {
-				// A transient runtime failure must not break tool execution or session startup.
+				// 运行时的短暂失败不得中断工具执行或会话启动。
 			}
 		}
 		if (runtime !== runServiceRuntime) return;
@@ -136,8 +136,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 			registry = EMPTY_REGISTRY;
 		}
 
-		// A valid storage path is independent of TOML execution settings. Use the
-		// conventional location for read-only diagnostics after a config failure.
+		// 有效的存储路径独立于 TOML 执行设置。配置失败后仍用约定位置做只读诊断。
 		const storageRoot = config?.paths.storageRoot ?? getConfigPaths(ctx.cwd).storageRoot;
 		records = new RecordStore(new SessionStore(storageRoot));
 		records.rebuild(ctx);
@@ -173,19 +172,19 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 			try {
 				await previousRuntime.shutdown();
 			} catch {
-				// A failed previous runtime must not prevent the replacement session from starting.
+				// 旧运行时的失败不得阻止新会话的启动。
 			}
 		}
 
 		const sessionId = ctx.sessionManager.getSessionId?.();
 		let started = false;
-		// A runtime cannot isolate service state without a stable session identity.
+		// 没有稳定的会话身份，运行时无法隔离服务状态。
 		if (sessionId === undefined) {
 			clearRunServiceEnvironment();
 		} else {
 			const runtime = new RunServiceRuntime({
 				projectRoot: ctx.cwd,
-				// initialize() may have thrown from the trust check itself; never re-throw here.
+				// initialize() 可能因信任检查本身而抛出异常；这里绝不再次抛出。
 				trustedProject: initializeFailed ? false : ctx.isProjectTrusted(),
 				sessionId,
 			});
@@ -312,8 +311,8 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 
 	const agentToolRuntime: AgentToolRuntime = {
 		pi,
-		// The tool is registered at load time, but session-scoped state is created later by
-		// initialize() on session_start: getters make every access read the current session's instances.
+		// 工具在加载时注册，而会话级状态稍后才由 session_start 时的 initialize() 创建：
+		// 用 getter 让每次访问都读到当前会话的实例。
 		get records() { return records; },
 		get manager() { return manager; },
 		getConfig: () => config,

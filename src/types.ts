@@ -37,7 +37,7 @@ export interface ConfigPaths {
 	userConfig: string;
 	projectConfig: string;
 	userModelPool: string;
-	/** User-level runtime source for all entries' tags. */
+	/** 所有条目 tags 的用户级运行时来源。 */
 	userModelTags: string;
 	projectModelPool: string;
 	userAgentsDir: string;
@@ -54,9 +54,9 @@ export interface ConfigSnapshot {
 	version: number;
 	execution: ExecutionConfig;
 	modelPoolExclusions: ModelPoolExclusions;
-	/** Undefined means every discovered agent is enabled. An empty array disables all. */
+	/** 未定义表示所有发现的 agent 均启用；空数组表示全部禁用。 */
 	scopedAgents?: string[];
-	/** User-approved extension sources for subagent processes; built-ins are added by the executor. */
+	/** 用户批准的子代理进程扩展来源；内置项由 executor 追加。 */
 	subagentExtensions: string[];
 	paths: ConfigPaths;
 }
@@ -64,14 +64,14 @@ export interface ConfigSnapshot {
 export type ModelLevel = (typeof MODEL_LEVELS)[number];
 export type TaskLevel = (typeof TASK_LEVELS)[number];
 
-/** One exact, routable model + thinking combination. The map key equals label. */
+/** 一个精确、可路由的 model + thinking 组合。map 键与 label 相同。 */
 export interface ModelPoolEntry {
 	model: string;
 	thinking: ThinkingLevel;
-	/** Fixed model-level grade of this model + thinking combination, not a task difficulty cap. */
+	/** 该 model + thinking 组合固定的模型级档位，不是任务难度上限。 */
 	level: ModelLevel;
 	label: string;
-	/** Derived internally from model-tag.toml, never model_pool.toml. */
+	/** 由 model-tag.toml 在内部推导得出，绝不来自 model_pool.toml。 */
 	tags: string[];
 	modalities: string[];
 }
@@ -126,7 +126,7 @@ export interface AgentRecord {
 	agentSnapshot: AgentSnapshot;
 	runs: AgentRun[];
 	sourceAgentId?: string;
-	/** Whether the creating parent had an active trusted-project context. */
+	/** 创建它的父会话当时是否处于受信任的项目上下文。 */
 	projectTrusted?: boolean;
 }
 
@@ -204,7 +204,7 @@ export interface ModelRuntimeInfo {
 }
 
 export interface ModelRuntimeEntry extends ModelRuntimeInfo {
-	/** Exact base provider/modelId, shared by entries for different thinking levels. */
+	/** 精确的 provider/modelId 基础键，不同 thinking 级别的条目共用。 */
 	key: string;
 }
 
@@ -259,7 +259,7 @@ export interface ExecutionRequest {
 	record: AgentRecord;
 	run: AgentRun;
 	prompt: string;
-	/** Current ConfigSnapshot whitelist, never persisted on the agent record. */
+	/** 当前 ConfigSnapshot 白名单，绝不持久化到 agent 记录上。 */
 	extensions: string[];
 	forkFromSessionFile?: string;
 	timeoutSec: number;

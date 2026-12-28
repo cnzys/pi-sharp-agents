@@ -21,7 +21,7 @@ subagent companion 扩展 `src/run-service-extension.ts` 由 `src/process-execut
 以下最小示例与仓库 `.pi/run-services.toml` 一致：
 
 ```toml
-# Static examples for Agents to read. The run_service manager does not load this file.
+# 供 Agent 阅读的静态示例。run_service 管理器不会加载此文件。
 version = 1
 
 [services.web]

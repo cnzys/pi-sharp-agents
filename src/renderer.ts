@@ -248,7 +248,7 @@ function runDetailKey(run: AgentRun, width: number, spinner: string): string {
 	]);
 }
 
-/** Interactive result view: summary rows on top, details for the clicked run below. */
+/** 交互式结果视图：上方是摘要行，下方是被点击 run 的详情。 */
 export class AgentResultComponent implements Component {
 	private runs: AgentRun[];
 	private expanded: boolean;
@@ -365,7 +365,7 @@ export function renderAgentResult(
 	const details = result.details;
 	const runs = details && Array.isArray(details.results) ? details.results : [];
 	context.state.renderCount = (context.state.renderCount ?? 0) + 1;
-	// Pi rebuilds the result component on every invalidate; the row-local state must retain one timer and its frame.
+	// Pi 在每次 invalidate 时都会重建结果组件；行级状态必须保留同一个定时器及其帧。
 	const animating = options.isPartial && runs.some((run) => run?.status === "running");
 	if (!animating) {
 		if (context.state.timer) clearInterval(context.state.timer);

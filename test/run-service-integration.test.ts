@@ -69,7 +69,7 @@ function killTree(pid: number): void {
 	try {
 		process.kill(-pid, "SIGKILL");
 	} catch {
-		// The process group may already be gone.
+		// 进程组可能已经不存在。
 	}
 }
 

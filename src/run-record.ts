@@ -68,9 +68,9 @@ function truncateEvidence(text: string, maxBytes: number, maxLines: number): str
 		: text;
 }
 
-// Timeout guidance for the main agent. A timeout usually means the worker ran out of wall-clock
-// budget, not that the task failed, so the model needs explicit recovery instructions. It is kept
-// out of run.error.message so persisted diagnostics stay a single stable sentence.
+// 面向主 Agent 的超时引导。超时通常意味着 worker 用尽了挂钟时间预算，
+// 而非任务本身失败，因此模型需要明确的恢复指令。它不写入 run.error.message，
+// 使持久化的诊断信息保持稳定的一句话。
 const TIMEOUT_RESUME_RECOVERY =
 	"recovery: This run can be resumed: prefer mode=resume with the real agent_id shown above, a new label, and a self-contained prompt telling the original agent to continue from its existing context, partial results, and file changes. A resume is a new run under the same execution.task_timeout_sec limit and does not bypass the timeout; the extension never retries automatically. Do not resume mechanically: if timeouts repeat without substantive progress, or evidence shows the task needs splitting, a blocked tool or environment, or an unsuitable configuration, adjust accordingly (split the task, unblock it, or change execution.task_timeout_sec in config.toml after all queued and running tasks finish, then /reload). A timeout alone is not evidence of insufficient model capability. If resume is rejected (for example resume_unavailable), start mode=create with a complete handoff and never invent an agent_id.";
 
@@ -87,7 +87,7 @@ export function getFailureEvidence(run: AgentRun): string {
 		if (run.error.stderr?.trim()) {
 			evidence.push(`stderr:\n${truncateEvidence(run.error.stderr.trim(), 12 * 1024, 300)}`);
 		}
-		// Recovery guidance goes before partial output so a long partial output cannot truncate it away.
+		// 恢复引导放在部分输出之前，避免超长的部分输出把它截掉。
 		if (run.error.kind === "timeout") {
 			evidence.push(run.sessionFile && run.agentId ? TIMEOUT_RESUME_RECOVERY : TIMEOUT_CREATE_RECOVERY);
 		}
@@ -129,7 +129,7 @@ function addOptional(target: number, value: number | undefined): number {
 	return target + (typeof value === "number" && Number.isFinite(value) ? value : 0);
 }
 
-/** Aggregate consumptive usage only. Context snapshots remain per run in details. */
+/** 只汇总消耗型用量。上下文快照仍按 run 保留在 details 中。 */
 export function aggregateUsage(runs: AgentRun[]): Usage | undefined {
 	const usages = runs.map((run) => run.usage).filter((usage): usage is Usage => Boolean(usage));
 	if (usages.length === 0) return undefined;

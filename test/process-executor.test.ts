@@ -774,8 +774,8 @@ test("timeout uses the failure kind timeout and cancelAll terminates every owned
 			},
 		});
 		const run = await executor.execute(current.request, undefined);
-		// A timeout ends the single run: the persisted child session is backfilled for a later
-		// explicit resume, and the extension never spawns a retry on its own.
+		// 超时会结束本次运行：持久化的子会话保留下来供之后的显式 resume 使用，
+		// 扩展绝不会自行 spawn 重试。
 		assert.equal(children.length, 1);
 		assert.equal(run.status, "failed");
 		assert.equal(run.error?.kind, "timeout");
@@ -844,7 +844,7 @@ test("executor timers are unref'd so they cannot keep the process alive", async 
 		},
 	});
 	const pending = executor.execute(current.request, undefined);
-	// Avoid setTimeout here so every recorded timeout comes from the executor.
+	// 这里避免用 setTimeout，让记录到的每次超时都来自 executor。
 	while (children.length === 0) await new Promise((resolve) => setImmediate(resolve));
 	const cancelled = executor.cancel(current.record.id);
 	const run = await cancelled.then(() => pending);
@@ -1076,7 +1076,7 @@ test("a late message_end during termination neither re-adds generationMs nor cha
 		now: clock.now,
 		terminate: (child, signal) => {
 			if (signal !== "SIGTERM") return;
-			// PassThrough emits data synchronously, after beginTermination has closed the window.
+			// PassThrough 同步发出数据，此时 beginTermination 已关闭窗口。
 			(child as unknown as FakeChild).stdout.write(
 				line({
 					type: "message_end",
@@ -1192,13 +1192,13 @@ test("invalid speed samples preserve the last valid tokensPerSecond", async () =
 		);
 	};
 	const emitInvalidSamples = () => {
-		// Zero decode duration: delta and message_end share a timestamp.
+		// 解码时长为零：delta 与 message_end 共用同一时间戳。
 		child.stdout.write(line({ type: "message_start", message: assistant("") }));
 		clock.value += 1000;
 		emitDelta("x");
 		emitEnd();
 
-		// Incomplete usage is rejected by normalizeUsage.
+		// 不完整的 usage 会被 normalizeUsage 拒绝。
 		clock.value += 100;
 		child.stdout.write(line({ type: "message_start", message: assistant("") }));
 		clock.value += 500;
@@ -1206,7 +1206,7 @@ test("invalid speed samples preserve the last valid tokensPerSecond", async () =
 		clock.value += 1000;
 		emitEnd({ usage: { input: 1, output: 50 } });
 
-		// Aborted and error responses never count even with large output usage.
+		// 即使输出用量很大，被中止与错误的响应也不计入。
 		for (const stopReason of ["aborted", "error"]) {
 			clock.value += 100;
 			child.stdout.write(line({ type: "message_start", message: assistant("") }));
@@ -1219,7 +1219,7 @@ test("invalid speed samples preserve the last valid tokensPerSecond", async () =
 			});
 		}
 
-		// A new message_start must discard the previous message's decode start.
+		// 新的 message_start 必须丢弃上一条消息的解码起点。
 		clock.value += 100;
 		child.stdout.write(line({ type: "message_start", message: assistant("") }));
 		clock.value += 500;
@@ -1229,7 +1229,7 @@ test("invalid speed samples preserve the last valid tokensPerSecond", async () =
 		clock.value += 1000;
 		emitEnd();
 
-		// Empty deltas and non-delta updates do not start decode timing.
+		// 空 delta 与非 delta 更新不会启动解码计时。
 		clock.value += 100;
 		child.stdout.write(line({ type: "message_start", message: assistant("") }));
 		clock.value += 500;
@@ -1319,7 +1319,7 @@ test("a fallback message_update after a prior decode window does not reuse its d
 	);
 	assert.equal(current.run.metrics.tokensPerSecond, undefined);
 
-	// message_end closes the previous live message, so the next direct update takes the fallback branch.
+	// message_end 关闭上一条活动消息，因此下一次直接更新走回退分支。
 	clock.value += 5000;
 	child.stdout.write(
 		line({

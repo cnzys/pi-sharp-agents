@@ -213,7 +213,7 @@ export class RunServiceServer {
 			try {
 				await pendingListen;
 			} catch {
-				// A failed listen has no bound socket to close.
+				// 失败的 listen 没有已绑定的 socket 可关。
 			}
 		}
 		const server = this.server;
@@ -227,7 +227,7 @@ export class RunServiceServer {
 				resolve();
 			};
 			const timer = setTimeout(() => {
-				// Closing the transport does not cancel manager operations that were already accepted.
+				// 关闭传输层不会取消已被接受的 manager 操作。
 				server.closeAllConnections();
 				finish();
 			}, CLOSE_TIMEOUT_MS);

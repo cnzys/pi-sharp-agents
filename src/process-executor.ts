@@ -29,7 +29,7 @@ export type PiTerminationFunction = (child: ChildProcess, signal: "SIGTERM" | "S
 export interface PiProcessExecutorOptions {
 	spawn?: PiSpawnFunction;
 	resolveInvocation?: (args: string[]) => PiInvocation;
-	/** Wall clock in Unix milliseconds. Tests can also use this to advance duration metrics. */
+	/** 以 Unix 毫秒计的挂钟时间。测试也可用它推进时长指标。 */
 	now?: () => number;
 	killGraceMs?: number;
 	platform?: NodeJS.Platform;
@@ -218,8 +218,8 @@ function updateLatestUsageMetrics(collector: Collector, message: AssistantMessag
 	if (promptTokens > 0) metrics.cachePercent = (usage.cacheRead / promptTokens) * 100;
 	else delete metrics.cachePercent;
 
-	// Match Pi's context accounting: failed and aborted responses do not replace
-	// the last valid context snapshot, but their usage still counts toward spend.
+	// 与 Pi 的上下文核算保持一致：失败与被中断的响应不替换最近一次有效的上下文快照，
+	// 但其用量仍计入花费。
 	if (message.stopReason === "error" || message.stopReason === "aborted") return;
 	const contextTokens = calculateContextTokens(usage);
 	if (contextTokens <= 0) return;
@@ -415,7 +415,7 @@ const calibrateExtensionPath = fileURLToPath(new URL("./calibrate-extension.ts",
 const runServiceExtensionPath = fileURLToPath(new URL("./run-service-extension.ts", import.meta.url));
 
 function childEnvironment(): NodeJS.ProcessEnv {
-	// Spreading process.env preserves run-service credentials only when the main Agent set them.
+	// 展开 process.env 只有在主 Agent 设置过 run-service 凭据时才会保留它们。
 	return {
 		...process.env,
 		[SUBAGENT_ENV]: "1",
@@ -439,7 +439,7 @@ function buildArguments(request: ExecutionRequest): string[] {
 		"--thinking",
 		record.requestedThinking,
 	];
-	// Pi's --no-extensions also disables built-ins, so restore only the fixed set and approved sources.
+	// Pi 的 --no-extensions 也会禁用内置扩展，因此只恢复固定集合与批准的来源。
 	const extensions = new Set([
 		...BUILTIN_SUBAGENT_EXTENSIONS,
 		calibrateExtensionPath,
@@ -625,8 +625,8 @@ export class PiProcessExecutor implements ProcessExecutor {
 				}
 				if (this.platform === "win32") {
 					if (child.pid !== undefined) {
-						// Node cannot signal a Windows process tree. Force the tree immediately so a
-						// terminated root cannot leave a tool's children behind before a grace timer fires.
+						// Node 无法向 Windows 进程树发信号。立即强杀整棵树，
+						// 避免根进程已终止但其工具子进程在宽限计时器触发前残留。
 						const killer = nodeSpawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
 							stdio: "ignore",
 							windowsHide: true,
@@ -821,7 +821,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 						const spawnError = errorFrom(error);
 						processError = spawnError;
 						writeDiagnostic({ type: "diagnostic", kind: "process_error", message: spawnError.message });
-						// Spawn failures normally have no pid and are not guaranteed to be followed by close.
+						// spawn 失败通常没有 pid，也不保证随后会触发 close。
 						if (child.pid === undefined) {
 							active.closed = true;
 							flushStreams();
@@ -873,7 +873,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 		const sessionFile = SessionManager.findById(request.record.cwd, request.record.id, request.record.sessionDir);
 		if (sessionFile) run.sessionFile = sessionFile;
 
-		// A later error or empty response must not erase the last useful assistant output.
+		// 后续的错误或空响应不得抹掉最后一次有用的助手输出。
 		if (collector.lastNonEmptyOutput) run.output = collector.lastNonEmptyOutput;
 		const stopReason = collector.lastAssistant?.stopReason;
 		let failure: { kind: FailureKind; message: string } | undefined;

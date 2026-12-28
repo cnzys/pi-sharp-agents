@@ -1,15 +1,14 @@
-# This model pool configuration contains one table per exact model + thinking
-# combination. The table key and label are the full modelId without its first
-# provider/ prefix, followed by "-" + thinking.
-# With at least one executable configured combination, new delegation accepts
-# only these exact configured combinations. When there is no executable
-# configured combination (empty pool or all entries orphaned), only the eligible
-# current main Agent's exact model + thinking combination may fall back; this
-# file does not enable runtime models.
-# level is the fixed model combination grade ("M0", "M1", "M2", or "M3") of this
-# exact model + thinking pair, not a maximum task difficulty cap. Different
-# thinking levels of the same base model may have different levels.
-# modalities copy the model's complete Pi runtime input modalities.
+# 这份模型池配置为每个精确的 model + thinking 组合提供一个表。
+# 表键与 label 是去掉开头 provider/ 前缀的完整 modelId，
+# 后接 "-" + thinking。
+# 只要至少存在一个可执行的配置组合，新委派就只接受这些精确的
+# 配置组合。当没有任何可执行的配置组合（池为空或全部条目被孤儿化）
+# 时，只有当前合格主 Agent 的精确 model + thinking 组合可作为回退；
+# 本文件不会启用运行时模型。
+# level 是该精确 model + thinking 组合固定的模型档位
+# （"M0"、"M1"、"M2" 或 "M3"），不是任务难度上限。
+# 同一基础模型的不同 thinking 级别可能有不同的档位。
+# modalities 复制模型完整的 Pi 运行时输入模态。
 [models."small-model-low"]
 model = "provider-a/small-model"
 thinking = "low"

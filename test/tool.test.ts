@@ -55,7 +55,7 @@ async function prepareValidateAndExecute(
 	return { prepared, validated, result };
 }
 
-/** Runs Pi's real runToolCall (prepare -> schema -> execute), binding ctx as the 5th execute argument. */
+/** 运行 Pi 真实的 runToolCall（prepare -> schema -> execute），把 ctx 绑定为 execute 的第 5 个参数。 */
 async function runRealToolCall(
 	tool: AgentTool,
 	arguments_: unknown,
@@ -209,7 +209,7 @@ test("Agent tool returns configuration_error instead of throwing before session 
 		subagentExtensions: [],
 		paths: {},
 	} as unknown as ConfigSnapshot;
-	// Load-time registration has no session state yet: records/manager stay undefined until session_start.
+	// 加载时注册还没有会话状态：records/manager 在 session_start 之前保持 undefined。
 	const runtime = {
 		getConfig: () => config,
 		getConfigError: () => undefined,

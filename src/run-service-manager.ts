@@ -22,7 +22,7 @@ export interface RunServiceManagerOptions {
 	projectRoot: string;
 	trustedProject: boolean;
 	sessionId: string;
-	/** Test-injectable platform override; defaults to process.platform. */
+	/** 可在测试中注入的平台覆盖项；默认为 process.platform。 */
 	platform?: NodeJS.Platform | undefined;
 }
 
@@ -219,7 +219,7 @@ function tailUtf8(buffer: Buffer, maximumBytes: number): { buffer: Buffer; trunc
 	if (maximumBytes <= 0) return { buffer: Buffer.alloc(0), truncated: buffer.length > 0 };
 	const start = Math.max(0, buffer.length - maximumBytes);
 	let contentStart = start;
-	// A byte budget can start in the middle of a code point; drop its continuation bytes.
+	// 字节预算可能从某个码点中间开始；丢弃其后续字节。
 	while (contentStart < buffer.length && (buffer[contentStart]! & 0xc0) === 0x80) contentStart++;
 	return { buffer: buffer.subarray(contentStart), truncated: start > 0 || contentStart > start };
 }
@@ -270,7 +270,7 @@ async function closeParentFds(task: RunServiceTask): Promise<void> {
 	await Promise.all(handles.map((handle) => handle?.close().catch(() => {})));
 }
 
-/** Owns long-running service processes for one trusted project/session. */
+/** 负责管理一个受信任项目/会话的长期运行服务进程。 */
 export class RunServiceManager {
 	private readonly projectRoot: string;
 	private readonly sessionId: string;
@@ -385,7 +385,7 @@ export class RunServiceManager {
 		if (task.pid !== undefined) {
 			this.terminate(task);
 		} else {
-			// A stop can race service preparation; the start path checks stopRequested before spawning.
+			// 停止可能与服务准备过程竞争；启动路径会在 spawn 前检查 stopRequested。
 			this.finishTask(task, "stopped", "Service stopped");
 		}
 		return { action: "stop", service, status: task.status, taskId: task.taskId, message: task.message };
@@ -409,7 +409,7 @@ export class RunServiceManager {
 	}
 
 	private async stopAllInternal(deadlineAt: number): Promise<void> {
-		// Starts that were already awaiting realpath/stat must settle before the task snapshot.
+		// 已在等待 realpath/stat 的启动必须在任务快照前结束。
 		if (this.pendingStarts.size > 0) await this.waitBounded(Promise.all([...this.pendingStarts]), deadlineAt);
 		const tasks = [...this.tasks.values()].filter((task) =>
 			(!task.closed && activeStatus(task.status)) || !task.cleanupDone,
@@ -677,7 +677,7 @@ export class RunServiceManager {
 			this.persistMeta(task);
 		}
 		if (!task.killTimer) {
-			// The root may exit before its descendants; only the process-group ID is needed for cleanup.
+			// 根进程可能比其子孙进程先退出；清理只需要进程组 ID。
 			task.killTimer = setTimeout(() => {
 				task.killTimer = undefined;
 				try {
@@ -732,7 +732,7 @@ export class RunServiceManager {
 		try {
 			task.child?.kill("SIGTERM");
 		} catch {
-			// The child may already have exited; onExit/onClose advance the state machine.
+			// 子进程可能已经退出；由 onExit/onClose 推进状态机。
 		}
 	}
 

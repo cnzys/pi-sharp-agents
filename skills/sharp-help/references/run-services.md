@@ -19,7 +19,7 @@ Agent 在启动前读取项目根目录的 `.pi/run-services.toml`，选择已�
 与仓库文件一致的最小示例：
 
 ```toml
-# Static examples for Agents to read. The run_service manager does not load this file.
+# 供 Agent 阅读的静态示例。run_service 管理器不会加载此文件。
 version = 1
 
 [services.web]

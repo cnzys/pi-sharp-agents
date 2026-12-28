@@ -190,7 +190,7 @@ export class ExecutionManager {
 			this.tasks.delete(task);
 			this.emit(task, true);
 			task.resolve(run);
-			// Let every listener of a shared abort signal run before a queued task can start.
+			// 在排队任务可以启动之前，先让共享 abort 信号的所有监听器运行完。
 			queueMicrotask(() => this.schedule());
 		}
 	}
@@ -218,7 +218,7 @@ export class ExecutionManager {
 		try {
 			callback(task.request.run);
 		} catch {
-			// UI updates must not strand a child process or corrupt queue accounting.
+			// UI 更新不得使子进程悬空失去归属，也不得破坏队列计数。
 		}
 	}
 

@@ -18,7 +18,7 @@ export const OUTPUT_MAX_LINES = 2000;
 export const STREAM_UPDATE_INTERVAL_MS = 80;
 export const PROCESS_KILL_GRACE_MS = 5000;
 
-/** Pi 1.10.0 built-ins that remain available to every subagent. */
+/** Pi 1.10.0 内置扩展中仍对所有子代理保持可用的部分。 */
 export const BUILTIN_SUBAGENT_EXTENSIONS = [
 	"builtin:llama.cpp",
 	"builtin:codemode",
@@ -42,5 +42,5 @@ export const SUBAGENT_DELEGATION_NOTICE = `# 重要限制：禁止继续委派
 
 你是 subagent。禁止继续委派 subagent，也不得调用 Agent、subagent、SubagentWorkflow、steer_subagent、send_subagent_message，或通过 MCP、其他扩展、shell 启动新的 Pi 会话等方式变相委派。需要进一步拆分任务时，把具体建议和所需上下文返回给父 Agent，由父 Agent 决定是否重新委派。`;
 
-/** Subagent processes exclude only nested delegation tools; MCP tools follow Pi tool exposure and agent tools allowlists. */
+/** 子代理进程只排除嵌套委派工具；MCP 工具跟随 Pi 的工具暴露机制与 agent 的 tools 白名单。 */
 export const CHILD_EXCLUDED_TOOLS = [...NESTED_DELEGATION_TOOLS];

@@ -282,7 +282,7 @@ function applyConfig(
 	};
 }
 
-/** Only remove the first provider prefix; modelId may itself contain slashes and hyphens. */
+/** 只去除第一个 provider 前缀；modelId 本身可能包含斜杠和连字符。 */
 export function modelPoolLabel(model: string, thinking: ThinkingLevel): string {
 	const firstSlash = model.indexOf("/");
 	return `${model.slice(firstSlash + 1)}-${thinking}`;
@@ -320,7 +320,7 @@ function isExactModelKey(modelKey: string): boolean {
 		&& !/[\r\n\0]/.test(modelKey);
 }
 
-/** Runtime tags come only from the user-level model-tag.toml. */
+/** 运行时 tags 仅来自用户级 model-tag.toml。 */
 export function parseModelTagsFile(filePath: string): Map<string, string[]> {
 	const table = readToml(filePath);
 	const tagsByModel = new Map<string, string[]>();
@@ -403,7 +403,7 @@ function parseModelPoolFile(
 function validateMergedModelPoolEntries(models: Record<string, ModelPoolEntry>, filePath: string): void {
 	const combinations = new Map<string, string>();
 	for (const info of Object.values(models)) {
-		// Exact IDs are case-sensitive; whitespace was rejected during parsing.
+		// 精确 ID 区分大小写；空白字符已在解析阶段被拒绝。
 		const combination = JSON.stringify([info.model, info.thinking]);
 		const previous = combinations.get(combination);
 		if (previous !== undefined) {

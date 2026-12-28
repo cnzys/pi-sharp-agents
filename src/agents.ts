@@ -6,7 +6,7 @@ import type { AgentDefinition, AgentRegistry, AgentSource, ConfigSnapshot } from
 
 export interface DiscoverAgentsOptions {
 	projectTrusted?: boolean;
-	/** Overrides the packaged definitions in isolated discovery tests. */
+	/** 在隔离的发现测试中覆盖随包定义。 */
 	builtInAgentsDir?: string;
 }
 
@@ -92,10 +92,10 @@ function loadAgentsFromDir(
 }
 
 function projectOverrideKeepsToolsContained(previous: AgentDefinition, next: AgentDefinition): boolean {
-	// Two inherited definitions use the same child defaults and cannot expand one another.
+	// 两个继承定义使用相同的子级默认值，不会相互扩权。
 	if (previous.tools === undefined && next.tools === undefined) return true;
-	// A parent's active tools are not necessarily the child's defaultTools. Without
-	// a reliable child-default snapshot, asymmetric overrides are rejected.
+	// 父级的活动工具未必等于子级的 defaultTools。没有可靠的子级默认值快照时，
+	// 非对称覆盖会被拒绝。
 	if (previous.tools === undefined || next.tools === undefined) return false;
 	const allowed = new Set(previous.tools);
 	return next.tools.every((tool) => allowed.has(tool));

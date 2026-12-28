@@ -243,7 +243,7 @@ test("ENOENT deletes section without error notification and resets error dedup",
 	assert.equal(MODEL_CALIBRATE_SECTION in sections, false);
 	assert.equal(harness.notifications.length, 1);
 
-	// The earlier error was resolved by ENOENT, so the same failure reports again.
+	// 之前的错误已被 ENOENT 解决，同一失败会再次报告。
 	fs.writeFileSync(filePath, "broken = 1\n", "utf8");
 	await harness.emit("before_agent_start", createPromptEvent("model-a", sections));
 	assert.equal(harness.notifications.length, 2);
@@ -284,7 +284,7 @@ for (const [label, source] of [
 		assert.equal(sections[MODEL_CALIBRATE_SECTION], "恢复校准");
 		assert.equal(harness.notifications.length, 1);
 
-		// A fixed run resets deduplication, so the same failure notifies again.
+		// 修复后的一次运行会重置去重，同一失败会再次通知。
 		fs.writeFileSync(filePath, source, "utf8");
 		await harness.emit("before_agent_start", event);
 		assert.equal(MODEL_CALIBRATE_SECTION in sections, false);
@@ -295,7 +295,7 @@ for (const [label, source] of [
 test("non-ENOENT read errors delete section, deduplicate, and support non-UI stderr", async (t) => {
 	withSubagentEnv(t, undefined);
 	const dir = makeTempDir(t);
-	// A directory with the expected .toml name makes readFile fail on all platforms.
+	// 用与预期 .toml 同名的目录，使 readFile 在所有平台上都失败。
 	fs.mkdirSync(getCalibrationFilePath(dir, "broken"));
 	const harness = createHarness(dir, false);
 	const sections = { [MODEL_CALIBRATE_SECTION]: "旧模型规则" };

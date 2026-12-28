@@ -37,7 +37,7 @@ function encodeBase32(value: number, length: number): string {
 	return result;
 }
 
-/** Generate a sortable, CLI-safe agent ID without adding a runtime dependency. */
+/** 在不引入运行时依赖的前提下，生成可排序、对 CLI 安全的 agent ID。 */
 export function newAgentId(now = Date.now()): string {
 	const random = randomBytes(12);
 	let value = 0n;
@@ -63,7 +63,7 @@ function requireString(value: unknown, field: string): string {
 	return value;
 }
 
-/** Read records written before `aid` was renamed to `label`, then drop the legacy field. */
+/** 读取在 `aid` 改名为 `label` 之前写入的旧记录，然后移除该遗留字段。 */
 function migrateLegacyLabel(value: Record<string, unknown>): void {
 	if (typeof value.label !== "string" && typeof value.aid === "string") value.label = value.aid;
 	delete value.aid;
@@ -110,13 +110,13 @@ function atomicWrite(filePath: string, content: string): void {
 		try {
 			fs.chmodSync(filePath, 0o600);
 		} catch {
-			// Windows ACLs do not map exactly to POSIX modes.
+			// Windows ACL 与 POSIX 权限模式并非一一对应。
 		}
 	} finally {
 		try {
 			if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
 		} catch {
-			// Preserve the original write error, if any.
+			// 保留原有的写入错误（如果有）。
 		}
 	}
 }
@@ -266,7 +266,7 @@ export class SessionStore {
 					try {
 						existingOutput = fs.readFileSync(outputPath, "utf8");
 					} catch {
-						// Missing or unreadable output files are rewritten below.
+						// 输出文件缺失或不可读时，由下方逻辑重写。
 					}
 					if (existingOutput !== run.output) atomicWriteText(outputPath, run.output);
 				} else {
@@ -304,7 +304,7 @@ export class SessionStore {
 		try {
 			fs.chmodSync(snapshotPath, 0o600);
 		} catch {
-			// Best effort on Windows.
+			// Windows 上尽力而为。
 		}
 		const {
 			sessionFile: _sessionFile,

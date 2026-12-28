@@ -54,7 +54,7 @@ function buildModelPoolBootstrapSection(
 	modelPoolEntries: Record<string, ModelPoolEntry>,
 ): string | undefined {
 	if (fs.existsSync(config.paths.userModelPool)) return undefined;
-	// A trusted project-only file can already provide valid candidates.
+	// 受信任的项目级文件可能已经能提供有效候选。
 	if (buildModelCatalog(ctx, modelPoolEntries).length > 0) return undefined;
 
 	return `## 初始化模型池配置

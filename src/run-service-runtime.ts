@@ -31,7 +31,7 @@ export type RunServiceRuntimeResult =
 	| RunServiceManagerListResult
 	| RunServiceAbortedResult;
 
-/** Session-scoped owner of the run-service manager and its loopback HTTP server. */
+/** 会话级负责 run-service 管理器及其回环 HTTP 服务器。 */
 export class RunServiceRuntime {
 	private readonly manager: RunServiceManager;
 	private readonly server: RunServiceServer;
@@ -62,7 +62,7 @@ export class RunServiceRuntime {
 			message: "Run service request was cancelled",
 		});
 		if (signal.aborted) {
-			// The manager keeps running the abandoned operation; swallow its eventual rejection.
+			// manager 会继续运行被放弃的操作；吞掉它最终的 rejection。
 			pending.catch(() => {});
 			return aborted();
 		}
@@ -117,8 +117,8 @@ export class RunServiceRuntime {
 	}
 
 	private async shutdownInternal(): Promise<void> {
-		// Start both operations before awaiting either one so shutdown remains bounded
-		// even when one resource is slow or fails.
+		// 先同时启动两个操作再等待，即使某个资源缓慢或失败，
+		// 关停过程仍有时间上限。
 		let close: Promise<void>;
 		try {
 			close = this.server.close();

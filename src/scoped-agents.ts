@@ -95,14 +95,14 @@ export function saveScopedAgents(userConfigPath: string, enabled: string[] | und
 			try {
 				fs.closeSync(descriptor);
 			} catch {
-				// Preserve the original write error.
+				// 保留原有的写入错误。
 			}
 		}
 		try {
 			fs.unlinkSync(temporaryPath);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				// A stale temporary file is preferable to hiding the original result.
+				// 留下过期的临时文件，也好过掩盖原始结果。
 			}
 		}
 	}
