@@ -48,8 +48,8 @@ const CreateTaskItem = Type.Object(
 			minLength: 1,
 			maxLength: 80,
 		}),
-		agent_type: Type.String({ description: "## 当前启用的 Agent 中某个已启用 agent 的确切名称。" }),
-		model: Type.String({ description: "## 当前可用模型（委派候选）中某条记录的确切 provider/modelId。" }),
+		agent_type: Type.String({ description: "'## 当前启用的 Agent' 中某个已启用 agent 的确切名称。" }),
+		model: Type.String({ description: "'## 当前可用模型（委派候选）' 中某条记录的确切 provider/modelId。" }),
 		thinking: StringEnum(THINKING_LEVELS, { description: "必须与 model 来自同一条记录的 thinking= 值完全一致。" }),
 		prompt: Type.String({ description: "自包含的任务指令：目标、范围与验收标准。" }),
 	},
@@ -108,12 +108,12 @@ const RESUME_FIELDS = ["mode", "label", "resume", "prompt"] as const;
 const CREATE_SHAPE = "{ mode: create, label, agent_type, model, thinking, prompt }";
 const CREATE_SHAPE_HINT = `使用完整的 create 形状 ${CREATE_SHAPE} 并省略 resume。`;
 const RESUME_OR_CREATE_HINT = `用此前可见运行返回的真实 agent_id 进行 resume，或使用 mode=create 携带 ${CREATE_SHAPE}；绝不虚构 ID。`;
-const CREATE_MODEL_RECOVERY = "从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制 model 与 thinking：model 必须等于该记录的 model= 值，thinking 必须等于该记录的 thinking= 值；绝不从运行时基础模型目录或 thinking_supported 中取这两个值。";
+const CREATE_MODEL_RECOVERY = "从当前 '## 当前可用模型（委派候选）' 目录中的同一条记录复制 model 与 thinking：model 必须等于该记录的 model= 值，thinking 必须等于该记录的 thinking= 值；绝不从运行时基础模型目录或 thinking_supported 中取这两个值。";
 const RESUME_MODEL_RECOVERY = "resume 沿用原 model 与 thinking，不能覆盖；此失败通常来自运行时模型可用性或 scoped models 变化。请恢复模型可用性/范围，或携带自包含 handoff 和当前目录中的可用模型完整发起 mode=create。";
 const RESUME_UNRECOVERABLE_HINT = "如果该 resume 无法按原样恢复，而你需要不同的模型、配置、工作目录或 prompt 快照设置，请携带自包含 handoff 完整发起 mode=create；绝不虚构 resume ID。";
 
 function disabledAgentMessage(agentType: string): string {
-	return `agent_type ${agentType} 在当前会话中已禁用。请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type。只有用户能修改 config.toml（scoped_agents.enabled）中的启用列表；磁盘修改需要 /reload 才生效，而 /reload 会取消所有活动与排队任务，因此必须等待全部任务结束后再执行。`;
+	return `agent_type ${agentType} 在当前会话中已禁用。请从当前 '## 当前启用的 Agent' 目录中选择一个确切已启用的 agent_type。只有用户能修改 config.toml（scoped_agents.enabled）中的启用列表；磁盘修改需要 /reload 才生效，而 /reload 会取消所有活动与排队任务，因此必须等待全部任务结束后再执行。`;
 }
 
 /** 应用选定任务白名单，并在 Pi 类型强制转换前剔除允许字段中的空值或非字符串值。 */
@@ -338,25 +338,25 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 	return defineTool<typeof AgentParams, AgentToolDetails, AgentRendererState>({
 		name: "Agent",
 		label: "Agent",
-		description:
-			"把任务委派给持久子代理进程。一次调用是一个批次：条目按顺序运行，结果以单个列表返回，共享同一个并发池。\n" +
-			"subagent_arr：必填数组，1-8 个条目；每个条目只能是以下两种形状之一。\n" +
-			"create —— 6 个字段全部必填：\n" +
-			"  mode: \"create\"\n" +
-			"  label: 任务标题，单行，1-80 字符，本批次内唯一\n" +
-			"  agent_type: ## 当前启用的 Agent 中某个已启用 agent 的确切名称\n" +
-			"  model: ## 当前可用模型（委派候选）中某条记录的确切 provider/modelId\n" +
-			"  thinking: 同一条记录的 thinking= 值\n" +
-			"  prompt: 自包含指令（目标、范围、验收标准）\n" +
-			"resume —— 4 个字段全部必填：\n" +
-			"  mode: \"resume\"\n" +
-			"  label: 本次运行的新标题，规则同上\n" +
-			"  resume: 此前可见运行返回的真实 agent_id\n" +
-			"  prompt: 新指令\n" +
-			"规则：条目只接受其所属形状的字段；绝不跨模式混用字段；resume 沿用 agent_type、model 与 thinking；绝不虚构 agent_id。\n" +
-			"最简 create：{\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\",\"prompt\":\"只读调查认证模块，返回入口函数与调用关系。\"}]}\n" +
-			"最简 resume：{\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<real agent_id>\",\"prompt\":\"继续修复登录接口。\"}]}\n" +
-			"错误：\"Validation failed\" 表示没有任务运行；请对照 Received arguments 修正条目后重发，绝不原样重发。条目级预检失败只影响该条目；其他有效条目仍会运行。与条目级失败不同，超过 max_tasks_per_call 配置的批次会被整体拒绝。每条返回的错误消息都会说明修复方式。",
+		description: `把任务委派给持久子代理进程。多个委派操作合并到一起作为同一批工具调用执行：委派操作按顺序运行，结果以单个列表返回，共享同一个并发池。
+入参对象属性说明
+  subagent_arr：必填数组，内部的每个对象都是一个委派操作；数组里的对象必须是以下两种抽象类型之一。
+    create对象 —— 由以下 6 个必填属性组成，代表'新建subagent'操作：
+      mode: 固定填写"create"
+      label: 单行任务标题，最多80个字符
+      agent_type: '## 当前启用的 Agent'章节中某个已启用 agent 的确切名称
+      model: '## 当前可用模型（委派候选）'章节中某条记录的确切 provider/modelId
+      thinking: 同一条记录的 thinking 值
+      prompt: 本次传递给subagent的提示词
+    resume对象 —— 由以下 4 个必填属性组成，代表'resume subagent'操作：
+      mode: 固定填写"resume"
+      label: 本次运行的新标题，最多80个字符
+      resume: 已存在实例的真实 agent_id，用于定位本次要resume的是哪个subagent
+      prompt: 本次传递给subagent的提示词
+规则：根据元素类型填写其自身的必填字段；resume 沿用已存在实例的 agent_type、model 与 thinking；绝不虚构 agent_id。
+create 示例：{"subagent_arr":[{"mode":"create","label":"梳理认证模块","agent_type":"explore","model":"provider-a/small-model","thinking":"low","prompt":"只读调查认证模块，返回入口函数与调用关系。"}]}
+resume 示例：{"subagent_arr":[{"mode":"resume","label":"修复登录接口类型错误","resume":"<real agent_id>","prompt":"继续修复登录接口。"}]}
+报错说明："Validation failed" 表示没有任务运行；请对照 Received arguments 修正条目后重发，绝不原样重发。条目级预检失败只影响该条目；其他有效条目仍会运行。与条目级失败不同，超过 max_tasks_per_call 配置的批次会被整体拒绝。每条返回的错误消息都会说明修复方式。`,
 		promptSnippet: "Agent 只接受 subagent_arr：create={mode:create,label,agent_type,model,thinking,prompt}；resume={mode:resume,label,resume,prompt}，resume 必须用真实 agent_id，绝不用虚构 ID",
 		parameters: AgentParams,
 		executionMode: "parallel",
@@ -464,7 +464,7 @@ async function executeBatch(
 				fail(
 					index,
 					"unknown_agent",
-					`未知 agent_type：${task.agent_type}。请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type；不要虚构 agent 类型。可用：${available}`,
+					`未知 agent_type：${task.agent_type}。请从当前 '## 当前启用的 Agent' 目录中选择一个确切已启用的 agent_type；不要虚构 agent 类型。可用：${available}`,
 				);
 				continue;
 			}

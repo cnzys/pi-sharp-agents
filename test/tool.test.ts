@@ -1848,9 +1848,9 @@ test("Agent description stays a compact API reference within budget", async (t) 
 	assert.match(createProps.label?.description ?? "", /本批次内唯一/);
 	assert.match(resumeProps.label?.description ?? "", /1-80/);
 	assert.match(resumeProps.label?.description ?? "", /本批次内唯一/);
-	assert.match(createProps.agent_type?.description ?? "", /## 当前启用的 Agent/);
+	assert.match(createProps.agent_type?.description ?? "", /'## 当前启用的 Agent'/);
 	assert.match(createProps.model?.description ?? "", /provider\/modelId/);
-	assert.match(createProps.model?.description ?? "", /## 当前可用模型（委派候选）中某条记录/);
+	assert.match(createProps.model?.description ?? "", /'## 当前可用模型（委派候选）' 中某条记录/);
 	assert.match(createProps.thinking?.description ?? "", /同一条记录/);
 	assert.match(createProps.thinking?.description ?? "", /thinking=/);
 	assert.match(createProps.prompt?.description ?? "", /自包含/);
@@ -1940,18 +1940,18 @@ test("unknown_agent, agent_disabled, and resume_unavailable recovery hints reach
 	assert.deepEqual(executedBatchSizes, [1]);
 
 	const unknownRun = mixed.details.results[0]!;
-	assert.match(unknownRun.error?.message ?? "", /请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type/);
+	assert.match(unknownRun.error?.message ?? "", /请从当前 '## 当前启用的 Agent' 目录中选择一个确切已启用的 agent_type/);
 	assert.match(unknownRun.error?.message ?? "", /可用：coder, reviewer$/);
 	const unknownBlock = textOf(mixed).split("\n\n---\n\n")[0]!;
 	assert.match(unknownBlock, /unknown_agent: /);
-	assert.match(unknownBlock, /请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type/);
+	assert.match(unknownBlock, /请从当前 '## 当前启用的 Agent' 目录中选择一个确切已启用的 agent_type/);
 	assert.match(unknownBlock, /可用：coder, reviewer\n*$/);
 	assert.doesNotMatch(unknownBlock, /可用：[^\n]*explore/);
 
 	const disabledCreate = mixed.details.results[1]!;
 	for (const text of [disabledCreate.error?.message ?? "", textOf(mixed).split("\n\n---\n\n")[1]!]) {
 		assert.match(text, /agent_type explore 在当前会话中已禁用/);
-		assert.match(text, /## 当前启用的 Agent/);
+		assert.match(text, /'## 当前启用的 Agent'/);
 		assert.match(text, /scoped_agents\.enabled/);
 		assert.match(text, /\/reload/);
 		assert.match(text, /会取消所有活动与排队任务/);
@@ -2110,7 +2110,7 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	assert.equal(createUnavailable.details.results[0]?.error?.kind, "model_unavailable");
 	for (const text of [createUnavailable.details.results[0]?.error?.message ?? "", textOf(createUnavailable)]) {
 		assert.match(text, /不是可用的已配置组合/);
-		assert.match(text, /从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制 model 与 thinking：model 必须等于该记录的 model= 值，thinking 必须等于该记录的 thinking= 值/);
+		assert.match(text, /从当前 '## 当前可用模型（委派候选）' 目录中的同一条记录复制 model 与 thinking：model 必须等于该记录的 model= 值，thinking 必须等于该记录的 thinking= 值/);
 	}
 
 	const createThinking = await tool.execute("create-thinking-unsupported", {
@@ -2118,7 +2118,7 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	}, undefined, undefined, ctx);
 	assert.equal(createThinking.details.results[0]?.error?.kind, "unsupported_thinking");
 	assert.match(textOf(createThinking), /p\/runtime-model 不支持 thinking=xhigh；Pi 支持：/);
-	assert.match(textOf(createThinking), /## 当前可用模型（委派候选）/);
+	assert.match(textOf(createThinking), /'## 当前可用模型（委派候选）'/);
 
 	scopedModels = [{ model: otherModel }];
 	const resumeUnavailable = await tool.execute("resume-model-unavailable", {
@@ -2127,7 +2127,7 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	const resumeUnavailableError = resumeUnavailable.details.results[0]?.error;
 	assert.equal(resumeUnavailableError?.kind, "model_unavailable");
 	assert.match(resumeUnavailableError?.message ?? "", /不在 scoped models 范围内：p\/runtime-model/);
-	assert.doesNotMatch(resumeUnavailableError?.message ?? "", /从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制/);
+	assert.doesNotMatch(resumeUnavailableError?.message ?? "", /从当前 '## 当前可用模型（委派候选）' 目录中的同一条记录复制/);
 	for (const text of [resumeUnavailableError?.message ?? "", textOf(resumeUnavailable)]) {
 		assert.match(text, /resume 沿用原 model 与 thinking，不能覆盖/);
 		assert.match(text, /运行时模型可用性或 scoped models 变化/);
@@ -2142,7 +2142,7 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	assert.equal(resumeThinking.details.results[0]?.error?.kind, "unsupported_thinking");
 	assert.match(textOf(resumeThinking), /不支持 thinking=low/);
 	assert.match(textOf(resumeThinking), /resume 沿用原 model 与 thinking，不能覆盖/);
-	assert.doesNotMatch(textOf(resumeThinking), /从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制/);
+	assert.doesNotMatch(textOf(resumeThinking), /从当前 '## 当前可用模型（委派候选）' 目录中的同一条记录复制/);
 	assert.equal(managerCalls, 0);
 });
 
