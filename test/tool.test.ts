@@ -2014,10 +2014,14 @@ test("Agent schema accepts mixed create and resume items but rejects cross-branc
       /additional|unexpected|unknown field|property|union|schema/i,
     );
   }
-  assert.match(tool.description, /subagent_arr：必填数组，1-8 个条目/);
-  assert.match(tool.description, /create —— 6 个字段全部必填/);
-  assert.match(tool.description, /resume —— 4 个字段全部必填/);
-  assert.match(tool.description, /绝不跨模式混用字段/);
+  assert.match(
+    tool.description,
+    /subagent_arr：必填数组，内部的每个对象都是一个委派操作/,
+  );
+  assert.match(tool.description, /数组里的对象必须是以下两种抽象类型之一/);
+  assert.match(tool.description, /create对象 —— 由以下 6 个必填属性组成/);
+  assert.match(tool.description, /resume对象 —— 由以下 4 个必填属性组成/);
+  assert.match(tool.description, /根据元素类型填写其自身的必填字段/);
   assert.match(tool.description, /绝不虚构 agent_id/);
   assert.match(tool.promptSnippet ?? "", /只接受 subagent_arr/);
   assert.match(
@@ -2029,9 +2033,9 @@ test("Agent schema accepts mixed create and resume items but rejects cross-branc
     /resume=\{mode:resume,label,resume,prompt\}/,
   );
   const createExampleText =
-    tool.description.match(/^最简 create：(\{.*\})$/m)?.[1];
+    tool.description.match(/^create 示例：(\{.*\})$/m)?.[1];
   const resumeExampleText =
-    tool.description.match(/^最简 resume：(\{.*\})$/m)?.[1];
+    tool.description.match(/^resume 示例：(\{.*\})$/m)?.[1];
   assert.ok(createExampleText);
   assert.ok(resumeExampleText);
   const createExample = JSON.parse(createExampleText) as {
@@ -3224,19 +3228,20 @@ test("Agent description stays a compact API reference within budget", async (t) 
     /resume=\{mode:resume,label,resume,prompt\}/,
   );
 
-  assert.match(desc, /一次调用是一个批次/);
+  assert.match(desc, /同一批工具调用执行/);
+  assert.match(desc, /委派操作按顺序运行/);
   assert.match(desc, /单个列表/);
-  assert.match(desc, /subagent_arr：必填数组，1-8 个条目/);
-  assert.match(desc, /create —— 6 个字段全部必填/);
-  assert.match(desc, /resume —— 4 个字段全部必填/);
+  assert.match(desc, /subagent_arr：必填数组，内部的每个对象都是一个委派操作/);
+  assert.match(desc, /create对象 —— 由以下 6 个必填属性组成/);
+  assert.match(desc, /resume对象 —— 由以下 4 个必填属性组成/);
   const fieldNames = (section: string) =>
     [...section.matchAll(/^\s+([a-z_]+):/gm)].map((match) => match[1]);
   const createSection = desc.slice(
-    desc.indexOf("create ——"),
-    desc.indexOf("resume ——"),
+    desc.indexOf("create对象 ——"),
+    desc.indexOf("resume对象 ——"),
   );
   const resumeSection = desc.slice(
-    desc.indexOf("resume ——"),
+    desc.indexOf("resume对象 ——"),
     desc.indexOf("规则："),
   );
   assert.deepEqual(fieldNames(createSection), [
@@ -3253,8 +3258,8 @@ test("Agent description stays a compact API reference within budget", async (t) 
     "resume",
     "prompt",
   ]);
-  assert.match(desc, /绝不跨模式混用字段/);
-  assert.match(desc, /resume 沿用 agent_type、model 与 thinking/);
+  assert.match(desc, /根据元素类型填写其自身的必填字段/);
+  assert.match(desc, /resume 沿用已存在实例的 agent_type、model 与 thinking/);
   assert.match(desc, /绝不虚构 agent_id/);
   assert.match(desc, /"Validation failed" 表示没有任务运行/);
   assert.match(desc, /Received arguments/);
@@ -3291,8 +3296,8 @@ test("Agent description stays a compact API reference within budget", async (t) 
     /\{ mode: create, label, agent_type, model, thinking, prompt \}/,
   );
 
-  const createExampleText = desc.match(/^最简 create：(\{.*\})$/m)?.[1];
-  const resumeExampleText = desc.match(/^最简 resume：(\{.*\})$/m)?.[1];
+  const createExampleText = desc.match(/^create 示例：(\{.*\})$/m)?.[1];
+  const resumeExampleText = desc.match(/^resume 示例：(\{.*\})$/m)?.[1];
   assert.ok(createExampleText && resumeExampleText);
   const createExample = JSON.parse(createExampleText) as AgentToolInput;
   const resumeExample = JSON.parse(resumeExampleText) as AgentToolInput;
