@@ -4,3 +4,9 @@
 *.jpeg binary
 *.gif binary
 *.webp binary
+
+# Windows 批处理文件使用 CRLF 换行
+*.bat text eol=crlf
+
+# 标记 Shell 脚本
+*.sh linguist-language=Shell
