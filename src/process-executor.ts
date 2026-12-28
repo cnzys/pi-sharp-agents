@@ -537,7 +537,7 @@ export class PiProcessExecutor implements ProcessExecutor {
 		resetRun(run, startedAt);
 		if (this.active.has(run.agentId)) {
 			run.status = "failed";
-			run.error = { kind: "resume_busy", message: `Agent "${run.agentId}" already has an active process` };
+			run.error = { kind: "resume_busy", message: `agent "${run.agentId}" 已有活动进程` };
 			run.finishedAt = new Date(this.now()).toISOString();
 			return run;
 		}
@@ -710,14 +710,14 @@ export class PiProcessExecutor implements ProcessExecutor {
 				const snapshotPath = path.resolve(request.record.cwd, request.record.snapshotPath);
 				const snapshot = await open(snapshotPath, "r");
 				try {
-					if (!(await snapshot.stat()).isFile()) throw new Error("not a regular file");
+					if (!(await snapshot.stat()).isFile()) throw new Error("不是常规文件");
 				} finally {
 					await snapshot.close();
 				}
 			} catch (error) {
 				setupErrorKind = run.kind === "resume" ? "resume_unavailable" : "configuration_error";
 				throw new Error(
-					`Agent system prompt snapshot is not a readable regular file: ${request.record.snapshotPath}: ${errorFrom(error).message}`,
+					`agent 系统提示词快照不是可读取的常规文件：${request.record.snapshotPath}：${errorFrom(error).message}`,
 				);
 			}
 
@@ -880,55 +880,55 @@ export class PiProcessExecutor implements ProcessExecutor {
 		let aborted = false;
 		if (active.terminationReason === "aborted") {
 			aborted = true;
-			failure = { kind: "aborted", message: "Subagent was aborted" };
+			failure = { kind: "aborted", message: "子代理已被中止" };
 		} else if (active.terminationReason === "timeout") {
-			failure = { kind: "timeout", message: `Subagent timed out after ${request.timeoutSec} seconds` };
+			failure = { kind: "timeout", message: `子代理在 ${request.timeoutSec} 秒后超时` };
 		} else if (outcome.spawnError) {
-			failure = { kind: "spawn_failed", message: `Failed to spawn Pi subprocess: ${outcome.spawnError.message}` };
+			failure = { kind: "spawn_failed", message: `启动 Pi 子进程失败：${outcome.spawnError.message}` };
 		} else if (setupError) {
-			failure = { kind: setupErrorKind, message: `Failed to execute Pi subprocess: ${setupError.message}` };
+			failure = { kind: setupErrorKind, message: `执行 Pi 子进程失败：${setupError.message}` };
 		} else if (collector.mismatchedModel) {
 			failure = {
 				kind: "model_mismatch",
-				message: `Model mismatch: requested "${request.record.requestedModel}", subprocess reported "${collector.mismatchedModel}"`,
+				message: `模型不匹配：请求为 "${request.record.requestedModel}"，子进程报告为 "${collector.mismatchedModel}"`,
 			};
 		} else if (stopReason === "error") {
 			failure = {
 				kind: "provider_error",
-				message: collector.lastAssistant?.errorMessage || "The provider returned an error",
+				message: collector.lastAssistant?.errorMessage || "提供方返回了错误",
 			};
 		} else if (stopReason === "length") {
 			failure = {
 				kind: "output_limit",
-				message: collector.lastAssistant?.errorMessage || "The model reached its output token limit",
+				message: collector.lastAssistant?.errorMessage || "模型达到了输出 token 上限",
 			};
 		} else if (stopReason === "aborted" || collector.agentSettledAborted) {
 			aborted = true;
 			failure = {
 				kind: "aborted",
-				message: collector.lastAssistant?.errorMessage || "The subagent run was aborted",
+				message: collector.lastAssistant?.errorMessage || "子代理运行已被中止",
 			};
 		} else if (stopReason === "deferred" || stopReason === "pending") {
 			failure = {
 				kind: "unknown_failure",
-				message: `The foreground subagent ended with unsupported stopReason ${stopReason}`,
+				message: `前台子代理以不受支持的 stopReason ${stopReason} 结束`,
 			};
 		} else if (outcome.signal) {
-			failure = { kind: "unknown_failure", message: `Pi subprocess terminated by signal ${outcome.signal}` };
+			failure = { kind: "unknown_failure", message: `Pi 子进程被信号 ${outcome.signal} 终止` };
 		} else if (outcome.code !== 0 && !(outcome.code === null && active.terminationReason)) {
-			failure = { kind: "unknown_failure", message: `Pi subprocess exited with code ${String(outcome.code)}` };
+			failure = { kind: "unknown_failure", message: `Pi 子进程以退出码 ${String(outcome.code)} 退出` };
 		}
 
 		if (!failure && !sessionFile) {
 			failure = {
 				kind: "resume_unavailable",
-				message: "Pi subprocess did not create a persistent child session file",
+				message: "Pi 子进程未创建持久化子会话文件",
 			};
 		}
 		if (!failure && persistenceError) {
 			failure = {
 				kind: "unknown_failure",
-				message: `Failed to persist run diagnostics: ${persistenceError.message}`,
+				message: `持久化运行诊断失败：${persistenceError.message}`,
 			};
 		}
 		if (failure) {

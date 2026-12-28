@@ -456,7 +456,7 @@ test("main run_service tool formats logs failures with code and message", { time
 	});
 	const text = textOf(result);
 	assert.match(text, /code: not_found/);
-	assert.match(text, /message: No run service named "missing" exists in this session/);
+	assert.match(text, /message: 本会话中不存在名为 "missing" 的 run service/);
 	assert.doesNotMatch(text, /\(no output\)/);
 	assert.equal(result.isError, undefined, "non-aborted failures must not be marked isError");
 });
@@ -473,7 +473,7 @@ test("main run_service tool returns an aborted result with isError when the sign
 	assert.equal(details.action, "logs");
 	assert.equal(details.status, "failed");
 	assert.equal(details.code, "aborted");
-	assert.equal(details.message, "Run service request was cancelled");
+	assert.equal(details.message, "run service 请求已被取消");
 	assert.match(textOf(result), /code: aborted/);
 });
 
@@ -545,7 +545,7 @@ test("RunServiceClient rejects with aborted and destroys the request when the si
 	await assert.rejects(client.request({ action: "list" }, { signal: controller.signal }), (error: unknown) => {
 		assert.ok(error instanceof RunServiceClientError);
 		assert.equal(error.code, "aborted");
-		assert.equal(error.message, "Run service request was cancelled");
+		assert.equal(error.message, "run service 请求已被取消");
 		return true;
 	});
 	assert.ok(Date.now() - startedAt < 500, "abort must settle well before the request timeout");
@@ -600,7 +600,7 @@ test("companion run_service reports aborted when the request signal aborts", { t
 	assert.equal(result.isError, true);
 	const details = result.details as { error: { code: string; message: string } };
 	assert.equal(details.error.code, "aborted");
-	assert.equal(details.error.message, "Run service request was cancelled");
+	assert.equal(details.error.message, "run service 请求已被取消");
 	assert.match(textOf(result), /"code":"aborted"/);
 });
 

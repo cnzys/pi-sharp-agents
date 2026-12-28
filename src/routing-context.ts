@@ -44,7 +44,7 @@ export function buildAgentDirectorySection(
 		? agents.map((agent) =>
 			`- ${inline(agent.name)} (${inline(agent.source)}) | tools=${formatAgentTools(agent.tools)} | ${inline(agent.description)}`,
 		)
-		: ["- (none; no agent_type is currently enabled)"];
+		: ["- （无；当前没有启用的 agent_type）"];
 	return `## 当前启用的 Agent\n${agentLines.join("\n")}`;
 }
 
@@ -74,15 +74,15 @@ export function buildModelDirectorySection(
 	if (!config || configError) {
 		return `${heading}
 
-The Agent tool is unavailable because configuration failed: ${inline(configError ?? "not initialized")}
+配置加载失败，Agent 工具不可用：${inline(configError ?? "not initialized")}
 
-No delegation candidates, including the main Agent fallback, are available until configuration loads successfully.`;
+在配置成功加载之前，没有任何委派候选可用，包括主 Agent 回退。`;
 	}
 
 	const catalog = buildModelCatalog(ctx, modelPoolEntries);
 	const modelLines = catalog.length > 0
 		? catalog.map((entry) => `- ${formatCatalogLine(entry)}`)
-		: ["- (none; no configured exact combination or eligible main Agent fallback is currently available)"];
+		: ["- （无；当前没有可执行的已配置组合，也没有合格的主 Agent 回退）"];
 	const bootstrap = buildModelPoolBootstrapSection(config, ctx, modelPoolEntries);
 	return `${heading}\n${modelLines.join("\n")}${bootstrap ? `\n\n${bootstrap}` : ""}`;
 }

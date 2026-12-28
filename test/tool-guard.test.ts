@@ -144,18 +144,18 @@ test("second identical schema failure appends exactly one correction and preserv
 
 	const text = appendedCorrectionText(result);
 	assert.ok(text);
-	assert.match(text, /Validation failed/);
-	assert.match(text, /2 times in a row for the same arguments/);
-	assert.match(text, /nothing ran and no task was started/);
+	assert.match(text, /schema 校验/);
+	assert.match(text, /已连续 2 次以相同参数失败/);
+	assert.match(text, /没有执行任何操作，也没有启动任务/);
 	assert.match(text, /Received arguments/);
-	assert.match(text, /Do not resend the identical arguments/);
-	assert.match(text, /Current mode: create/);
-	assert.match(text, /Missing required fields: agent_type, model, thinking/);
-	assert.match(text, /Minimal create shape \(all 6 fields required; omit resume\)/);
+	assert.match(text, /不要原样重发相同参数/);
+	assert.match(text, /当前模式：create/);
+	assert.match(text, /缺少的必填字段：agent_type, model, thinking/);
+	assert.match(text, /最简 create 形状（6 个字段全部必填；省略 resume）/);
 	assert.match(text, /"mode":"create"/);
-	assert.match(text, /"agent_type":"<exact enabled agent_type>"/);
-	assert.match(text, /"model":"<exact provider\/modelId from the current catalog>"/);
-	const createShape = text.slice(text.indexOf("Minimal create shape"));
+	assert.match(text, /"agent_type":"<当前启用的确切 agent_type>"/);
+	assert.match(text, /"model":"<当前目录中的确切 provider\/modelId>"/);
+	const createShape = text.slice(text.indexOf("最简 create 形状"));
 	const fieldOrder = ['"mode":"create"', '"label"', '"agent_type"', '"model"', '"thinking"', '"prompt"'].map((field) =>
 		createShape.indexOf(field),
 	);
@@ -181,7 +181,7 @@ test("third identical schema failure does not append another correction", () => 
 	const first = guard.handleContext({ type: "context", messages: contextMessages() });
 	const firstText = appendedCorrectionText(first);
 	assert.ok(firstText);
-	assert.match(firstText, /3 times in a row for the same arguments/);
+	assert.match(firstText, /已连续 3 次以相同参数失败/);
 	assert.doesNotMatch(firstText, /twice/);
 	assert.equal(guard.handleContext({ type: "context", messages: contextMessages() }), undefined);
 
@@ -239,11 +239,11 @@ test("different failure signature resets the count and corrects the new shape", 
 	const result = guard.handleContext({ type: "context", messages: contextMessages() });
 	const text = appendedCorrectionText(result);
 	assert.ok(text);
-	assert.match(text, /Current mode: resume/);
-	assert.match(text, /Missing required fields: resume/);
-	assert.match(text, /Minimal resume shape \(all 4 fields required\)/);
+	assert.match(text, /当前模式：resume/);
+	assert.match(text, /缺少的必填字段：resume/);
+	assert.match(text, /最简 resume 形状（4 个字段全部必填）/);
 	assert.match(text, /"mode":"resume"/);
-	assert.doesNotMatch(text, /Minimal create shape/);
+	assert.doesNotMatch(text, /最简 create 形状/);
 	const diagnostics = guard.diagnostics();
 	assert.equal(diagnostics.schemaRejected, 3);
 	assert.equal(diagnostics.identicalResend, 1);
@@ -338,13 +338,13 @@ test("unparseable validation errors fall back to generic create and resume shape
 	const result = guard.handleContext({ type: "context", messages: contextMessages() });
 	const text = appendedCorrectionText(result);
 	assert.ok(text);
-	assert.match(text, /Current mode: unknown/);
-	assert.match(text, /Could not reliably parse the missing fields/);
-	assert.match(text, /Minimal create shape \(all 6 fields required; omit resume\)/);
-	assert.match(text, /Minimal resume shape \(all 4 fields required\)/);
-	assert.match(text, /<exact enabled agent_type>/);
-	assert.match(text, /<exact provider\/modelId from the current catalog>/);
-	assert.match(text, /<real agent_id from an earlier run>/);
+	assert.match(text, /当前模式：unknown/);
+	assert.match(text, /无法从校验错误中可靠解析缺少的字段/);
+	assert.match(text, /最简 create 形状（6 个字段全部必填；省略 resume）/);
+	assert.match(text, /最简 resume 形状（4 个字段全部必填）/);
+	assert.match(text, /<当前启用的确切 agent_type>/);
+	assert.match(text, /<当前目录中的确切 provider\/modelId>/);
+	assert.match(text, /<此前运行返回的真实 agent_id>/);
 	assert.doesNotMatch(text, /provider-a\/|coder|explore/);
 });
 

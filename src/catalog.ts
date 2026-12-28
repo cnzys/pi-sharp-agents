@@ -132,7 +132,7 @@ export function resolveRuntimeModel(ctx: ModelCatalogContext, exactKey: string):
 		.find((model) => modelKey(model) === exactKey);
 	return entry
 		? { entry: runtimeEntry(entry) }
-		: { error: `Model is not available or is outside scoped models: ${exactKey}` };
+		: { error: `模型不可用，或不在 scoped models 范围内：${exactKey}` };
 }
 
 export function resolveModel(
@@ -146,7 +146,7 @@ export function resolveModel(
 	);
 	return entry
 		? { entry }
-		: { error: `Exact model + thinking combination is not an available configured combination or eligible main Agent fallback, or is outside scoped models: ${exactKey} + ${thinking}` };
+		: { error: `该 model + thinking 精确组合不是可用的已配置组合或合格的主 Agent 回退，或不在 scoped models 范围内：${exactKey} + ${thinking}` };
 }
 
 export function effectiveModalities(entry: CatalogEntry): string[] {

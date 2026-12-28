@@ -173,7 +173,7 @@ overlay 列表和选中服务详情展示以下信息：
 | `main_unavailable` | 确认主会话已加载扩展且 runtime 仍在运行 |
 | `service_error` | 查看 `message`、`serverCode` 和 `details` 定位主会话错误 |
 
-工具失败时，模型可见的 `content` 文本会明确包含 `code` 和 `message`；manager 校验失败还列出 `errors`，subagent 转发失败以 JSON 错误对象返回 `code`、`message` 及可选的 `status`、`serverCode`、`details`。`logs` 失败同样返回错误文本，不会显示 `(no output)`；只有成功读取且日志为空时才显示 `(no output)`。
+工具失败时，模型可见的 `content` 文本会明确包含 `code` 和 `message`；manager 校验失败还列出 `errors`，subagent 转发失败以 JSON 错误对象返回 `code`、`message` 及可选的 `status`、`serverCode`、`details`。`logs` 失败同样返回错误文本，不会显示 `（无输出）`；只有成功读取且日志为空时才显示 `（无输出）`。
 
 schema 错误也可能由 Pi 原生返回 `Validation failed for tool "run_service"`，不进入 manager。
 

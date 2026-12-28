@@ -41,17 +41,17 @@ import type {
 const CreateTaskItem = Type.Object(
 	{
 		mode: Type.Literal("create", {
-			description: "Exact literal \"create\" (case-sensitive).",
+			description: "精确字面量 \"create\"（区分大小写）。",
 		}),
 		label: Type.String({
-			description: "Task title in the user's language: single-line, 1-80 chars, unique in this batch.",
+			description: "用用户语言书写的任务标题：单行、1-80 字符、本批次内唯一。",
 			minLength: 1,
 			maxLength: 80,
 		}),
-		agent_type: Type.String({ description: "Exact enabled agent name from ## 当前启用的 Agent." }),
-		model: Type.String({ description: "Exact provider/modelId from one ## 当前可用模型（委派候选） record." }),
-		thinking: StringEnum(THINKING_LEVELS, { description: "Exact thinking= value from the same record that supplied model." }),
-		prompt: Type.String({ description: "Self-contained task instructions: goal, scope, and acceptance criteria." }),
+		agent_type: Type.String({ description: "来自 ## 当前启用的 Agent 的确切已启用 agent 名称。" }),
+		model: Type.String({ description: "来自 ## 当前可用模型（委派候选）中某条记录的确切 provider/modelId。" }),
+		thinking: StringEnum(THINKING_LEVELS, { description: "与提供 model 的同一条记录完全一致的 thinking= 值。" }),
+		prompt: Type.String({ description: "自包含的任务指令：目标、范围与验收标准。" }),
 	},
 	{ additionalProperties: false },
 );
@@ -59,14 +59,14 @@ const CreateTaskItem = Type.Object(
 const ResumeTaskItem = Type.Object(
 	{
 		mode: Type.Literal("resume", {
-			description: "Exact literal \"resume\" (case-sensitive).",
+			description: "精确字面量 \"resume\"（区分大小写）。",
 		}),
 		label: Type.String({
-			description: "New title for this run: single-line, 1-80 chars after trim, unique in this batch.",
+			description: "本次运行的新标题：单行、trim 后 1-80 字符、本批次内唯一。",
 			minLength: 1,
 		}),
-		resume: Type.String({ description: "Real existing agent_id from an earlier visible run; never invent an ID." }),
-		prompt: Type.String({ description: "New instructions; agent_type, model, and thinking are inherited." }),
+		resume: Type.String({ description: "此前可见运行返回的真实已存在 agent_id；绝不虚构 ID。" }),
+		prompt: Type.String({ description: "新指令；agent_type、model 与 thinking 自动沿用。" }),
 	},
 	{ additionalProperties: false },
 );
@@ -78,7 +78,7 @@ export const AgentParams = Type.Object(
 		subagent_arr: Type.Array(TaskItem, {
 			minItems: 1,
 			maxItems: MAX_TASKS_PER_CALL,
-			description: "Required ordered array of 1-8 tasks; create and resume items may be mixed; one call is one batch sharing one concurrency pool.",
+			description: "必填的 1-8 个任务的有序数组；create 与 resume 条目可混合；一次调用是一个批次，共享同一个并发池。",
 		}),
 	},
 	{ additionalProperties: false },
@@ -106,14 +106,14 @@ interface PreparedTask {
 const CREATE_FIELDS = ["mode", "label", "agent_type", "prompt", "model", "thinking"] as const;
 const RESUME_FIELDS = ["mode", "label", "resume", "prompt"] as const;
 const CREATE_SHAPE = "{ mode: create, label, agent_type, model, thinking, prompt }";
-const CREATE_SHAPE_HINT = `Use the complete create shape ${CREATE_SHAPE} and omit resume.`;
-const RESUME_OR_CREATE_HINT = `Resume with the real agent_id returned by an earlier visible run, or use mode=create with ${CREATE_SHAPE}; never invent an ID.`;
-const CREATE_MODEL_RECOVERY = "Copy model and thinking from the same single record of the current ## 当前可用模型（委派候选） catalog: model must equal that record's model= value and thinking must equal that record's thinking= value exactly; never take either from the runtime base model catalog or from thinking_supported.";
-const RESUME_MODEL_RECOVERY = "Resume inherits the original model and thinking and cannot override them; this failure usually comes from runtime model availability or scoped models changes. Restore model availability/scope, or start a full mode=create with a self-contained handoff and an available model from the current catalog.";
-const RESUME_UNRECOVERABLE_HINT = "If this resume is not recoverable as-is and you need different model, configuration, working directory, or prompt snapshot settings, start a full mode=create with a self-contained handoff; never invent a resume ID.";
+const CREATE_SHAPE_HINT = `使用完整的 create 形状 ${CREATE_SHAPE} 并省略 resume。`;
+const RESUME_OR_CREATE_HINT = `用此前可见运行返回的真实 agent_id 进行 resume，或使用 mode=create 携带 ${CREATE_SHAPE}；绝不虚构 ID。`;
+const CREATE_MODEL_RECOVERY = "从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制 model 与 thinking：model 必须等于该记录的 model= 值，thinking 必须等于该记录的 thinking= 值；绝不从运行时基础模型目录或 thinking_supported 中取这两个值。";
+const RESUME_MODEL_RECOVERY = "resume 沿用原 model 与 thinking，不能覆盖；此失败通常来自运行时模型可用性或 scoped models 变化。请恢复模型可用性/范围，或携带自包含 handoff 和当前目录中的可用模型完整发起 mode=create。";
+const RESUME_UNRECOVERABLE_HINT = "如果该 resume 无法按原样恢复，而你需要不同的模型、配置、工作目录或 prompt 快照设置，请携带自包含 handoff 完整发起 mode=create；绝不虚构 resume ID。";
 
 function disabledAgentMessage(agentType: string): string {
-	return `agent_type ${agentType} is disabled in the current session. Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory instead. Only the user can change the enabled agent list in config.toml (scoped_agents.enabled); disk changes require /reload to take effect, and /reload cancels all active and queued tasks, so it must wait until all tasks finish.`;
+	return `agent_type ${agentType} 在当前会话中已禁用。请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type。只有用户能修改 config.toml（scoped_agents.enabled）中的启用列表；磁盘修改需要 /reload 才生效，而 /reload 会取消所有活动与排队任务，因此必须等待全部任务结束后再执行。`;
 }
 
 /** 应用选定任务白名单，并在 Pi 类型强制转换前剔除允许字段中的空值或非字符串值。 */
@@ -160,13 +160,13 @@ function failureInput(task: TaskInput, records: RecordStore | undefined) {
 		return resumeRunInput(
 			agentId,
 			task.prompt?.trim() ?? "",
-			validatedLabel.label ?? "(missing task label)",
+			validatedLabel.label ?? "（缺少任务标题）",
 			records?.get(agentId),
 		);
 	}
 	return {
 		kind: "create" as const,
-		label: task.label?.trim() || "(missing task label)",
+		label: task.label?.trim() || "（缺少任务标题）",
 		agentType: task.agent_type || "unknown",
 		model: task.model || "unknown",
 		thinking: task.thinking,
@@ -189,11 +189,11 @@ function resumeRunInput(agentId: string, prompt: string, label: string, existing
 
 function validateResumeLabel(label: string): { label?: string; error?: string } {
 	if (!label.trim()) {
-		return { error: "Resume label is required; provide a non-empty title for this run in the user's language" };
+		return { error: "resume 必须提供 label；请用用户语言为本次运行提供一个非空标题" };
 	}
 	const normalized = label.trim();
 	if (normalized.length > 80 || /[\r\n\0]/.test(label)) {
-		return { error: "Invalid resume label: use a single-line title of at most 80 characters" };
+		return { error: "无效的 resume label：请使用不超过 80 字符的单行标题" };
 	}
 	return { label: normalized };
 }
@@ -205,7 +205,7 @@ function isEnabled(config: ConfigSnapshot, agentType: string): boolean {
 function validateTaskShapes(tasks: TaskInput[], config: ConfigSnapshot): Array<string | undefined> {
 	const errors: Array<string | undefined> = new Array(tasks.length);
 	if (tasks.length > Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)) {
-		const error = `Task count must be between 1 and ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)}`;
+		const error = `任务数必须在 1 到 ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)} 之间`;
 		return tasks.map(() => error);
 	}
 	const labels = new Map<number, string>();
@@ -214,24 +214,24 @@ function validateTaskShapes(tasks: TaskInput[], config: ConfigSnapshot): Array<s
 			const validated = validateResumeLabel(task.label);
 			if (validated.error) errors[index] = validated.error;
 			else if (validated.label) labels.set(index, validated.label);
-			if (!task.resume.trim()) errors[index] ||= `resume is required at task ${index + 1}. ${RESUME_OR_CREATE_HINT}`;
-			if (!task.prompt.trim()) errors[index] ||= `prompt is required for ${validated.label ?? `task ${index + 1}`}`;
+			if (!task.resume.trim()) errors[index] ||= `第 ${index + 1} 个任务必须提供 resume。${RESUME_OR_CREATE_HINT}`;
+			if (!task.prompt.trim()) errors[index] ||= `${validated.label ?? `第 ${index + 1} 个任务`}必须提供 prompt`;
 			continue;
 		}
 		const label = task.label.trim();
 		const missing: string[] = [];
 		if (!label) missing.push("label");
 		else if (/[\r\n\0]/.test(label)) {
-			errors[index] = `Invalid task label at task ${index + 1}: use a single-line title of at most 80 characters. ${CREATE_SHAPE_HINT}`;
+			errors[index] = `第 ${index + 1} 个任务的 label 无效：请使用不超过 80 字符的单行标题。${CREATE_SHAPE_HINT}`;
 		} else labels.set(index, label);
 		if (!task.agent_type.trim()) missing.push("agent_type");
 		if (!task.prompt.trim()) missing.push("prompt");
 		if (!task.model.trim()) missing.push("model");
 		if (missing.length > 0) {
 			const labelError = missing.includes("label")
-				? `Task label is required at task ${index + 1}; provide a non-empty task title in the user's language. `
+				? `第 ${index + 1} 个任务必须提供 label；请用用户语言提供一个非空任务标题。`
 				: "";
-			errors[index] ||= `${labelError}Missing required create field(s) at task ${index + 1}: ${missing.join(", ")}. ${CREATE_SHAPE_HINT}`;
+			errors[index] ||= `${labelError}第 ${index + 1} 个任务缺少必填 create 字段：${missing.join(", ")}。${CREATE_SHAPE_HINT}`;
 		}
 	}
 	const labelIndices = new Map<string, number[]>();
@@ -243,7 +243,7 @@ function validateTaskShapes(tasks: TaskInput[], config: ConfigSnapshot): Array<s
 	for (const [label, indices] of labelIndices) {
 		if (indices.length < 2) continue;
 		for (const index of indices) {
-			errors[index] ||= `Duplicate task label: ${label}. Each task in one subagent_arr must have a distinct title.`;
+			errors[index] ||= `重复的任务 label：${label}。同一个 subagent_arr 中每个任务必须有唯一的标题。`;
 		}
 	}
 	return errors;
@@ -256,9 +256,9 @@ async function confirmProjectAgents(
 ): Promise<string | undefined> {
 	const projectAgents = definitions.filter((definition) => definition.source === "project");
 	if (projectAgents.length === 0) return undefined;
-	if (!ctx.isProjectTrusted()) return "Project-local agents require an active trusted-project context";
+	if (!ctx.isProjectTrusted()) return "项目级 agent 需要处于活动状态的可信项目上下文";
 	if (!config.execution.confirmProjectAgents) return undefined;
-	if (!ctx.hasUI) return "Project-local agents require confirmation, but this mode cannot display a confirmation";
+	if (!ctx.hasUI) return "项目级 agent 需要确认，但当前模式无法显示确认对话框";
 	const sources = projectAgents
 		.map((definition) => `- ${definition.name}: ${definition.filePath}`)
 		.filter((line, index, lines) => lines.indexOf(line) === index)
@@ -267,7 +267,7 @@ async function confirmProjectAgents(
 		"Run project-local agents?",
 		`${sources}\n\nThese definitions are controlled by the repository. Continue only if you trust them.`,
 	);
-	return approved ? undefined : "The user did not approve the project-local agent";
+	return approved ? undefined : "用户未批准该项目级 agent";
 }
 
 function resolveTaskModel(
@@ -287,16 +287,16 @@ function resolveTaskModel(
 			if (runtime.entry && !runtime.entry.thinkingLevels.includes(thinking)) {
 				return {
 					kind: "unsupported_thinking",
-					message: `${model} does not support thinking=${thinking}; Pi supports: ${runtime.entry.thinkingLevels.join(", ")}. ${modelRecovery}`,
+					message: `${model} 不支持 thinking=${thinking}；Pi 支持：${runtime.entry.thinkingLevels.join(", ")}。${modelRecovery}`,
 				};
 			}
 		}
-		return { kind: "model_unavailable", message: `${resolved.error ?? `Model is not available: ${model}`} ${modelRecovery}` };
+		return { kind: "model_unavailable", message: `${resolved.error ?? `模型不可用：${model}`} ${modelRecovery}` };
 	}
 	if (!resolved.entry.thinkingLevels.includes(thinking)) {
 		return {
 			kind: "unsupported_thinking",
-			message: `${model} does not support thinking=${thinking}; Pi supports: ${resolved.entry.thinkingLevels.join(", ")}. ${modelRecovery}`,
+			message: `${model} 不支持 thinking=${thinking}；Pi 支持：${resolved.entry.thinkingLevels.join(", ")}。${modelRecovery}`,
 		};
 	}
 	return { entry: resolved.entry };
@@ -308,7 +308,7 @@ function progressText(mode: AgentToolMode, results: Array<AgentRun | undefined>)
 	const failed = present.filter(isFailedRun).length;
 	const running = present.filter((run) => run.status === "running").length;
 	const queued = present.filter((run) => run.status === "queued").length;
-	return `Agent ${mode}: ${completed + failed}/${results.length} finished, ${running} running, ${queued} queued`;
+	return `Agent ${mode}：${completed + failed}/${results.length} 已完成，${running} 运行中，${queued} 排队中`;
 }
 
 function makeResult(
@@ -339,25 +339,25 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		name: "Agent",
 		label: "Agent",
 		description:
-			"Delegate tasks to persistent subagent processes. One call is one batch: items run in order and results return as one list sharing one concurrency pool.\n" +
-			"subagent_arr: required array of 1-8 items; each item is exactly one shape.\n" +
-			"create — all 6 fields required:\n" +
+			"把任务委派给持久子代理进程。一次调用是一个批次：条目按顺序运行，结果作为一个列表返回，共享同一个并发池。\n" +
+			"subagent_arr：必填数组，1-8 个条目；每个条目只能是以下两种形状之一。\n" +
+			"create —— 6 个字段全部必填：\n" +
 			"  mode: \"create\"\n" +
-			"  label: task title, single-line, 1-80 chars, unique in this batch\n" +
-			"  agent_type: exact enabled name from ## 当前启用的 Agent\n" +
-			"  model: exact provider/modelId from one ## 当前可用模型（委派候选） record\n" +
-			"  thinking: that same record's thinking= value\n" +
-			"  prompt: self-contained instructions (goal, scope, acceptance criteria)\n" +
-			"resume — all 4 fields required:\n" +
+			"  label: 任务标题，单行，1-80 字符，本批次内唯一\n" +
+			"  agent_type: 来自 ## 当前启用的 Agent 的确切已启用名称\n" +
+			"  model: 来自 ## 当前可用模型（委派候选）中某条记录的确切 provider/modelId\n" +
+			"  thinking: 同一条记录的 thinking= 值\n" +
+			"  prompt: 自包含指令（目标、范围、验收标准）\n" +
+			"resume —— 4 个字段全部必填：\n" +
 			"  mode: \"resume\"\n" +
-			"  label: new title for this run, same rules\n" +
-			"  resume: real agent_id from an earlier visible run\n" +
-			"  prompt: new instructions\n" +
-			"Rules: an item accepts only its own shape's fields; never mix fields across modes; resume inherits agent_type, model, and thinking; never invent an agent_id.\n" +
-			"Minimal create: {\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\",\"prompt\":\"只读调查认证模块，返回入口函数与调用关系。\"}]}\n" +
-			"Minimal resume: {\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<real agent_id>\",\"prompt\":\"继续修复登录接口。\"}]}\n" +
-			"Errors: \"Validation failed\" means no task ran; fix the item against Received arguments and resend, never resend unchanged. An item-level preflight failure fails only that item; other valid items still run. Unlike item-level failures, a batch larger than the configured max_tasks_per_call is rejected as a whole. Each returned error message states its fix.",
-		promptSnippet: "Agent accepts only subagent_arr: create={mode:create,label,agent_type,model,thinking,prompt}; resume={mode:resume,label,resume,prompt} with a real agent_id, never an invented ID",
+			"  label: 本次运行的新标题，规则同上\n" +
+			"  resume: 此前可见运行返回的真实 agent_id\n" +
+			"  prompt: 新指令\n" +
+			"规则：条目只接受其所属形状的字段；绝不跨模式混用字段；resume 沿用 agent_type、model 与 thinking；绝不虚构 agent_id。\n" +
+			"最简 create：{\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\",\"prompt\":\"只读调查认证模块，返回入口函数与调用关系。\"}]}\n" +
+			"最简 resume：{\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<real agent_id>\",\"prompt\":\"继续修复登录接口。\"}]}\n" +
+			"错误：\"Validation failed\" 表示没有任务运行；请对照 Received arguments 修正条目后重发，绝不原样重发。条目级预检失败只影响该条目；其他有效条目仍会运行。与条目级失败不同，超过配置的 max_tasks_per_call 的批次会被整体拒绝。每条返回的错误消息都会说明修复方式。",
+		promptSnippet: "Agent 只接受 subagent_arr：create={mode:create,label,agent_type,model,thinking,prompt}；resume={mode:resume,label,resume,prompt}，resume 必须用真实 agent_id，绝不用虚构 ID",
 		parameters: AgentParams,
 		executionMode: "parallel",
 		prepareArguments: prepareAgentArguments,
@@ -374,7 +374,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 					createFailureRun(
 						failureInput(task, records),
 						"nested_delegation",
-						"Subagents cannot delegate to other subagents; return the requested follow-up to the parent agent",
+						"子代理不能继续委派其他子代理；请把后续请求返回给父 Agent",
 					),
 				);
 				return makeResult(mode, results, true);
@@ -383,7 +383,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			const configError = runtime.getConfigError();
 			if (!config || configError) {
 				const results = tasks.map((task) =>
-					createFailureRun(failureInput(task, records), "configuration_error", configError ?? "Configuration is not initialized"),
+					createFailureRun(failureInput(task, records), "configuration_error", configError ?? "配置未初始化"),
 				);
 				return makeResult(mode, results, true);
 			}
@@ -393,7 +393,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 					createFailureRun(
 						failureInput(task, records),
 						"configuration_error",
-						"sharp-agents session state is not initialized yet; wait for session start to finish, then retry (if it persists, run /reload or check /sharp-agents diagnostics)",
+						"sharp-agents 会话状态尚未初始化；请等待会话启动完成后再重试（若持续出现，运行 /reload 或查看 /sharp-agents 诊断）",
 					),
 				);
 				return makeResult(mode, results, true);
@@ -464,7 +464,7 @@ async function executeBatch(
 				fail(
 					index,
 					"unknown_agent",
-					`Unknown agent_type: ${task.agent_type}. Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory; do not invent agent types. Available: ${available}`,
+					`未知 agent_type：${task.agent_type}。请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type；不要虚构 agent 类型。可用：${available}`,
 				);
 				continue;
 			}
@@ -474,7 +474,7 @@ async function executeBatch(
 			}
 			const resolved = resolveTaskModel(ctx, task.model, task.thinking, runtime.getModelPoolEntries());
 			if (!resolved.entry) {
-				fail(index, resolved.kind ?? "model_unavailable", resolved.message ?? "Model validation failed");
+				fail(index, resolved.kind ?? "model_unavailable", resolved.message ?? "模型校验失败");
 				continue;
 			}
 			candidates.push({ kind: "create", index, task, definition, entry: resolved.entry });
@@ -483,31 +483,31 @@ async function executeBatch(
 
 		const agentId = task.resume.trim();
 		if (resumedAgentIds.has(agentId)) {
-			fail(index, "resume_busy", `Duplicate resume for agent ${agentId} in the same batch; resume each agent at most once per call`);
+			fail(index, "resume_busy", `同一批次中对 agent ${agentId} 重复 resume；每次调用对每个 agent 最多 resume 一次`);
 			continue;
 		}
 		resumedAgentIds.add(agentId);
 		const existing = records.get(agentId);
 		if (!existing) {
-			fail(index, "unknown_resume", `Unknown or invisible agent ID: ${agentId}. ${RESUME_OR_CREATE_HINT}`);
+			fail(index, "unknown_resume", `未知或不可见的 agent ID：${agentId}。${RESUME_OR_CREATE_HINT}`);
 			continue;
 		}
 		if (manager.isAgentBusy(agentId) || ["queued", "running"].includes(existing.runs.at(-1)?.status ?? "")) {
-			fail(index, "resume_busy", `Agent ${agentId} is still running`);
+			fail(index, "resume_busy", `agent ${agentId} 仍在运行`);
 			continue;
 		}
 		if (existing.runs.length === 0 || !existing.sessionFile || !fs.existsSync(existing.sessionFile)) {
-			fail(index, "resume_unavailable", `The persisted child session is missing. ${RESUME_UNRECOVERABLE_HINT}`);
+			fail(index, "resume_unavailable", `持久化子会话缺失。${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		try {
-			if (!fs.statSync(existing.snapshotPath).isFile()) throw new Error("not a file");
+			if (!fs.statSync(existing.snapshotPath).isFile()) throw new Error("不是文件");
 			if (fs.readFileSync(existing.snapshotPath, "utf8") !== existing.agentSnapshot.systemPrompt) {
-				fail(index, "resume_unavailable", `The immutable prompt snapshot changed or is corrupt. ${RESUME_UNRECOVERABLE_HINT}`);
+				fail(index, "resume_unavailable", `不可变 prompt 快照已变更或已损坏。${RESUME_UNRECOVERABLE_HINT}`);
 				continue;
 			}
 		} catch {
-			fail(index, "resume_unavailable", `The immutable prompt snapshot is missing. ${RESUME_UNRECOVERABLE_HINT}`);
+			fail(index, "resume_unavailable", `不可变 prompt 快照缺失。${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		try {
@@ -529,21 +529,21 @@ async function executeBatch(
 			false,
 		);
 		if (!resolved.entry) {
-			fail(index, resolved.kind ?? "model_unavailable", resolved.message ?? "Model validation failed");
+			fail(index, resolved.kind ?? "model_unavailable", resolved.message ?? "模型校验失败");
 			continue;
 		}
 		if (path.resolve(existing.cwd) !== path.resolve(ctx.cwd)) {
-			fail(index, "resume_unavailable", `Working directory differs from the original run: ${existing.cwd}. ${RESUME_UNRECOVERABLE_HINT}`);
+			fail(index, "resume_unavailable", `工作目录与原运行不同：${existing.cwd}。${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		try {
-			if (!fs.statSync(existing.cwd).isDirectory()) throw new Error("not a directory");
+			if (!fs.statSync(existing.cwd).isDirectory()) throw new Error("不是目录");
 		} catch {
-			fail(index, "resume_unavailable", `Working directory is no longer valid: ${existing.cwd}. ${RESUME_UNRECOVERABLE_HINT}`);
+			fail(index, "resume_unavailable", `工作目录已不再有效：${existing.cwd}。${RESUME_UNRECOVERABLE_HINT}`);
 			continue;
 		}
 		if (existing.projectTrusted && !ctx.isProjectTrusted()) {
-			fail(index, "project_agent_denied", "The original run required project trust, which is no longer active");
+			fail(index, "project_agent_denied", "原运行需要项目信任，而该信任当前未生效");
 			continue;
 		}
 		candidates.push({
@@ -639,7 +639,7 @@ async function executeBatch(
 	const finalResults = results.map((run, index) => {
 		if (run) return run;
 		const task = tasks[index]!;
-		return createFailureRun(failureInput(task, records), "unknown_failure", "The task did not produce a result");
+		return createFailureRun(failureInput(task, records), "unknown_failure", "任务未产生结果");
 	});
 	return makeResult(mode, finalResults, true);
 }

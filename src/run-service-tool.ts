@@ -9,28 +9,28 @@ export const RUN_SERVICE_MAX_TAIL_BYTES = 50 * 1024;
 
 const RunServiceName = Type.String({
 	pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-	description: "Required service name: letters, digits, dots, underscores, and hyphens, starting with a letter or digit",
+	description: "必填服务名：字母、数字、点、下划线和连字符，以字母或数字开头",
 });
 const RunServiceCommand = Type.Array(Type.String({ minLength: 1 }), {
 	minItems: 1,
-	description: "Required executable and arguments; shell syntax is not interpreted",
+	description: "必填可执行文件与参数；不解释 shell 语法",
 });
 const RunServiceEnvironment = Type.Record(Type.String(), Type.String(), {
-	description: "Optional environment variables for the service process",
+	description: "可选的服务进程环境变量",
 });
 
 export const RunServiceParams = Type.Object({
 	action: Type.String({
 		enum: [...RUN_SERVICE_ACTIONS],
-		description: "Required action: start, status, logs, stop, or list",
+		description: "必填操作：start、status、logs、stop 或 list",
 	}),
 	service: Type.Optional(RunServiceName),
 	command: Type.Optional(RunServiceCommand),
-	cwd: Type.Optional(Type.String({ description: "Required for start: service working directory within the project root" })),
+	cwd: Type.Optional(Type.String({ description: "start 必填：项目根目录内的服务工作目录" })),
 	env: Type.Optional(RunServiceEnvironment),
-	port: Type.Optional(Type.Integer({ minimum: 0, maximum: 65535, description: "Optional advertised service port for start" })),
-	tail_lines: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_LINES, description: "Optional logs line limit; defaults to 200" })),
-	tail_bytes: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_BYTES, description: "Optional logs byte limit; defaults to 51200" })),
+	port: Type.Optional(Type.Integer({ minimum: 0, maximum: 65535, description: "可选的 start 服务端口通告" })),
+	tail_lines: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_LINES, description: "可选的日志行数上限；默认 200" })),
+	tail_bytes: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_BYTES, description: "可选的日志字节上限；默认 51200" })),
 }, { additionalProperties: false });
 
 const SERVICE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -184,24 +184,24 @@ function error(path: string, code: RunServiceValidationErrorCode, message: strin
 }
 
 function requiredField(errors: RunServiceValidationIssue[], input: Record<string, unknown>, field: string): void {
-	if (!hasOwn(input, field)) errors.push(error(field, "required", `${field} is required`));
+	if (!hasOwn(input, field)) errors.push(error(field, "required", `${field} 为必填项`));
 }
 
 function validateService(input: Record<string, unknown>, errors: RunServiceValidationIssue[]): void {
 	if (!hasOwn(input, "service")) {
-		errors.push(error("service", "required", "service is required"));
+		errors.push(error("service", "required", "service 为必填项"));
 		return;
 	}
 	const service = input.service;
 	if (typeof service !== "string") {
-		errors.push(error("service", "invalid_type", "service must be a string"));
+		errors.push(error("service", "invalid_type", "service 必须是字符串"));
 		return;
 	}
 	if (!SERVICE_PATTERN.test(service)) {
 		errors.push(error(
 			"service",
 			"invalid_value",
-			"service must match ^[A-Za-z0-9][A-Za-z0-9._-]*$",
+			"service 必须匹配 ^[A-Za-z0-9][A-Za-z0-9._-]*$",
 		));
 	}
 }
@@ -214,35 +214,35 @@ function validateStart(input: Record<string, unknown>, errors: RunServiceValidat
 	if (hasOwn(input, "command")) {
 		const command = input.command;
 		if (!Array.isArray(command)) {
-			errors.push(error("command", "invalid_type", "command must be an array of non-empty strings"));
+			errors.push(error("command", "invalid_type", "command 必须是非空字符串数组"));
 		} else {
 			for (const [index, argument] of command.entries()) {
 				if (typeof argument !== "string" || argument.trim().length === 0) {
 					errors.push(error(
 						`command[${index}]`,
 						"invalid_value",
-						"command must contain only non-empty strings",
+						"command 只能包含非空字符串",
 					));
 				}
 			}
 			if (command.length === 0) {
-				errors.push(error("command", "invalid_value", "command must contain at least one non-empty string"));
+				errors.push(error("command", "invalid_value", "command 至少包含一个非空字符串"));
 			}
 		}
 	}
 
 	if (hasOwn(input, "cwd") && typeof input.cwd !== "string") {
-		errors.push(error("cwd", "invalid_type", "cwd must be a string"));
+		errors.push(error("cwd", "invalid_type", "cwd 必须是字符串"));
 	}
 
 	if (hasOwn(input, "env")) {
 		const env = input.env;
 		if (!isRecord(env)) {
-			errors.push(error("env", "invalid_type", "env must be an object whose values are strings"));
+			errors.push(error("env", "invalid_type", "env 必须是值为字符串的对象"));
 		} else {
 			for (const [key, value] of Object.entries(env)) {
 				if (typeof value !== "string") {
-					errors.push(error(`env.${key}`, "invalid_type", `env.${key} must be a string`));
+					errors.push(error(`env.${key}`, "invalid_type", `env.${key} 必须是字符串`));
 				}
 			}
 		}
@@ -251,7 +251,7 @@ function validateStart(input: Record<string, unknown>, errors: RunServiceValidat
 	if (hasOwn(input, "port")) {
 		const port = input.port;
 		if (typeof port !== "number" || !Number.isInteger(port) || port < 0 || port > 65535) {
-			errors.push(error("port", "invalid_value", "port must be an integer in 0..65535"));
+			errors.push(error("port", "invalid_value", "port 必须是 0..65535 范围内的整数"));
 		}
 	}
 }
@@ -268,7 +268,7 @@ function validateLogTail(input: Record<string, unknown>, errors: RunServiceValid
 			errors.push(error(
 				"tail_lines",
 				"invalid_value",
-				`tail_lines must be an integer in 0..${RUN_SERVICE_MAX_TAIL_LINES}`,
+				`tail_lines 必须是 0..${RUN_SERVICE_MAX_TAIL_LINES} 范围内的整数`,
 			));
 		}
 	}
@@ -283,7 +283,7 @@ function validateLogTail(input: Record<string, unknown>, errors: RunServiceValid
 			errors.push(error(
 				"tail_bytes",
 				"invalid_value",
-				`tail_bytes must be an integer in 0..${RUN_SERVICE_MAX_TAIL_BYTES}`,
+				`tail_bytes 必须是 0..${RUN_SERVICE_MAX_TAIL_BYTES} 范围内的整数`,
 			));
 		}
 	}
@@ -313,15 +313,15 @@ function normalizedLogs(input: Record<string, unknown>): NormalizedRunServiceLog
 /** 校验不可信的工具参数且不抛异常，并应用日志尾部的默认值。 */
 export function validateRunServiceArguments(value: unknown): RunServiceValidationResult {
 	if (!isRecord(value)) {
-		return { ok: false, errors: [error("$", "invalid_type", "run_service arguments must be an object")] };
+		return { ok: false, errors: [error("$", "invalid_type", "run_service 参数必须是对象")] };
 	}
 	if (!hasOwn(value, "action")) {
-		return { ok: false, errors: [error("action", "required", "action is required")] };
+		return { ok: false, errors: [error("action", "required", "action 为必填项")] };
 	}
 	if (!isAction(value.action)) {
 		return {
 			ok: false,
-			errors: [error("action", "invalid_value", `action must be one of: ${RUN_SERVICE_ACTIONS.join(", ")}`)],
+			errors: [error("action", "invalid_value", `action 必须是以下之一：${RUN_SERVICE_ACTIONS.join(", ")}`)],
 		};
 	}
 
@@ -332,8 +332,8 @@ export function validateRunServiceArguments(value: unknown): RunServiceValidatio
 		if (!allowedFields.has(field)) {
 			const launchField = (LAUNCH_FIELDS as readonly string[]).includes(field);
 			const message = launchField && action !== "start"
-				? `${field} is a launch parameter and is only valid for action=start`
-				: `${field} is not valid for action=${action}`;
+				? `${field} 是启动参数，仅对 action=start 有效`
+				: `${field} 对 action=${action} 无效`;
 			errors.push(error(field, "unexpected_field", message));
 		}
 	}
@@ -409,13 +409,13 @@ export function formatRunServiceResult(result: RunServiceResult): string {
 	}
 	if (result.action === "logs") {
 		const header = [`### run_service logs · ${result.service}`].join("\n");
-		const output = result.output || "(no output)";
-		const notice = result.truncated === true ? "\n\n[Output truncated.]" : "";
+		const output = result.output || "（无输出）";
+		const notice = result.truncated === true ? "\n\n[输出已截断。]" : "";
 		return `${header}\n\n${output}${notice}`;
 	}
 	if (result.action === "list") {
 		const header = "### run_service list";
-		if (result.services.length === 0) return `${header}\n\n(no services)`;
+		if (result.services.length === 0) return `${header}\n\n（无服务）`;
 		const services = [...result.services]
 			.sort((left, right) => left.service < right.service ? -1 : left.service > right.service ? 1 : 0)
 			.map((service) => `- ${formatServiceSummary(service).join(" · ")}`);

@@ -289,10 +289,10 @@ export class RunServiceManager {
 
 	async start(input: RunServiceStartInput): Promise<RunServiceManagerStartResult> {
 		if (this.shuttingDown) {
-			return this.failure("start", typeof input?.service === "string" ? input.service : undefined, "shutting_down", "Run service manager is shutting down");
+			return this.failure("start", typeof input?.service === "string" ? input.service : undefined, "shutting_down", "run service 管理器正在关闭");
 		}
 		if (this.options.trustedProject !== true) {
-			return this.failure("start", typeof input?.service === "string" ? input.service : undefined, "project_untrusted", "Starting a run service requires a trusted project");
+			return this.failure("start", typeof input?.service === "string" ? input.service : undefined, "project_untrusted", "启动 run service 需要可信项目");
 		}
 		const validated = validateRunServiceArguments(input);
 		if (!validated.ok) {
@@ -300,11 +300,11 @@ export class RunServiceManager {
 				"start",
 				typeof input?.service === "string" ? input.service : undefined,
 				"invalid_arguments",
-				"Invalid run service start arguments",
+				"无效的 run service start 参数",
 				validated.errors,
 			);
 		}
-		if (validated.input.action !== "start") return this.failure("start", undefined, "invalid_arguments", "Expected start arguments");
+		if (validated.input.action !== "start") return this.failure("start", undefined, "invalid_arguments", "需要 start 参数");
 		const startInput = validated.input;
 
 		const previous = this.startQueues.get(startInput.service) ?? Promise.resolve();
@@ -325,18 +325,18 @@ export class RunServiceManager {
 		const validated = this.validateService("status", service);
 		if (validated) return validated;
 		const task = this.tasks.get(service);
-		if (!task) return this.failure("status", service, "not_found", `No run service named "${service}" exists in this session`);
+		if (!task) return this.failure("status", service, "not_found", `本会话中不存在名为 "${service}" 的 run service`);
 		return { action: "status", ...taskSummary(task), service };
 	}
 
 	async logs(service: string, options: RunServiceLogsOptions = {}): Promise<RunServiceManagerLogsResult> {
 		const validated = validateRunServiceArguments({ action: "logs", service, ...options });
 		if (!validated.ok || validated.input.action !== "logs") {
-			return this.failure("logs", service, "invalid_arguments", "Invalid run service logs arguments", validated.ok ? undefined : validated.errors);
+			return this.failure("logs", service, "invalid_arguments", "无效的 run service logs 参数", validated.ok ? undefined : validated.errors);
 		}
 		const limits = validated.input;
 		const task = this.tasks.get(service);
-		if (!task) return this.failure("logs", service, "not_found", `No run service named "${service}" exists in this session`);
+		if (!task) return this.failure("logs", service, "not_found", `本会话中不存在名为 "${service}" 的 run service`);
 		try {
 			const [stdoutTail, stderrTail] = await Promise.all([
 				readLogTail(task.stdoutPath, limits.tail_bytes, limits.tail_lines),
@@ -356,7 +356,7 @@ export class RunServiceManager {
 				truncated: stdoutTail.truncated || stderrTail.truncated || combined.truncated,
 			};
 		} catch (error) {
-			return this.failure("logs", service, "io_error", `Failed to read run service logs: ${errorMessage(error)}`);
+			return this.failure("logs", service, "io_error", `读取 run service 日志失败：${errorMessage(error)}`);
 		}
 	}
 
@@ -364,7 +364,7 @@ export class RunServiceManager {
 		const validated = this.validateService("stop", service);
 		if (validated) return validated;
 		const task = this.tasks.get(service);
-		if (!task) return { action: "stop", service, status: "unknown", message: `No run service named "${service}" exists in this session` };
+		if (!task) return { action: "stop", service, status: "unknown", message: `本会话中不存在名为 "${service}" 的 run service` };
 		if (task.closed && (task.status === "stopped" || task.status === "failed")) {
 			return {
 				action: "stop",
@@ -375,18 +375,18 @@ export class RunServiceManager {
 			};
 		}
 		if (task.status === "stopping" || task.stopRequested) {
-			return { action: "stop", service, status: "stopping", taskId: task.taskId, message: task.message ?? "Service is already stopping" };
+			return { action: "stop", service, status: "stopping", taskId: task.taskId, message: task.message ?? "服务已在停止中" };
 		}
 
 		task.stopRequested = true;
 		task.status = "stopping";
-		task.message = "Service stop requested";
+		task.message = "已请求停止服务";
 		this.persistMeta(task);
 		if (task.pid !== undefined) {
 			this.terminate(task);
 		} else {
 			// 停止可能与服务准备过程竞争；启动路径会在 spawn 前检查 stopRequested。
-			this.finishTask(task, "stopped", "Service stopped");
+			this.finishTask(task, "stopped", "服务已停止");
 		}
 		return { action: "stop", service, status: task.status, taskId: task.taskId, message: task.message };
 	}
@@ -434,14 +434,14 @@ export class RunServiceManager {
 	}
 
 	private async startSerialized(input: RunServiceStartInput): Promise<RunServiceManagerStartResult> {
-		if (this.shuttingDown) return this.failure("start", input.service, "shutting_down", "Run service manager is shutting down");
+		if (this.shuttingDown) return this.failure("start", input.service, "shutting_down", "run service 管理器正在关闭");
 		const existing = this.tasks.get(input.service);
 		if (existing && activeStatus(existing.status)) {
 			if (existing.status === "stopping") {
-				return this.failure("start", input.service, "stop_in_progress", `Service "${input.service}" is stopping`);
+				return this.failure("start", input.service, "stop_in_progress", `服务 "${input.service}" 正在停止`);
 			}
 			if (existing.launchSpecHash === launchSpecHash(input)) return this.startResult(existing);
-			return this.failure("start", input.service, "service_conflict", `Service "${input.service}" is already active with a different launch specification`);
+			return this.failure("start", input.service, "service_conflict", `服务 "${input.service}" 已以不同的启动规格处于活动状态`);
 		}
 
 		let root: string;
@@ -452,7 +452,7 @@ export class RunServiceManager {
 		} catch (error) {
 			return this.failure("start", input.service, "invalid_cwd", errorMessage(error));
 		}
-		if (this.shuttingDown) return this.failure("start", input.service, "shutting_down", "Run service manager is shutting down");
+		if (this.shuttingDown) return this.failure("start", input.service, "shutting_down", "run service 管理器正在关闭");
 
 		const hash = launchSpecHash(input);
 		const taskId = randomUUID();
@@ -462,9 +462,9 @@ export class RunServiceManager {
 			await mkdir(directory, { recursive: true, mode: 0o700 });
 			const realDirectory = await realpath(directory);
 			if (!isWithinRoot(root, realDirectory)) {
-				return this.failure("start", input.service, "runtime_path_escape", "Run service runtime directory escapes the project root");
+				return this.failure("start", input.service, "runtime_path_escape", "run service 运行时目录超出了项目根目录");
 			}
-			if (this.shuttingDown) return this.failure("start", input.service, "shutting_down", "Run service manager is shutting down");
+			if (this.shuttingDown) return this.failure("start", input.service, "shutting_down", "run service 管理器正在关闭");
 			let resolveClosed!: () => void;
 			const closedPromise = new Promise<void>((resolve) => {
 				resolveClosed = resolve;
@@ -511,18 +511,18 @@ export class RunServiceManager {
 			if (this.shuttingDown) {
 				return task
 					? this.abortStart(task)
-					: this.failure("start", input.service, "shutting_down", "Run service manager is shutting down");
+					: this.failure("start", input.service, "shutting_down", "run service 管理器正在关闭");
 			}
 			if (task?.stopRequested) return this.abortStart(task);
 			if (task) {
 				task.status = "failed";
-				task.message = `Failed to prepare run service: ${errorMessage(error)}`;
+				task.message = `准备 run service 失败：${errorMessage(error)}`;
 				task.error = task.message;
 				task.finishedAt = new Date().toISOString();
 				await closeParentFds(task);
 				this.finishTask(task, "failed", task.message);
 			}
-			return this.failure("start", input.service, "io_error", `Failed to prepare run service: ${errorMessage(error)}`);
+			return this.failure("start", input.service, "io_error", `准备 run service 失败：${errorMessage(error)}`);
 		}
 
 		if (task.stopRequested || this.shuttingDown) return this.abortStart(task);
@@ -560,7 +560,7 @@ export class RunServiceManager {
 			this.persistMeta(task);
 			return this.startResult(task);
 		} catch (error) {
-			task.message = `Failed to spawn run service: ${errorMessage(error)}`;
+			task.message = `启动 run service 进程失败：${errorMessage(error)}`;
 			task.error = task.message;
 			this.finishTask(task, "failed", task.message);
 			return this.failure("start", input.service, "spawn_failed", task.message);
@@ -572,29 +572,29 @@ export class RunServiceManager {
 	private async realProjectRoot(): Promise<string> {
 		try {
 			const root = await realpath(this.projectRoot);
-			if (!(await stat(root)).isDirectory()) throw new Error("Project root is not a directory");
+			if (!(await stat(root)).isDirectory()) throw new Error("项目根目录不是目录");
 			return root;
 		} catch (error) {
-			throw new Error(`Invalid project root "${this.projectRoot}": ${errorMessage(error)}`);
+			throw new Error(`无效的项目根目录 "${this.projectRoot}"：${errorMessage(error)}`);
 		}
 	}
 
 	private async realCwd(root: string, cwd: string): Promise<string> {
 		try {
 			const resolved = await realpath(path.resolve(root, cwd));
-			if (!isWithinRoot(root, resolved)) throw new Error("cwd must stay within the project root");
-			if (!(await stat(resolved)).isDirectory()) throw new Error("cwd must be a directory");
+			if (!isWithinRoot(root, resolved)) throw new Error("cwd 必须保持在项目根目录内");
+			if (!(await stat(resolved)).isDirectory()) throw new Error("cwd 必须是目录");
 			return resolved;
 		} catch (error) {
-			throw new Error(`Invalid service cwd "${cwd}": ${errorMessage(error)}`);
+			throw new Error(`无效的服务 cwd "${cwd}"：${errorMessage(error)}`);
 		}
 	}
 
 	private abortStart(task: RunServiceTask): Promise<RunServiceManagerFailure> {
 		const code = this.shuttingDown ? "shutting_down" : "start_cancelled";
 		const message = this.shuttingDown
-			? "Run service manager is shutting down"
-			: "Service start was cancelled by stop";
+			? "run service 管理器正在关闭"
+			: "服务启动已被 stop 取消";
 		if (!task.closed) this.finishTask(task, "stopped", message);
 		return closeParentFds(task).then(() => this.failure("start", task.service, code, message));
 	}
@@ -621,13 +621,13 @@ export class RunServiceManager {
 		task.signal = signal;
 		if (task.stopRequested) {
 			task.status = "stopped";
-			task.message = "Service stopped";
+			task.message = "服务已停止";
 		} else if (code === 0) {
 			task.status = "stopped";
-			task.message = "Service exited normally";
+			task.message = "服务正常退出";
 		} else {
 			task.status = "failed";
-			task.message = signal ? `Service terminated by signal ${signal}` : `Service exited with code ${String(code)}`;
+			task.message = signal ? `服务被信号 ${signal} 终止` : `服务以退出码 ${String(code)} 退出`;
 			task.error = task.message;
 		}
 		this.persistMeta(task);
@@ -639,10 +639,10 @@ export class RunServiceManager {
 			task.exitCode = code;
 			task.signal = signal;
 		}
-		if (task.stopRequested) this.finishTask(task, "stopped", "Service stopped");
-		else if (code === 0) this.finishTask(task, "stopped", "Service exited normally");
+		if (task.stopRequested) this.finishTask(task, "stopped", "服务已停止");
+		else if (code === 0) this.finishTask(task, "stopped", "服务正常退出");
 		else {
-			const message = signal ? `Service terminated by signal ${signal}` : `Service exited with code ${String(code)}`;
+			const message = signal ? `服务被信号 ${signal} 终止` : `服务以退出码 ${String(code)} 退出`;
 			task.error = message;
 			this.finishTask(task, "failed", message);
 		}
@@ -650,7 +650,7 @@ export class RunServiceManager {
 
 	private onError(task: RunServiceTask, error: Error): void {
 		if (task.closed) return;
-		task.message = `Run service process error: ${error.message}`;
+		task.message = `run service 进程错误：${error.message}`;
 		task.error = task.message;
 		if (task.pid === undefined) this.finishTask(task, "failed", task.message);
 		else this.persistMeta(task);
@@ -669,10 +669,10 @@ export class RunServiceManager {
 			process.kill(-processGroupId, "SIGTERM");
 		} catch (error) {
 			if (errorCode(error) === "ESRCH") {
-				this.finishTask(task, "stopped", "Service process group was already gone");
+				this.finishTask(task, "stopped", "服务进程组已不存在");
 				return;
 			}
-			task.message = `Failed to stop service process group: ${errorMessage(error)}`;
+			task.message = `停止服务进程组失败：${errorMessage(error)}`;
 			task.error = task.message;
 			this.persistMeta(task);
 		}
@@ -684,9 +684,9 @@ export class RunServiceManager {
 					process.kill(-processGroupId, "SIGKILL");
 				} catch (error) {
 					if (errorCode(error) === "ESRCH") {
-						if (!task.closed) this.finishTask(task, "stopped", "Service process group was already gone");
+						if (!task.closed) this.finishTask(task, "stopped", "服务进程组已不存在");
 					} else {
-						task.message = `Failed to kill service process group: ${errorMessage(error)}`;
+						task.message = `终止服务进程组失败：${errorMessage(error)}`;
 						task.error = task.message;
 						this.persistMeta(task);
 					}
@@ -704,7 +704,7 @@ export class RunServiceManager {
 		try {
 			killer = spawn(taskkill, ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
 		} catch (error) {
-			this.recordTerminationFailure(task, `taskkill failed: ${errorMessage(error)}`);
+			this.recordTerminationFailure(task, `taskkill 失败：${errorMessage(error)}`);
 			this.killChildFallback(task);
 			return;
 		}
@@ -715,10 +715,10 @@ export class RunServiceManager {
 			this.recordTerminationFailure(task, message);
 			this.killChildFallback(task);
 		};
-		killer.once("error", (error) => failure(`taskkill failed: ${errorMessage(error)}`));
+		killer.once("error", (error) => failure(`taskkill 失败：${errorMessage(error)}`));
 		killer.once("exit", (code) => {
 			if (code === 0) settled = true;
-			else failure(`taskkill failed: exit code ${String(code)}`);
+			else failure(`taskkill 失败：退出码 ${String(code)}`);
 		});
 	}
 
@@ -773,7 +773,7 @@ export class RunServiceManager {
 
 	private persistMeta(task: RunServiceTask): void {
 		void this.queueMetaWrite(task).catch((error) => {
-			task.message = `Failed to persist run service metadata: ${errorMessage(error)}`;
+			task.message = `持久化 run service 元数据失败：${errorMessage(error)}`;
 			task.error = task.message;
 		});
 	}
@@ -798,7 +798,7 @@ export class RunServiceManager {
 	private validateService(action: "status" | "stop", service: string): RunServiceManagerFailure | undefined {
 		const validated = validateRunServiceArguments({ action, service });
 		if (validated.ok) return undefined;
-		return this.failure(action, typeof service === "string" ? service : undefined, "invalid_arguments", `Invalid run service ${action} arguments`, validated.errors);
+		return this.failure(action, typeof service === "string" ? service : undefined, "invalid_arguments", `无效的 run service ${action} 参数`, validated.errors);
 	}
 
 	private failure(

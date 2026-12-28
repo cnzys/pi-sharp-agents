@@ -108,7 +108,7 @@ function readJsonBody(request: IncomingMessage): Promise<unknown> {
 			const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 			size += buffer.length;
 			if (size > MAX_JSON_BODY_BYTES) {
-				fail(new HttpError(413, "request_body_too_large", `JSON request body must not exceed ${MAX_JSON_BODY_BYTES} bytes`));
+				fail(new HttpError(413, "request_body_too_large", `JSON 请求体不得超过 ${MAX_JSON_BODY_BYTES} 字节`));
 				request.resume();
 				return;
 			}
@@ -120,7 +120,7 @@ function readJsonBody(request: IncomingMessage): Promise<unknown> {
 			try {
 				resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
 			} catch {
-				reject(new HttpError(400, "invalid_json", "Request body must be valid JSON"));
+				reject(new HttpError(400, "invalid_json", "请求体必须是合法 JSON"));
 			}
 		});
 		request.on("error", fail);
@@ -168,7 +168,7 @@ export class RunServiceServer {
 	constructor(private readonly manager: RunServiceManager) {}
 
 	listen(): Promise<RunServiceServerInfo> {
-		if (this.closed) return Promise.reject(new Error("Run service server is closed"));
+		if (this.closed) return Promise.reject(new Error("run service 服务器已关闭"));
 		if (this.info && this.server?.listening) return Promise.resolve(this.info);
 		if (this.listenPromise) return this.listenPromise;
 
@@ -187,7 +187,7 @@ export class RunServiceServer {
 				server.off("error", onError);
 				const address = server.address();
 				if (address === null || typeof address === "string") {
-					reject(new Error("Run service server did not bind a TCP port"));
+					reject(new Error("run service 服务器未能绑定 TCP 端口"));
 					return;
 				}
 				this.info = { endpoint: `http://${HOST}:${address.port}`, token: this.token };
@@ -240,27 +240,27 @@ export class RunServiceServer {
 	private async handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
 		try {
 			if (!hasValidToken(request, this.token)) {
-				throw new HttpError(401, "unauthorized", "A valid bearer token is required");
+				throw new HttpError(401, "unauthorized", "需要有效的 bearer token");
 			}
 
 			let url: URL;
 			try {
 				url = new URL(request.url ?? "/", "http://localhost");
 			} catch {
-				throw new HttpError(400, "invalid_request", "Invalid request URL");
+				throw new HttpError(400, "invalid_request", "无效的请求 URL");
 			}
 			const action = routeAction(url.pathname);
-			if (!action) throw new HttpError(404, "not_found", "Unknown run service route");
+			if (!action) throw new HttpError(404, "not_found", "未知的 run service 路由");
 			const expectedMethod = action === "start" || action === "stop" ? "POST" : "GET";
 			if (request.method !== expectedMethod) {
 				response.setHeader("allow", expectedMethod);
-				throw new HttpError(405, "method_not_allowed", `${url.pathname} requires ${expectedMethod}`);
+				throw new HttpError(405, "method_not_allowed", `${url.pathname} 要求使用 ${expectedMethod}`);
 			}
 
 			const contentLength = Number(request.headers["content-length"]);
 			if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
 				request.resume();
-				throw new HttpError(413, "request_body_too_large", `JSON request body must not exceed ${MAX_JSON_BODY_BYTES} bytes`);
+				throw new HttpError(413, "request_body_too_large", `JSON 请求体不得超过 ${MAX_JSON_BODY_BYTES} 字节`);
 			}
 
 			const rawArguments = expectedMethod === "POST"
@@ -276,7 +276,7 @@ export class RunServiceServer {
 				throw error;
 			}
 			if (input.action !== action) {
-				throw new HttpError(400, "invalid_run_service_arguments", `action must be ${action} for ${url.pathname}`);
+				throw new HttpError(400, "invalid_run_service_arguments", `${url.pathname} 的 action 必须是 ${action}`);
 			}
 
 			const result = await this.callManager(input);

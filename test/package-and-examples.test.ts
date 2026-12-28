@@ -245,7 +245,7 @@ test("model_pool exclusions live in config.toml and retired model-excluded.toml 
 	const invalidExclusions = loadConfiguration(cwd, { agentDir, projectTrusted: false });
 	assert.equal(invalidExclusions.snapshot, undefined);
 	assert.ok(invalidExclusions.error);
-	assert.match(invalidExclusions.error, /model_pool\.excluded_models must be a string array/);
+	assert.match(invalidExclusions.error, /model_pool\.excluded_models 必须是由非空、已去除首尾空白的字符串组成的数组/);
 
 	fs.writeFileSync(path.join(configDir, "config.toml"), exampleConfigSource);
 	for (const invalidSource of [

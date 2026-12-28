@@ -44,14 +44,14 @@ export class RunServiceRuntime {
 	}
 
 	async start(): Promise<RunServiceServerInfo> {
-		if (this.shuttingDown) throw new Error("Run service runtime is shutting down");
+		if (this.shuttingDown) throw new Error("run service 运行时正在关闭");
 		const info = await this.server.listen();
-		if (this.shuttingDown) throw new Error("Run service runtime shut down while starting");
+		if (this.shuttingDown) throw new Error("run service 运行时在启动过程中已关闭");
 		return info;
 	}
 
 	async execute(args: RunServiceToolInput, options: RunServiceExecuteOptions = {}): Promise<RunServiceRuntimeResult> {
-		if (this.shuttingDown) throw new Error("Run service runtime is shutting down");
+		if (this.shuttingDown) throw new Error("run service 运行时正在关闭");
 		const pending = this.dispatch(args);
 		const signal = options.signal;
 		if (!signal) return pending;
@@ -59,7 +59,7 @@ export class RunServiceRuntime {
 			action: args.action,
 			status: "failed",
 			code: "aborted",
-			message: "Run service request was cancelled",
+			message: "run service 请求已被取消",
 		});
 		if (signal.aborted) {
 			// manager 会继续运行被放弃的操作；吞掉它最终的 rejection。

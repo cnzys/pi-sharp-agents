@@ -358,7 +358,7 @@ test("failed service metadata includes command and error without environment val
 	});
 	const meta = JSON.parse(raw) as Record<string, unknown>;
 	assert.deepEqual(meta.command, [process.execPath, script]);
-	assert.match(String(meta.error), /exited with code 7/);
+	assert.match(String(meta.error), /以退出码 7 退出/);
 	assert.deepEqual(meta.envKeys, ["SECRET"]);
 	assert.equal(raw.includes(secret), false);
 	if (process.platform !== "win32") assert.equal(meta.processGroupId, result.pid);

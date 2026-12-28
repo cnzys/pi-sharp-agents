@@ -94,7 +94,8 @@ test("reviewer covers code, documentation, and mixed-change review responsibilit
 	assert.match(prompt, /列为信息缺口，结论必须给“审核不通过”/);
 	assert.match(prompt, /不得猜测补全或审核通过/);
 	assert.match(prompt, /关键依据不足时结论一律为“审核不通过”/);
-	assert.match(prompt, /\[Output truncated/);
+	assert.match(prompt, /\[输出已截断。/);
+	assert.match(prompt, /字节已省略/);
 	assert.match(prompt, /由于方案关键内容无法核验，结论必须给“审核不通过”/);
 	assert.match(prompt, /不得在残缺方案下直接给“审核通过”/);
 	assert.match(prompt, /目标偏差、遗漏、越界修改、跨子任务一致性/);

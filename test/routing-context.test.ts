@@ -184,7 +184,7 @@ test("dynamic fields cannot close or forge prompt section tags", () => {
 	assert.match(runtimeSection, /A&amp;B/);
 	const errorSection = buildModelDirectorySection(undefined, makeContext([]), {}, injection);
 	assert.doesNotMatch(errorSection, /<\/sharp_agents>|<sharp_agents_models>/);
-	assert.match(errorSection, /configuration failed: A&amp;B/);
+	assert.match(errorSection, /配置加载失败，Agent 工具不可用：A&amp;B/);
 });
 
 test("only the matching dynamic section changes when agent or candidate inputs change", () => {

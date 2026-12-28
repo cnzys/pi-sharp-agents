@@ -344,5 +344,5 @@ test("record loading rejects paths outside the private storage root", () => {
 	const store = new SessionStore(root);
 	const outside = path.join(temporaryDirectory(), "record.json");
 	fs.writeFileSync(outside, "{}");
-	assert.throws(() => store.loadRecord(outside), /outside/);
+	assert.throws(() => store.loadRecord(outside), /存储根之外/);
 });

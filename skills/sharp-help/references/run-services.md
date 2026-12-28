@@ -186,7 +186,7 @@ overlay 打开时读取服务列表，并每 1000 ms 刷新一次。列表展示
 | `main_unavailable` | subagent 未收到主会话 endpoint/token，或主会话 runtime 不可用；确认主会话已加载扩展且仍在运行 |
 | `service_error` | 主会话返回业务或 HTTP 错误；查看消息、`serverCode` 和 `details` |
 
-工具失败时，模型可见的 `content` 文本会明确包含 `code` 和 `message`；manager 校验失败还列出 `errors`。subagent 的 companion 扩展遇到 endpoint/token 缺失或转发失败时，以 JSON 错误对象返回 `code`、`message` 及可选的 `status`、`serverCode`、`details`。`logs` 失败同样进入错误格式化分支，不会显示 `(no output)`；只有成功读取且日志为空时才显示 `(no output)`。
+工具失败时，模型可见的 `content` 文本会明确包含 `code` 和 `message`；manager 校验失败还列出 `errors`。subagent 的 companion 扩展遇到 endpoint/token 缺失或转发失败时，以 JSON 错误对象返回 `code`、`message` 及可选的 `status`、`serverCode`、`details`。`logs` 失败同样进入错误格式化分支，不会显示 `（无输出）`；只有成功读取且日志为空时才显示 `（无输出）`。
 
 schema 校验失败可能由 Pi 直接返回原生 `Validation failed for tool "run_service"`，不进入 manager。业务错误通过工具结果文本中的 `code`、`message` 和可选的 `errors` 返回；结构化 `details` 另含对应字段。
 

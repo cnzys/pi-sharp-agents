@@ -64,7 +64,7 @@ export function createFailureRun(input: FailureRunInput, kind: FailureKind, mess
 function truncateEvidence(text: string, maxBytes: number, maxLines: number): string {
 	const result = truncateHead(text, { maxBytes, maxLines });
 	return result.truncated
-		? `${result.content}\n[... ${result.totalBytes - result.outputBytes} bytes omitted; full details are in the run record ...]`
+		? `${result.content}\n[... 已省略 ${result.totalBytes - result.outputBytes} 字节；完整内容见运行记录 ...]`
 		: text;
 }
 
@@ -72,10 +72,10 @@ function truncateEvidence(text: string, maxBytes: number, maxLines: number): str
 // 而非任务本身失败，因此模型需要明确的恢复指令。它不写入 run.error.message，
 // 使持久化的诊断信息保持稳定的一句话。
 const TIMEOUT_RESUME_RECOVERY =
-	"recovery: This run can be resumed: prefer mode=resume with the real agent_id shown above, a new label, and a self-contained prompt telling the original agent to continue from its existing context, partial results, and file changes. A resume is a new run under the same execution.task_timeout_sec limit and does not bypass the timeout; the extension never retries automatically. Do not resume mechanically: if timeouts repeat without substantive progress, or evidence shows the task needs splitting, a blocked tool or environment, or an unsuitable configuration, adjust accordingly (split the task, unblock it, or change execution.task_timeout_sec in config.toml after all queued and running tasks finish, then /reload). A timeout alone is not evidence of insufficient model capability. If resume is rejected (for example resume_unavailable), start mode=create with a complete handoff and never invent an agent_id.";
+	"恢复：本次运行可以 resume：优先使用 mode=resume，携带上面显示的真实 agent_id、一个新 label，以及自包含 prompt，告诉原 agent 基于其已有上下文、部分结果和文件改动继续。resume 是仍受 execution.task_timeout_sec 约束的新运行，不会绕过超时；扩展绝不自动重试。不要机械 resume：如果超时反复出现且没有实质进展，或证据表明任务需要拆分、工具/环境阻塞、配置不合适，请按证据调整（拆分任务、解除阻塞，或先等待所有排队和运行中的任务结束，再修改 config.toml 中的 execution.task_timeout_sec 并 /reload）。超时本身不是模型能力不足的证据。如果 resume 被拒绝（例如 resume_unavailable），请携带完整 handoff 发起 mode=create，绝不虚构 agent_id。";
 
 const TIMEOUT_CREATE_RECOVERY =
-	"recovery: This run has no resumable persistent child session (the session file or a real agent_id is missing), so it cannot be resumed; start mode=create with a complete handoff covering the partial results, evidence, and file changes available for this run, and never invent an agent_id. A timeout alone is not evidence of insufficient model capability; if the same task times out again, split it or change execution.task_timeout_sec in config.toml after all queued and running tasks finish, then /reload. The extension never retries automatically.";
+	"恢复：本次运行没有可 resume 的持久化子会话（缺少会话文件或真实 agent_id），无法 resume；请携带完整 handoff 发起 mode=create，覆盖本次运行可得的部分结果、证据和文件改动，绝不虚构 agent_id。超时本身不是模型能力不足的证据；如果同一任务再次超时，请拆分任务，或先等待所有排队和运行中的任务结束，再修改 config.toml 中的 execution.task_timeout_sec 并 /reload。扩展绝不自动重试。";
 
 export function getFailureEvidence(run: AgentRun): string {
 	const evidence: string[] = [];
@@ -92,35 +92,35 @@ export function getFailureEvidence(run: AgentRun): string {
 			evidence.push(run.sessionFile && run.agentId ? TIMEOUT_RESUME_RECOVERY : TIMEOUT_CREATE_RECOVERY);
 		}
 	}
-	if (run.output.trim()) evidence.push(`partial output:\n${truncateEvidence(run.output.trim(), 24 * 1024, 1000)}`);
-	return evidence.join("\n\n") || "(no output)";
+	if (run.output.trim()) evidence.push(`部分输出：\n${truncateEvidence(run.output.trim(), 24 * 1024, 1000)}`);
+	return evidence.join("\n\n") || "（无输出）";
 }
 
 export function formatRunForModel(run: AgentRun): string {
 	const header = [
 		`### ${run.label} · ${run.status}`,
-		`agent_id: ${run.agentId || "(not created)"}`,
+		`agent_id: ${run.agentId || "（未创建）"}`,
 		`run_index: ${run.runIndex}`,
 		`agent_type: ${run.agentType}`,
 		`model: ${run.requestedModel}`,
 		`thinking: ${run.requestedThinking}`,
 		...(run.outputPath ? [`output_file: ${run.outputPath}`] : []),
 	].join("\n");
-	const body = run.status === "completed" ? run.output.trim() || "(no output)" : getFailureEvidence(run);
+	const body = run.status === "completed" ? run.output.trim() || "（无输出）" : getFailureEvidence(run);
 	const location = run.diagnosticPath ?? run.error?.diagnosticPath;
 	const noticeTarget = run.outputPath
-		? ` Full output file: ${run.outputPath}${location ? `; Diagnostics: ${location}` : ""}`
+		? ` 完整输出文件：${run.outputPath}${location ? `；诊断：${location}` : ""}`
 		: location
-			? ` Diagnostics: ${location}`
-			: " Full output is preserved in the run record.";
+			? ` 诊断：${location}`
+			: " 完整输出已保留在运行记录中。";
 	const omittedDigits = String(Buffer.byteLength(body, "utf8")).length;
-	const maxNoticeBytes = Buffer.byteLength(`\n\n[Output truncated. ${"9".repeat(omittedDigits)} bytes omitted.${noticeTarget}]`, "utf8");
+	const maxNoticeBytes = Buffer.byteLength(`\n\n[输出已截断。${"9".repeat(omittedDigits)} 字节已省略。${noticeTarget}]`, "utf8");
 	const truncation = truncateHead(body, {
 		maxBytes: Math.max(0, OUTPUT_MAX_BYTES - Buffer.byteLength(header, "utf8") - 2 - maxNoticeBytes),
 		maxLines: OUTPUT_MAX_LINES - 12,
 	});
 	const notice = truncation.truncated
-		? `\n\n[Output truncated. ${truncation.totalBytes - truncation.outputBytes} bytes omitted.${noticeTarget}]`
+		? `\n\n[输出已截断。${truncation.totalBytes - truncation.outputBytes} 字节已省略。${noticeTarget}]`
 		: "";
 	return `${header}\n\n${truncation.content}${notice}`;
 }

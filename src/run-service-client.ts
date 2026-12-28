@@ -58,7 +58,7 @@ function errorMessage(error: unknown): string {
 function serviceError(status: number, payload: unknown): RunServiceClientError {
 	if (isRecord(payload) && isRecord(payload.error)) {
 		const error = payload.error;
-		const message = typeof error.message === "string" ? error.message : `Run service returned HTTP ${status}`;
+		const message = typeof error.message === "string" ? error.message : `run service 返回 HTTP ${status}`;
 		const serverCode = typeof error.code === "string" ? error.code : undefined;
 		const details = error.details !== undefined ? error.details : error.errors;
 		return new RunServiceClientError("service_error", message, {
@@ -67,7 +67,7 @@ function serviceError(status: number, payload: unknown): RunServiceClientError {
 			...(details !== undefined ? { details } : {}),
 		});
 	}
-	return new RunServiceClientError("service_error", `Run service returned HTTP ${status}`, { status });
+	return new RunServiceClientError("service_error", `run service 返回 HTTP ${status}`, { status });
 }
 
 function requestPath(args: RunServiceInput): { pathname: string; query?: URLSearchParams } {
@@ -98,13 +98,13 @@ export class RunServiceClient {
 	constructor(options: RunServiceClientOptions) {
 		const parsed = new URL(options.endpoint);
 		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-			throw new Error("Run service endpoint must use http or https");
+			throw new Error("run service 端点必须使用 http 或 https");
 		}
 		this.endpoint = options.endpoint.replace(/\/+$/, "");
 		this.token = options.token;
 		this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 		if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
-			throw new Error("Run service request timeout must be a positive number");
+			throw new Error("run service 请求超时必须为正数");
 		}
 	}
 
@@ -114,7 +114,7 @@ export class RunServiceClient {
 		try {
 			url = new URL(this.endpoint);
 		} catch (error) {
-			return Promise.reject(new RunServiceClientError("main_unavailable", `Invalid run service endpoint: ${errorMessage(error)}`));
+			return Promise.reject(new RunServiceClientError("main_unavailable", `无效的 run service 端点：${errorMessage(error)}`));
 		}
 		const target = requestPath(args);
 		url.pathname = `${url.pathname.replace(/\/+$/, "")}${target.pathname}`;
@@ -143,7 +143,7 @@ export class RunServiceClient {
 				})));
 			};
 			const failAborted = () => {
-				finish(() => reject(new RunServiceClientError("aborted", "Run service request was cancelled")));
+				finish(() => reject(new RunServiceClientError("aborted", "run service 请求已被取消")));
 			};
 
 			const request = transport(url, {
@@ -160,7 +160,7 @@ export class RunServiceClient {
 					chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
 				});
 				response.on("error", (error) => {
-					failUnavailable(`Failed to read run service response: ${errorMessage(error)}`);
+					failUnavailable(`读取 run service 响应失败：${errorMessage(error)}`);
 				});
 				response.on("end", () => {
 					const status = response.statusCode ?? 0;
@@ -168,7 +168,7 @@ export class RunServiceClient {
 					try {
 						payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 					} catch {
-						failUnavailable(`Run service returned HTTP ${status} with a non-JSON response`, status);
+						failUnavailable(`run service 返回 HTTP ${status}，响应不是 JSON`, status);
 						return;
 					}
 					if (status < 200 || status >= 300) {
@@ -176,7 +176,7 @@ export class RunServiceClient {
 						return;
 					}
 					if (!isRecord(payload)) {
-						failUnavailable("Run service returned an invalid JSON response", status);
+						failUnavailable("run service 返回了无效的 JSON 响应", status);
 						return;
 					}
 					finish(() => resolve(payload as unknown as RunServiceResult));
@@ -185,7 +185,7 @@ export class RunServiceClient {
 
 			request.on("error", (error) => {
 				if (timedOut) return;
-				failUnavailable(`Run service is unavailable: ${errorMessage(error)}`);
+				failUnavailable(`run service 不可用：${errorMessage(error)}`);
 			});
 
 			if (signal) {
@@ -202,7 +202,7 @@ export class RunServiceClient {
 
 			timer = setTimeout(() => {
 				timedOut = true;
-				failUnavailable(`Run service request timed out after ${this.timeoutMs}ms`);
+				failUnavailable(`run service 请求在 ${this.timeoutMs}ms 后超时`);
 				request.destroy();
 			}, this.timeoutMs);
 			timer.unref();

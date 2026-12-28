@@ -15,7 +15,7 @@ interface QueueTask {
 	updateTimer?: NodeJS.Timeout | undefined;
 }
 
-function abortError(message = "The agent run was cancelled"): RunError {
+function abortError(message = "agent 运行已被取消"): RunError {
 	return { kind: "aborted", message };
 }
 
@@ -63,8 +63,8 @@ export class ExecutionManager {
 		if (this.shuttingDown || this.activeAgents.has(record.id)) {
 			run.status = "failed";
 			run.error = this.shuttingDown
-				? abortError("The extension is shutting down")
-				: { kind: "resume_busy", message: `Agent ${record.id} already has an active run` };
+				? abortError("扩展正在关闭")
+				: { kind: "resume_busy", message: `agent ${record.id} 已有活动运行` };
 			run.finishedAt = new Date().toISOString();
 			return Promise.resolve(run);
 		}
@@ -80,7 +80,7 @@ export class ExecutionManager {
 			run.status = "failed";
 			run.error = {
 				kind: "unknown_failure",
-				message: `Failed to persist the queued run: ${error instanceof Error ? error.message : String(error)}`,
+				message: `持久化排队中的运行失败：${error instanceof Error ? error.message : String(error)}`,
 			};
 			run.finishedAt = new Date().toISOString();
 			return Promise.resolve(run);
@@ -180,7 +180,7 @@ export class ExecutionManager {
 			run.status = "failed";
 			run.error = {
 				kind: "unknown_failure",
-				message: `Failed to persist the finished run: ${error instanceof Error ? error.message : String(error)}`,
+				message: `持久化已结束的运行失败：${error instanceof Error ? error.message : String(error)}`,
 			};
 		} finally {
 			if (task.abortListener && task.parentSignal) {

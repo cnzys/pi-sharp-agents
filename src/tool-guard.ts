@@ -10,9 +10,9 @@ const AGENT_TOOL_NAME = "Agent";
 const SCHEMA_VALIDATION_PREFIX = 'Validation failed for tool "Agent":';
 
 const CREATE_SHAPE =
-	'{"subagent_arr":[{"mode":"create","label":"<task title>","agent_type":"<exact enabled agent_type>","model":"<exact provider/modelId from the current catalog>","thinking":"<thinking from that same catalog record>","prompt":"<task instructions>"}]}';
+	'{"subagent_arr":[{"mode":"create","label":"<任务标题>","agent_type":"<当前启用的确切 agent_type>","model":"<当前目录中的确切 provider/modelId>","thinking":"<来自同一条目录记录的 thinking>","prompt":"<任务指令>"}]}';
 const RESUME_SHAPE =
-	'{"subagent_arr":[{"mode":"resume","label":"<new task title>","resume":"<real agent_id from an earlier run>","prompt":"<new instructions>"}]}';
+	'{"subagent_arr":[{"mode":"resume","label":"<新任务标题>","resume":"<此前运行返回的真实 agent_id>","prompt":"<新指令>"}]}';
 
 export type AgentSchemaFailureMode = "create" | "resume" | "mixed" | "unknown";
 
@@ -116,31 +116,31 @@ function parseMode(rawArgs: unknown): AgentSchemaFailureMode {
 
 function buildCorrectionMessage(correction: PendingCorrection): string {
 	const lines = [
-		`Agent schema validation failed ${correction.repeats} times in a row for the same arguments. Validation failed before execution, so nothing ran and no task was started.`,
+		`Agent 参数 schema 校验已连续 ${correction.repeats} 次以相同参数失败。校验在执行前失败，因此没有执行任何操作，也没有启动任务。`,
 	];
 	if (correction.mode === "create" || correction.mode === "resume") {
-		lines.push(`Current mode: ${correction.mode}.`);
+		lines.push(`当前模式：${correction.mode}。`);
 	} else if (correction.mode === "mixed") {
-		lines.push("Current modes: mixed create and resume items.");
+		lines.push("当前模式：create 与 resume 条目混合。");
 	} else {
-		lines.push("Current mode: unknown (could not be reliably parsed).");
+		lines.push("当前模式：unknown（无法可靠解析）。");
 	}
 	if (correction.missingFields.length > 0) {
-		lines.push(`Missing required fields: ${correction.missingFields.join(", ")}.`);
+		lines.push(`缺少的必填字段：${correction.missingFields.join(", ")}。`);
 	} else {
-		lines.push("Could not reliably parse the missing fields from the validation errors.");
+		lines.push("无法从校验错误中可靠解析缺少的字段。");
 	}
 	lines.push(
-		'Fix the arguments according to the validation errors and "Received arguments" above, then send one corrected Agent call. Do not resend the identical arguments unchanged; never invent agent_type, model, thinking, or agent_id.',
+		'请根据上方的校验错误和 "Received arguments" 修正参数，然后发送一次修正后的 Agent 调用。不要原样重发相同参数；绝不虚构 agent_type、model、thinking 或 agent_id。',
 	);
 	if (correction.mode === "create") {
-		lines.push(`Minimal create shape (all 6 fields required; omit resume): ${CREATE_SHAPE}`);
+		lines.push(`最简 create 形状（6 个字段全部必填；省略 resume）：${CREATE_SHAPE}`);
 	} else if (correction.mode === "resume") {
-		lines.push(`Minimal resume shape (all 4 fields required): ${RESUME_SHAPE}`);
+		lines.push(`最简 resume 形状（4 个字段全部必填）：${RESUME_SHAPE}`);
 	} else {
 		lines.push(
-			`Minimal create shape (all 6 fields required; omit resume): ${CREATE_SHAPE}`,
-			`Minimal resume shape (all 4 fields required): ${RESUME_SHAPE}`,
+			`最简 create 形状（6 个字段全部必填；省略 resume）：${CREATE_SHAPE}`,
+			`最简 resume 形状（4 个字段全部必填）：${RESUME_SHAPE}`,
 		);
 	}
 	return lines.join("\n");

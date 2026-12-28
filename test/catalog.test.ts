@@ -94,7 +94,7 @@ test("catalog is one entry per exact configured model + thinking combination", (
 	const resolved = resolveModel(makeContext([model]), "p/org/text-only", "high", modelPoolEntries);
 	assert.ok(resolved.entry?.source === "configured");
 	assert.deepEqual(resolved.entry.info.level, "M2");
-	assert.match(resolveModel(makeContext([model]), "p/org/text-only", "medium", modelPoolEntries).error ?? "", /Exact model \+ thinking/);
+	assert.match(resolveModel(makeContext([model]), "p/org/text-only", "medium", modelPoolEntries).error ?? "", /该 model \+ thinking 精确组合/);
 });
 
 test("scope restricts base models only and runtime thinking remains authoritative", () => {
@@ -108,7 +108,7 @@ test("scope restricts base models only and runtime thinking remains authoritativ
 	assert.deepEqual(buildModelCatalog(ctx, modelPoolEntries).map((entry) => entry.key), ["p/second"]);
 	assert.ok(buildModelCatalog(ctx, modelPoolEntries)[0]?.thinkingLevels.includes("low"));
 	assert.equal(resolveRuntimeModel(ctx, "p/second").entry?.id, "second");
-	assert.match(resolveModel(ctx, "p/first", "low", modelPoolEntries).error ?? "", /not an available/);
+	assert.match(resolveModel(ctx, "p/first", "low", modelPoolEntries).error ?? "", /不是可用的已配置组合/);
 });
 
 test("supported thinking levels follow Pi reasoning and thinkingLevelMap semantics", () => {
@@ -226,7 +226,7 @@ test("routing sections separate static text, enabled agents and live model candi
 	assert.match(modelSection, /model=kimi-coding\/k3.1-pro \| thinking=high \| source=configured \| level=M2/);
 	assert.match(modelSection, /tags=图片识别/);
 	assert.doesNotMatch(modelSection, /max_supported_task_difficulty=|billing=|size=|strengths=|excluded=|note=/);
-	assert.match(buildAgentDirectorySection({ ...config, scopedAgents: [] }, registry), /no agent_type is currently enabled/);
+	assert.match(buildAgentDirectorySection({ ...config, scopedAgents: [] }, registry), /当前没有启用的 agent_type/);
 });
 
 test("live model and runtime directories preserve scope separation", (t) => {
@@ -266,7 +266,7 @@ test("empty model_pool exposes only the main Agent's exact supported combination
 	assert.equal("level" in entry.info, false);
 	assert.equal("tags" in entry.info, false);
 	assert.equal(resolveModel(ctx, "p/org/main", "high", {}).entry?.source, "main-agent-fallback");
-	assert.match(resolveModel(ctx, "p/org/main", "medium", {}).error ?? "", /eligible main Agent fallback/);
+	assert.match(resolveModel(ctx, "p/org/main", "medium", {}).error ?? "", /合格的主 Agent 回退/);
 	assert.match(resolveModel(ctx, "p/other", "high", {}).error ?? "", /p\/other \+ high/);
 
 	const line = formatCatalogLine(entry);
@@ -424,8 +424,8 @@ test("configuration error suppresses candidates while runtime directory remains 
 		{ model: main, thinkingLevel: "high" },
 	);
 	const section = buildModelDirectorySection(configAt(os.tmpdir()), ctx, {}, "model_pool contains an invalid field");
-	assert.match(section, /Agent tool is unavailable because configuration failed: model_pool contains an invalid field/);
-	assert.match(section, /No delegation candidates, including the main Agent fallback, are available/);
+	assert.match(section, /配置加载失败，Agent 工具不可用：model_pool contains an invalid field/);
+	assert.match(section, /没有任何委派候选可用，包括主 Agent 回退/);
 	assert.doesNotMatch(section, /source=main-agent-fallback|source=configured/);
 	const runtimeDirectory = buildRuntimeModelDirectorySection(ctx);
 	assert.match(runtimeDirectory, /## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）/);

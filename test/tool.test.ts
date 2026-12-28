@@ -109,7 +109,7 @@ test("Agent tool rejects create and resume delegation from a subagent process", 
 		);
 		assert.equal(created.isError, true);
 		assert.equal(created.details.results[0]?.error?.kind, "nested_delegation");
-		assert.match(created.details.results[0]?.error?.message ?? "", /cannot delegate/);
+		assert.match(created.details.results[0]?.error?.message ?? "", /不能继续委派/);
 
 		const resumed = await tool.execute(
 			"nested-resume-call",
@@ -135,9 +135,9 @@ test("Agent schema leaves the trimmed resume label length bound to runtime valid
 	assert.ok(label);
 	assert.equal(label.minLength, 1);
 	assert.equal(label.maxLength, undefined);
-	assert.match(label.description ?? "", /New title for this run/);
-	assert.match(label.description ?? "", /1-80 chars after trim/);
-	assert.match(label.description ?? "", /unique in this batch/);
+	assert.match(label.description ?? "", /本次运行的新标题/);
+	assert.match(label.description ?? "", /trim 后 1-80 字符/);
+	assert.match(label.description ?? "", /本批次内唯一/);
 });
 
 test("new-task label schema retains its existing raw 80-character bound", () => {
@@ -227,7 +227,7 @@ test("Agent tool returns configuration_error instead of throwing before session 
 	);
 	assert.equal(created.isError, true);
 	assert.ok(created.details.results.every((run) => run.error?.kind === "configuration_error"));
-	assert.match(created.details.results[0]?.error?.message ?? "", /session state is not initialized yet/);
+	assert.match(created.details.results[0]?.error?.message ?? "", /会话状态尚未初始化/);
 
 	const resumed = await tool.execute(
 		"uninitialized-resume",
@@ -600,7 +600,7 @@ test("Agent tool rejects an unconfigured main combination when an executable con
 		const result = await tool.execute("unconfigured", params, undefined, undefined, ctx);
 		assert.equal(result.isError, true);
 		assert.equal(result.details.results[0]?.error?.kind, "model_unavailable", JSON.stringify(result.details.results[0]?.error));
-		assert.match(result.details.results[0]?.error?.message ?? "", /not an available configured combination/);
+		assert.match(result.details.results[0]?.error?.message ?? "", /不是可用的已配置组合/);
 		const unconfiguredThinking = await tool.execute("unconfigured-thinking", {
 			subagent_arr: [{ mode: "create", label: "Inspect high thinking", agent_type: "coder", prompt: "test", model: "p/runtime-model", thinking: "high" }],
 		}, undefined, undefined, ctx);
@@ -618,8 +618,8 @@ test("Agent tool rejects an unconfigured main combination when an executable con
 			],
 		}, undefined, undefined, ctx);
 		assert.equal(duplicateTaskTitle.details.results[0]?.error?.kind, "invalid_request");
-		assert.match(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /Duplicate task label: Inspect runtime model/);
-		assert.match(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /distinct title/);
+		assert.match(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /重复的任务 label：Inspect runtime model/);
+		assert.match(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /唯一的标题/);
 		assert.doesNotMatch(duplicateTaskTitle.details.results[0]?.error?.message ?? "", /configuration label|same combination|split them|suffix/i);
 	} finally {
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
@@ -711,7 +711,7 @@ test("Agent tool requires a non-empty task title for every new task", async () =
 			subagent_arr: [{ mode: "create", label: "   ", agent_type: "coder", prompt: "test", model: "p/runtime-model", thinking: "low" }],
 		}, {} as ExtensionToolContext);
 		assert.equal(result.details.results[0]?.error?.kind, "invalid_request");
-		assert.match(result.details.results[0]?.error?.message ?? "", /Task label is required/);
+		assert.match(result.details.results[0]?.error?.message ?? "", /必须提供 label/);
 		assert.equal(managerCalls, 0);
 	} finally {
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
@@ -974,8 +974,8 @@ test("invalid resume labels are rejected before execution or persistence side ef
 				{} as ExtensionToolContext,
 			);
 			assert.equal(result.details.results[0]?.error?.kind, "invalid_request");
-			assert.equal(result.details.results[0]?.label, "(missing task label)");
-			assert.match(result.details.results[0]?.error?.message ?? "", /Resume label|resume label/);
+			assert.equal(result.details.results[0]?.label, "（缺少任务标题）");
+			assert.match(result.details.results[0]?.error?.message ?? "", /resume 必须提供 label|无效的 resume label/);
 			assert.equal(managerCalls, 0);
 			assert.equal(record.runCount, 1);
 			assert.deepEqual(record.runs, [historical]);
@@ -995,8 +995,8 @@ test("invalid resume labels are rejected before execution or persistence side ef
 			{} as ExtensionToolContext,
 		);
 		assert.equal(tooLong.details.results[0]?.error?.kind, "invalid_request");
-		assert.equal(tooLong.details.results[0]?.label, "(missing task label)");
-		assert.match(tooLong.details.results[0]?.error?.message ?? "", /Invalid resume label/);
+		assert.equal(tooLong.details.results[0]?.label, "（缺少任务标题）");
+		assert.match(tooLong.details.results[0]?.error?.message ?? "", /无效的 resume label/);
 		assert.equal(managerCalls, 0);
 		assert.equal(record.runCount, 1);
 		assert.deepEqual(record.runs, [historical]);
@@ -1050,10 +1050,10 @@ test("unknown resume agents report the validated current-run label", async (t) =
 			assert.equal(result.details.results[0]?.kind, "resume");
 			assert.equal(result.details.results[0]?.error?.kind, "unknown_resume");
 			assert.equal(result.details.results[0]?.label, "Investigate missing agent");
-			assert.match(result.details.results[0]?.error?.message ?? "", /real agent_id/);
+			assert.match(result.details.results[0]?.error?.message ?? "", /真实 agent_id/);
 			assert.match(result.details.results[0]?.error?.message ?? "", /mode=create/);
 			assert.match(result.details.results[0]?.error?.message ?? "", /\{ mode: create, label, agent_type, model, thinking, prompt \}/);
-			assert.match(result.details.results[0]?.error?.message ?? "", /never invent an ID/);
+			assert.match(result.details.results[0]?.error?.message ?? "", /绝不虚构 ID/);
 			assert.match(textOf(result), /^### Investigate missing agent · failed$/m);
 		}
 		assert.equal(managerCalls, 0);
@@ -1092,16 +1092,16 @@ test("Agent schema accepts mixed create and resume items but rejects cross-branc
 	]) {
 		assert.throws(() => validate({ subagent_arr: [invalid] }), /additional|unexpected|unknown field|property|union|schema/i);
 	}
-	assert.match(tool.description, /subagent_arr: required array of 1-8 items/);
-	assert.match(tool.description, /create — all 6 fields required/);
-	assert.match(tool.description, /resume — all 4 fields required/);
-	assert.match(tool.description, /never mix fields across modes/);
-	assert.match(tool.description, /never invent an agent_id/);
-	assert.match(tool.promptSnippet ?? "", /only subagent_arr/);
+	assert.match(tool.description, /subagent_arr：必填数组，1-8 个条目/);
+	assert.match(tool.description, /create —— 6 个字段全部必填/);
+	assert.match(tool.description, /resume —— 4 个字段全部必填/);
+	assert.match(tool.description, /绝不跨模式混用字段/);
+	assert.match(tool.description, /绝不虚构 agent_id/);
+	assert.match(tool.promptSnippet ?? "", /只接受 subagent_arr/);
 	assert.match(tool.promptSnippet ?? "", /create=\{mode:create,label,agent_type,model,thinking,prompt\}/);
 	assert.match(tool.promptSnippet ?? "", /resume=\{mode:resume,label,resume,prompt\}/);
-	const createExampleText = tool.description.match(/^Minimal create: (\{.*\})$/m)?.[1];
-	const resumeExampleText = tool.description.match(/^Minimal resume: (\{.*\})$/m)?.[1];
+	const createExampleText = tool.description.match(/^最简 create：(\{.*\})$/m)?.[1];
+	const resumeExampleText = tool.description.match(/^最简 resume：(\{.*\})$/m)?.[1];
 	assert.ok(createExampleText);
 	assert.ok(resumeExampleText);
 	const createExample = JSON.parse(createExampleText) as { subagent_arr: Array<Record<string, unknown>> };
@@ -1350,8 +1350,8 @@ test("whitespace-only task fields are preserved and remain schema or invalid_req
 	assert.equal((resumed.prepared.subagent_arr[0] as unknown as Record<string, unknown>).resume, " \t ");
 	assert.deepEqual(whitespaceResume, snapshot);
 	assert.equal(resumed.result.details.results[0]?.error?.kind, "invalid_request");
-	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /resume is required/);
-	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /real agent_id/);
+	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /必须提供 resume/);
+	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /真实 agent_id/);
 	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /mode=create|\{ mode: create, label, agent_type, model, thinking, prompt \}/);
 	assert.equal(counter.managerCalls, 0);
 });
@@ -1614,7 +1614,7 @@ test("batched resumes reject a duplicate agent without blocking or cloning other
 		assert.deepEqual(result.details.results.map((run) => run.label), ["Resume first", "Resume second", "Duplicate first"]);
 		assert.deepEqual(result.details.results.map((run) => run.status), ["completed", "completed", "failed"]);
 		assert.equal(result.details.results[2]?.error?.kind, "resume_busy");
-		assert.match(result.details.results[2]?.error?.message ?? "", /Duplicate resume/);
+		assert.match(result.details.results[2]?.error?.message ?? "", /重复 resume/);
 	} finally {
 		if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
 		else process.env[SUBAGENT_ENV] = previousMarker;
@@ -1661,20 +1661,20 @@ test("unknown_agent Available lists only enabled agents or none while disabled t
 
 	const scopedError = await callCreate("missing-type");
 	assert.equal(scopedError?.kind, "unknown_agent");
-	assert.match(scopedError?.message ?? "", /Available: coder$/);
-	assert.doesNotMatch(scopedError?.message ?? "", /Available:[^\n]*explore/);
+	assert.match(scopedError?.message ?? "", /可用：coder$/);
+	assert.doesNotMatch(scopedError?.message ?? "", /可用：[^\n]*explore/);
 	assert.equal((await callCreate("explore"))?.kind, "agent_disabled");
 
 	scopedAgents = [];
 	const emptyError = await callCreate("missing-type");
 	assert.equal(emptyError?.kind, "unknown_agent");
-	assert.match(emptyError?.message ?? "", /Available: none$/);
+	assert.match(emptyError?.message ?? "", /可用：none$/);
 	assert.equal((await callCreate("coder"))?.kind, "agent_disabled");
 
 	scopedAgents = undefined;
 	const allError = await callCreate("missing-type");
 	assert.equal(allError?.kind, "unknown_agent");
-	assert.match(allError?.message ?? "", /Available: coder, explore$/);
+	assert.match(allError?.message ?? "", /可用：coder, explore$/);
 	assert.equal(managerCalls, 0);
 });
 
@@ -1725,7 +1725,7 @@ test("create returns unsupported_thinking only when the model is available and i
 		if (messagePattern) assert.match(error?.message ?? "", messagePattern);
 	};
 
-	await check("p/alpha", "xhigh", "unsupported_thinking", /p\/alpha does not support thinking=xhigh; Pi supports: off, minimal, low, medium, high/);
+	await check("p/alpha", "xhigh", "unsupported_thinking", /p\/alpha 不支持 thinking=xhigh；Pi 支持：off, minimal, low, medium, high/);
 	await check("p/missing", "xhigh", "model_unavailable");
 	scopedModels = [{ model: beta }];
 	await check("p/alpha", "xhigh", "model_unavailable");
@@ -1758,7 +1758,7 @@ test("configured maxTasksPerCall below 8 still rejects oversized batches after s
 	assert.equal(result.details.results.length, 3);
 	for (const run of result.details.results) {
 		assert.equal(run.error?.kind, "invalid_request");
-		assert.match(run.error?.message ?? "", /Task count must be between 1 and 2/);
+		assert.match(run.error?.message ?? "", /任务数必须在 1 到 2 之间/);
 	}
 	const outcome = await runRealToolCall(tool, arguments_, {} as ExtensionToolContext);
 	assert.equal(outcome.durationMs !== undefined, true);
@@ -1772,28 +1772,28 @@ test("Agent description stays a compact API reference within budget", async (t) 
 	assert.ok(desc.length <= 1600, `description length ${desc.length} exceeds 1600`);
 	assert.ok(tool.promptSnippet);
 	assert.equal(tool.promptSnippet!.includes("\n"), false);
-	assert.match(tool.promptSnippet!, /only subagent_arr/);
+	assert.match(tool.promptSnippet!, /只接受 subagent_arr/);
 	assert.match(tool.promptSnippet!, /create=\{mode:create,label,agent_type,model,thinking,prompt\}/);
 	assert.match(tool.promptSnippet!, /resume=\{mode:resume,label,resume,prompt\}/);
 
-	assert.match(desc, /One call is one batch/);
-	assert.match(desc, /one list/);
-	assert.match(desc, /subagent_arr: required array of 1-8 items/);
-	assert.match(desc, /create — all 6 fields required/);
-	assert.match(desc, /resume — all 4 fields required/);
+	assert.match(desc, /一次调用是一个批次/);
+	assert.match(desc, /一个列表/);
+	assert.match(desc, /subagent_arr：必填数组，1-8 个条目/);
+	assert.match(desc, /create —— 6 个字段全部必填/);
+	assert.match(desc, /resume —— 4 个字段全部必填/);
 	const fieldNames = (section: string) => [...section.matchAll(/^\s+([a-z_]+):/gm)].map((match) => match[1]);
-	const createSection = desc.slice(desc.indexOf("create —"), desc.indexOf("resume —"));
-	const resumeSection = desc.slice(desc.indexOf("resume —"), desc.indexOf("Rules:"));
+	const createSection = desc.slice(desc.indexOf("create ——"), desc.indexOf("resume ——"));
+	const resumeSection = desc.slice(desc.indexOf("resume ——"), desc.indexOf("规则："));
 	assert.deepEqual(fieldNames(createSection), ["mode", "label", "agent_type", "model", "thinking", "prompt"]);
 	assert.deepEqual(fieldNames(resumeSection), ["mode", "label", "resume", "prompt"]);
-	assert.match(desc, /never mix fields across modes/);
-	assert.match(desc, /resume inherits agent_type, model, and thinking/);
-	assert.match(desc, /never invent an agent_id/);
-	assert.match(desc, /"Validation failed" means no task ran/);
+	assert.match(desc, /绝不跨模式混用字段/);
+	assert.match(desc, /resume 沿用 agent_type、model 与 thinking/);
+	assert.match(desc, /绝不虚构 agent_id/);
+	assert.match(desc, /"Validation failed" 表示没有任务运行/);
 	assert.match(desc, /Received arguments/);
-	assert.match(desc, /never resend unchanged/);
-	assert.match(desc, /item-level preflight failure fails only that item; other valid items still run/);
-	assert.match(desc, /Unlike item-level failures, a batch larger than the configured max_tasks_per_call is rejected as a whole/);
+	assert.match(desc, /绝不原样重发/);
+	assert.match(desc, /条目级预检失败只影响该条目；其他有效条目仍会运行/);
+	assert.match(desc, /超过配置的 max_tasks_per_call 的批次会被整体拒绝/);
 	assert.doesNotMatch(desc, /prepareArguments|whitelist|FailureKind|running_mode|sharp_agents_runtime_models|Reviewer|\bReview\b/);
 
 	const shapeError = await prepareValidateAndExecute(tool, {
@@ -1802,8 +1802,8 @@ test("Agent description stays a compact API reference within budget", async (t) 
 	assert.equal(shapeError.result.details.results[0]?.error?.kind, "invalid_request");
 	assert.match(shapeError.result.details.results[0]?.error?.message ?? "", /\{ mode: create, label, agent_type, model, thinking, prompt \}/);
 
-	const createExampleText = desc.match(/^Minimal create: (\{.*\})$/m)?.[1];
-	const resumeExampleText = desc.match(/^Minimal resume: (\{.*\})$/m)?.[1];
+	const createExampleText = desc.match(/^最简 create：(\{.*\})$/m)?.[1];
+	const resumeExampleText = desc.match(/^最简 resume：(\{.*\})$/m)?.[1];
 	assert.ok(createExampleText && resumeExampleText);
 	const createExample = JSON.parse(createExampleText) as AgentToolInput;
 	const resumeExample = JSON.parse(resumeExampleText) as AgentToolInput;
@@ -1844,26 +1844,26 @@ test("Agent description stays a compact API reference within budget", async (t) 
 	assert.match(createProps.mode?.description ?? "", /"create"/);
 	assert.match(resumeProps.mode?.description ?? "", /"resume"/);
 	assert.match(createProps.label?.description ?? "", /1-80/);
-	assert.match(createProps.label?.description ?? "", /single-line/);
-	assert.match(createProps.label?.description ?? "", /unique in this batch/);
+	assert.match(createProps.label?.description ?? "", /单行/);
+	assert.match(createProps.label?.description ?? "", /本批次内唯一/);
 	assert.match(resumeProps.label?.description ?? "", /1-80/);
-	assert.match(resumeProps.label?.description ?? "", /unique in this batch/);
+	assert.match(resumeProps.label?.description ?? "", /本批次内唯一/);
 	assert.match(createProps.agent_type?.description ?? "", /## 当前启用的 Agent/);
 	assert.match(createProps.model?.description ?? "", /provider\/modelId/);
-	assert.match(createProps.model?.description ?? "", /one ## 当前可用模型（委派候选） record/);
-	assert.match(createProps.thinking?.description ?? "", /same record/);
+	assert.match(createProps.model?.description ?? "", /## 当前可用模型（委派候选）中某条记录/);
+	assert.match(createProps.thinking?.description ?? "", /同一条记录/);
 	assert.match(createProps.thinking?.description ?? "", /thinking=/);
-	assert.match(createProps.prompt?.description ?? "", /Self-contained/);
-	assert.match(resumeProps.resume?.description ?? "", /Real existing agent_id/);
-	assert.match(resumeProps.resume?.description ?? "", /never invent an ID/);
-	assert.match(resumeProps.prompt?.description ?? "", /inherited/);
+	assert.match(createProps.prompt?.description ?? "", /自包含/);
+	assert.match(resumeProps.resume?.description ?? "", /真实已存在 agent_id/);
+	assert.match(resumeProps.resume?.description ?? "", /绝不虚构 ID/);
+	assert.match(resumeProps.prompt?.description ?? "", /自动沿用/);
 
 	const arrayDescription = (AgentParams.properties.subagent_arr as unknown as { description?: string }).description ?? "";
 	assert.match(arrayDescription, /1-8/);
-	assert.match(arrayDescription, /ordered/);
-	assert.match(arrayDescription, /may be mixed/);
-	assert.match(arrayDescription, /concurrency pool/);
-	assert.match(arrayDescription, /one call is one batch/);
+	assert.match(arrayDescription, /有序/);
+	assert.match(arrayDescription, /可混合/);
+	assert.match(arrayDescription, /并发池/);
+	assert.match(arrayDescription, /一次调用是一个批次/);
 	assert.doesNotMatch(arrayDescription, /clean|whitelist|before execute|schema failure/i);
 
 	assert.deepEqual(AgentParams.required, ["subagent_arr"]);
@@ -1940,21 +1940,21 @@ test("unknown_agent, agent_disabled, and resume_unavailable recovery hints reach
 	assert.deepEqual(executedBatchSizes, [1]);
 
 	const unknownRun = mixed.details.results[0]!;
-	assert.match(unknownRun.error?.message ?? "", /Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory/);
-	assert.match(unknownRun.error?.message ?? "", /Available: coder, reviewer$/);
+	assert.match(unknownRun.error?.message ?? "", /请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type/);
+	assert.match(unknownRun.error?.message ?? "", /可用：coder, reviewer$/);
 	const unknownBlock = textOf(mixed).split("\n\n---\n\n")[0]!;
 	assert.match(unknownBlock, /unknown_agent: /);
-	assert.match(unknownBlock, /Choose an exact enabled agent_type from the current ## 当前启用的 Agent directory/);
-	assert.match(unknownBlock, /Available: coder, reviewer\n*$/);
-	assert.doesNotMatch(unknownBlock, /Available:[^\n]*explore/);
+	assert.match(unknownBlock, /请从当前 ## 当前启用的 Agent 目录中选择一个确切已启用的 agent_type/);
+	assert.match(unknownBlock, /可用：coder, reviewer\n*$/);
+	assert.doesNotMatch(unknownBlock, /可用：[^\n]*explore/);
 
 	const disabledCreate = mixed.details.results[1]!;
 	for (const text of [disabledCreate.error?.message ?? "", textOf(mixed).split("\n\n---\n\n")[1]!]) {
-		assert.match(text, /agent_type explore is disabled/);
+		assert.match(text, /agent_type explore 在当前会话中已禁用/);
 		assert.match(text, /## 当前启用的 Agent/);
 		assert.match(text, /scoped_agents\.enabled/);
 		assert.match(text, /\/reload/);
-		assert.match(text, /cancels all active and queued tasks/);
+		assert.match(text, /会取消所有活动与排队任务/);
 		assert.doesNotMatch(text, /\/scoped-agents/);
 	}
 
@@ -1963,8 +1963,8 @@ test("unknown_agent, agent_disabled, and resume_unavailable recovery hints reach
 		subagent_arr: [{ mode: "resume", label: "Resume disabled type", resume: existing.id, prompt: "continue" }],
 	}, undefined, undefined, ctx);
 	assert.equal(disabledResume.details.results[0]?.error?.kind, "agent_disabled");
-	assert.match(textOf(disabledResume), /agent_type coder is disabled/);
-	assert.match(textOf(disabledResume), /\/reload cancels all active and queued tasks/);
+	assert.match(textOf(disabledResume), /agent_type coder 在当前会话中已禁用/);
+	assert.match(textOf(disabledResume), /\/reload 会取消所有活动与排队任务/);
 	assert.doesNotMatch(textOf(disabledResume), /\/scoped-agents/);
 
 	scopedAgents = undefined;
@@ -1974,9 +1974,9 @@ test("unknown_agent, agent_disabled, and resume_unavailable recovery hints reach
 	}, undefined, undefined, ctx);
 	assert.equal(unavailableResume.details.results[0]?.error?.kind, "resume_unavailable");
 	for (const text of [unavailableResume.details.results[0]?.error?.message ?? "", textOf(unavailableResume)]) {
-		assert.match(text, /The persisted child session is missing/);
-		assert.match(text, /full mode=create with a self-contained handoff/);
-		assert.match(text, /never invent a resume ID/);
+		assert.match(text, /持久化子会话缺失/);
+		assert.match(text, /携带自包含 handoff 完整发起 mode=create/);
+		assert.match(text, /绝不虚构 resume ID/);
 	}
 	assert.equal(managerCalls, 1);
 });
@@ -2047,15 +2047,15 @@ test("timeout runs return resume-first recovery guidance while provider errors d
 	assert.ok(timeoutRun?.agentId, "timeout run must carry a real agent_id");
 	assert.ok(timeoutBlock!.includes(`agent_id: ${timeoutRun!.agentId}`));
 	assert.match(timeoutBlock!, /timeout: Subagent timed out after 900 seconds/);
-	assert.match(timeoutBlock!, /recovery: /);
-	assert.match(timeoutBlock!, /prefer mode=resume/);
-	assert.match(timeoutBlock!, /real agent_id shown above/);
-	assert.match(timeoutBlock!, /does not bypass the timeout/);
-	assert.match(timeoutBlock!, /never retries automatically/);
+	assert.match(timeoutBlock!, /恢复：/);
+	assert.match(timeoutBlock!, /优先使用 mode=resume/);
+	assert.match(timeoutBlock!, /上面显示的真实 agent_id/);
+	assert.match(timeoutBlock!, /不会绕过超时/);
+	assert.match(timeoutBlock!, /绝不自动重试/);
 	assert.match(providerBlock!, /provider_error: provider failed/);
-	assert.doesNotMatch(providerBlock!, /recovery:/);
+	assert.doesNotMatch(providerBlock!, /恢复：/);
 	assert.doesNotMatch(providerBlock!, /mode=resume/);
-	assert.doesNotMatch(providerBlock!, /complete handoff/);
+	assert.doesNotMatch(providerBlock!, /完整 handoff/);
 });
 
 test("create and resume model preflight errors emit branch-specific recovery hints in result content", async (t) => {
@@ -2109,15 +2109,15 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	}, undefined, undefined, ctx);
 	assert.equal(createUnavailable.details.results[0]?.error?.kind, "model_unavailable");
 	for (const text of [createUnavailable.details.results[0]?.error?.message ?? "", textOf(createUnavailable)]) {
-		assert.match(text, /not an available configured combination/);
-		assert.match(text, /Copy model and thinking from the same single record of the current ## 当前可用模型（委派候选） catalog: model must equal that record's model= value and thinking must equal that record's thinking= value exactly/);
+		assert.match(text, /不是可用的已配置组合/);
+		assert.match(text, /从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制 model 与 thinking：model 必须等于该记录的 model= 值，thinking 必须等于该记录的 thinking= 值/);
 	}
 
 	const createThinking = await tool.execute("create-thinking-unsupported", {
 		subagent_arr: [{ mode: "create", label: "Create unsupported thinking", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "xhigh" }],
 	}, undefined, undefined, ctx);
 	assert.equal(createThinking.details.results[0]?.error?.kind, "unsupported_thinking");
-	assert.match(textOf(createThinking), /p\/runtime-model does not support thinking=xhigh; Pi supports:/);
+	assert.match(textOf(createThinking), /p\/runtime-model 不支持 thinking=xhigh；Pi 支持：/);
 	assert.match(textOf(createThinking), /## 当前可用模型（委派候选）/);
 
 	scopedModels = [{ model: otherModel }];
@@ -2126,12 +2126,12 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 	}, undefined, undefined, ctx);
 	const resumeUnavailableError = resumeUnavailable.details.results[0]?.error;
 	assert.equal(resumeUnavailableError?.kind, "model_unavailable");
-	assert.match(resumeUnavailableError?.message ?? "", /outside scoped models: p\/runtime-model/);
-	assert.doesNotMatch(resumeUnavailableError?.message ?? "", /Copy model and thinking from the same single record/);
+	assert.match(resumeUnavailableError?.message ?? "", /不在 scoped models 范围内：p\/runtime-model/);
+	assert.doesNotMatch(resumeUnavailableError?.message ?? "", /从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制/);
 	for (const text of [resumeUnavailableError?.message ?? "", textOf(resumeUnavailable)]) {
-		assert.match(text, /Resume inherits the original model and thinking and cannot override them/);
-		assert.match(text, /runtime model availability or scoped models changes/);
-		assert.match(text, /full mode=create with a self-contained handoff/);
+		assert.match(text, /resume 沿用原 model 与 thinking，不能覆盖/);
+		assert.match(text, /运行时模型可用性或 scoped models 变化/);
+		assert.match(text, /携带自包含 handoff 和当前目录中的可用模型完整发起 mode=create/);
 	}
 
 	scopedModels = [];
@@ -2140,9 +2140,9 @@ test("create and resume model preflight errors emit branch-specific recovery hin
 		subagent_arr: [{ mode: "resume", label: "Resume unsupported thinking", resume: existing.id, prompt: "continue" }],
 	}, undefined, undefined, ctx);
 	assert.equal(resumeThinking.details.results[0]?.error?.kind, "unsupported_thinking");
-	assert.match(textOf(resumeThinking), /does not support thinking=low/);
-	assert.match(textOf(resumeThinking), /Resume inherits the original model and thinking and cannot override them/);
-	assert.doesNotMatch(textOf(resumeThinking), /Copy model and thinking from the same single record/);
+	assert.match(textOf(resumeThinking), /不支持 thinking=low/);
+	assert.match(textOf(resumeThinking), /resume 沿用原 model 与 thinking，不能覆盖/);
+	assert.doesNotMatch(textOf(resumeThinking), /从当前 ## 当前可用模型（委派候选）目录中的同一条记录复制/);
 	assert.equal(managerCalls, 0);
 });
 

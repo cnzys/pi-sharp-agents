@@ -779,7 +779,7 @@ test("timeout uses the failure kind timeout and cancelAll terminates every owned
 		assert.equal(children.length, 1);
 		assert.equal(run.status, "failed");
 		assert.equal(run.error?.kind, "timeout");
-		assert.equal(run.error?.message, "Subagent timed out after 0.01 seconds");
+		assert.equal(run.error?.message, "子代理在 0.01 秒后超时");
 		assert.equal(run.sessionFile, sessionFile);
 		assert.deepEqual(signals, ["SIGTERM"]);
 		assert.equal(executor.activeCount(), 0);

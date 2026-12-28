@@ -117,7 +117,7 @@ pi -e ./src/index.ts -e ./src/calibrate-extension.ts
 
 仅受信任项目可以启动服务，`cwd` 经 realpath 校验，必须留在项目根目录内。运行态位于 `.tmp/run-services/<sessionId>/<service>/<taskId>/`；`meta.json` 持久化完整 `command` 数组、POSIX `processGroupId` 和可选 `error`，环境变量仍只保存 `envKeys`。`quit`、`new`、`resume`、`fork`、`reload` 会自动 `stopAll`，工具不自动重启服务。`stopAll` 默认等待 3000 ms，外层 `session_shutdown` 总预算为 4000 ms，两者并行而非累加。Pi 崩溃或强杀不保证自动清理，需按使用说明核对 `meta.json` 与实际命令行后手工恢复。
 
-工具失败时，模型可见文本明确包含 `code` 和 `message`；`logs` 失败不会显示 `(no output)`，只有成功读取且日志为空时才显示。`reviewer` 和 `documentalist` 可用 `run_service` 运行与当前任务直接相关的开发/测试服务，但仍遵守只读评审和文档文件边界。
+工具失败时，模型可见文本明确包含 `code` 和 `message`；`logs` 失败不会显示 `（无输出）`，只有成功读取且日志为空时才显示。`reviewer` 和 `documentalist` 可用 `run_service` 运行与当前任务直接相关的开发/测试服务，但仍遵守只读评审和文档文件边界。
 
 完整参数、生命周期与 Windows/POSIX 恢复步骤见 [run_service 使用说明](.pi/README-run-services.md)；也可通过 `/skill:sharp-help` 查询随包参考 [run_service 服务运行参考](skills/sharp-help/references/run-services.md)。
 
@@ -423,8 +423,8 @@ tools: read, grep, find, ls
 
 - `mode` 缺失、空串、非字符串或取值不是 `"create"` / `"resume"`（包括只传 `running_mode`）时，schema 阶段直接返回 Pi 的 `Validation failed for tool "Agent": ...` 错误文本，不进入 `execute`，也不返回扩展的 `invalid_request` 结果数组。扩展不根据 `resume` 推断模式，不 trim `mode`，也不忽略大小写。
 - `mode` 合法后，`prepareArguments` 按白名单复制任务（create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，resume 只保留 `mode`、`label`、`resume`、`prompt`），剔除其余允许字段中的非字符串值与精确空串 `""`，丢弃跨模式字段与未知字段，不修改原对象。随后严格 schema 拒绝必填字段缺失（含因缺失或被剔除而缺失）、create `label` 原始长度大于 80、`thinking` 不在 `off,minimal,low,medium,high,xhigh,max` 枚举内（含 `thinking: "   "`）等情况。schema 失败返回带字段路径与 prepare 后参数的 `Validation failed for tool "Agent"` 错误文本，工具错误本身不附带完整 create 形状模板，整次调用不执行任何子任务；重复 schema 失败时的补充纠正由重发守卫在下一次模型请求前追加，不附在错误文本中。
-- 通过 schema 后进入 `execute` 预检，单任务预检失败按单项返回 `invalid_request`，同批其他合法任务照常执行：包括纯空白字符串字段（`label`、`agent_type`、`prompt`、`model`、`resume` 为 `" "` 等；`thinking` 纯空白过不了枚举 schema）、`label` 含 `\r`/`\n`/NUL、resume `label` trim 后长度大于 80、批次内 trim 后 `label` 重复（重复标签项失败）等。提示模板按分支区分：create 的必填字段纯空白与 create `label` 含换行/NUL 错误附带 `CREATE_SHAPE_HINT`（完整 create 形状 `{ mode: create, label, agent_type, model, thinking, prompt }`，提示省略 `resume`）；resume 的 `resume` 纯空白（`resume is required`）以及后续执行预检中的 `unknown_resume` 错误附带 `RESUME_OR_CREATE_HINT`，同样包含该完整 create 形状模板，提示改用真实 `agent_id` resume 或改用 `mode=create` 完整新建且不得虚构 ID。仅 resume 的 `prompt` 纯空白（`prompt is required`）、label 非法或重复 `label` 的错误不附上述形状提示；schema 阶段错误也不附这些扩展提示。这里的精确空串 `""` 仅指长度为零的字符串，不含空格。
-- 任务数上限属于批次级预检：当任务数超过配置 `max_tasks_per_call`（该值 `1..8`）但未超过工具 schema 的 `maxItems: 8` 时，schema 放行而预检拒绝整批——返回的结果数组中所有项都是 `invalid_request`（消息为 `Task count must be between 1 and N`），整批不执行任何子任务，不会只执行其中合法项（任务数超过 8 则更早由 schema 拒绝）。
+- 通过 schema 后进入 `execute` 预检，单任务预检失败按单项返回 `invalid_request`，同批其他合法任务照常执行：包括纯空白字符串字段（`label`、`agent_type`、`prompt`、`model`、`resume` 为 `" "` 等；`thinking` 纯空白过不了枚举 schema）、`label` 含 `\r`/`\n`/NUL、resume `label` trim 后长度大于 80、批次内 trim 后 `label` 重复（重复标签项失败）等。提示模板按分支区分：create 的必填字段纯空白与 create `label` 含换行/NUL 错误附带 `CREATE_SHAPE_HINT`（完整 create 形状 `{ mode: create, label, agent_type, model, thinking, prompt }`，提示省略 `resume`）；resume 的 `resume` 纯空白（`第 N 个任务必须提供 resume`）以及后续执行预检中的 `unknown_resume` 错误附带 `RESUME_OR_CREATE_HINT`，同样包含该完整 create 形状模板，提示改用真实 `agent_id` resume 或改用 `mode=create` 完整新建且不得虚构 ID。仅 resume 的 `prompt` 纯空白（`…必须提供 prompt`，前缀为任务 `label` 或 `第 N 个任务`）、label 非法或重复 `label` 的错误不附上述形状提示；schema 阶段错误也不附这些扩展提示。这里的精确空串 `""` 仅指长度为零的字符串，不含空格。
+- 任务数上限属于批次级预检：当任务数超过配置 `max_tasks_per_call`（该值 `1..8`）但未超过工具 schema 的 `maxItems: 8` 时，schema 放行而预检拒绝整批——返回的结果数组中所有项都是 `invalid_request`（消息为 `任务数必须在 1 到 N 之间`），整批不执行任何子任务，不会只执行其中合法项（任务数超过 8 则更早由 schema 拒绝）。
 
 为了减少同一 schema 错误被原样重发，扩展记录 `Agent` 的 schema 失败：首次失败只记录；同一失败签名第二次出现后，在下一次模型请求前追加一条一次性纠正消息，提示对照 `Received arguments` 修正缺失或非法字段并给出正确形状。该消息只提示，不会自动重试、补全参数或代替主 Agent 执行；后续 `Agent` 调用成功或失败签名变化后重置状态。扩展在 `/agents` 诊断中统计 `schemaRejected`（schema 校验拒绝次数）与 `identicalResend`（同签名重复失败次数）。这些机制只降低原样重发和部分参数错误，不能根除模型参数错误。
 

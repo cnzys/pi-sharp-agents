@@ -562,7 +562,7 @@ test("init bootstrap prompt and resume error kinds match source branches across 
 	const toolSource = fs.readFileSync(new URL("../src/tool.ts", import.meta.url), "utf8");
 	assert.match(
 		toolSource,
-		/if \(existing\.projectTrusted && !ctx\.isProjectTrusted\(\)\) \{\s*fail\(index, "project_agent_denied", "The original run required project trust, which is no longer active"\);/,
+		/if \(existing\.projectTrusted && !ctx\.isProjectTrusted\(\)\) \{\s*fail\(index, "project_agent_denied", "原运行需要项目信任，而该信任当前未生效"\);/,
 		"source must classify lost project trust during resume as project_agent_denied",
 	);
 	const trustCheckIndex = toolSource.indexOf("if (existing.projectTrusted && !ctx.isProjectTrusted())");
@@ -575,11 +575,11 @@ test("init bootstrap prompt and resume error kinds match source branches across 
 		"confirmProjectAgents rejection must return project_agent_denied",
 	);
 	for (const reason of [
-		"The persisted child session is missing",
-		"The immutable prompt snapshot changed or is corrupt",
-		"The immutable prompt snapshot is missing",
-		"Working directory differs from the original run",
-		"Working directory is no longer valid",
+		"持久化子会话缺失",
+		"不可变 prompt 快照已变更或已损坏",
+		"不可变 prompt 快照缺失",
+		"工作目录与原运行不同",
+		"工作目录已不再有效",
 	]) {
 		assert.ok(
 			toolSource.includes(`fail(index, "resume_unavailable", \`${reason}`),

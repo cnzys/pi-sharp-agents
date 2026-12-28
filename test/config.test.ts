@@ -111,7 +111,7 @@ test("subagent extension whitelist rejects builtin entries because built-ins loa
 	assert.deepEqual(loaded.modelPoolEntries, {});
 	assert.match(
 		loaded.error ?? "",
-		/Pi built-in extensions load automatically; remove builtin: entries from subagent\.extensions/,
+		/Pi 内置扩展会自动加载；请从 subagent\.extensions 中移除 builtin: 条目/,
 	);
 });
 
@@ -136,7 +136,7 @@ test("subagent extension whitelist rejects invalid tables and entries", async (t
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
 			assert.deepEqual(loaded.modelPoolEntries, {});
-			assert.match(loaded.error ?? "", /subagent(?:\.extensions)? must/);
+			assert.match(loaded.error ?? "", /subagent(?:\.extensions)? (?:必须|只能)/);
 		});
 	}
 });
@@ -239,7 +239,7 @@ test("subagent extension whitelist rejects unsupported protocols atomically", as
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
 			assert.deepEqual(loaded.modelPoolEntries, {});
-			assert.match(loaded.error ?? "", /unsupported source/);
+			assert.match(loaded.error ?? "", /不支持的来源/);
 		});
 	}
 });
@@ -263,7 +263,7 @@ test("subagent extension whitelist rejects invalid file URLs atomically", async 
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
 			assert.deepEqual(loaded.modelPoolEntries, {});
-			assert.match(loaded.error ?? "", /subagent\.extensions invalid file URL/);
+			assert.match(loaded.error ?? "", /subagent\.extensions 含无效的 file URL/);
 		});
 	}
 });
@@ -280,7 +280,7 @@ test("project-level subagent configuration is rejected only when the project is 
 	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(trusted.snapshot, undefined);
 	assert.deepEqual(trusted.modelPoolEntries, {});
-	assert.match(trusted.error ?? "", /project-level subagent is not allowed/);
+	assert.match(trusted.error ?? "", /不允许项目级 subagent/);
 });
 
 test("model_pool rejects version and unknown top-level fields atomically", async (t) => {
@@ -288,13 +288,13 @@ test("model_pool rejects version and unknown top-level fields atomically", async
 	const agentDir = path.join(cwd, "agent");
 	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
 	const cases: Array<[string, string, RegExp]> = [
-		["version 1 with an entry", `version = 1\n${validModelPoolEntry()}`, /version is an unknown top-level model_pool field/],
-		["version 2 with an entry", `version = 2\n${validModelPoolEntry()}`, /version is an unknown top-level model_pool field/],
-		["future version with an entry", `version = 3\n${validModelPoolEntry()}`, /version is an unknown top-level model_pool field/],
-		["only version 1", "version = 1\n", /version is an unknown top-level model_pool field/],
-		["only version 2", "version = 2\n", /version is an unknown top-level model_pool field/],
-		["unknown top-level scalar", `title = "invalid"\n${validModelPoolEntry()}`, /title is an unknown top-level model_pool field/],
-		["unknown top-level table", `[runtime]\nenabled = true\n\n${validModelPoolEntry()}`, /runtime is an unknown top-level model_pool field/],
+		["version 1 with an entry", `version = 1\n${validModelPoolEntry()}`, /version 是未知的顶层 model_pool 字段/],
+		["version 2 with an entry", `version = 2\n${validModelPoolEntry()}`, /version 是未知的顶层 model_pool 字段/],
+		["future version with an entry", `version = 3\n${validModelPoolEntry()}`, /version 是未知的顶层 model_pool 字段/],
+		["only version 1", "version = 1\n", /version 是未知的顶层 model_pool 字段/],
+		["only version 2", "version = 2\n", /version 是未知的顶层 model_pool 字段/],
+		["unknown top-level scalar", `title = "invalid"\n${validModelPoolEntry()}`, /title 是未知的顶层 model_pool 字段/],
+		["unknown top-level table", `[runtime]\nenabled = true\n\n${validModelPoolEntry()}`, /runtime 是未知的顶层 model_pool 字段/],
 	];
 	for (const [name, document, error] of cases) {
 		await t.test(name, () => {
@@ -451,25 +451,25 @@ test("model-tag rejects invalid TOML, fields, keys and strings atomically", asyn
 	const filePath = paths.userModelTags;
 	const entry = '[models."provider/model"]\ntags = ["图片识别"]\n';
 	const cases: Array<[string, string, RegExp]> = [
-		["invalid TOML", '[models."provider/model"\ntags = []\n', new RegExp(`Cannot parse ${filePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)],
-		["unknown top-level field", `title = "invalid"\n${entry}`, /title is an unknown model_tag field/],
-		["models is not a table", 'models = "invalid"', /models must be a table/],
-		["entry is not a table", '[models]\n"provider/model" = "invalid"\n', /models\."provider\/model" must be a table/],
-		["incomplete key", '[models."model"]\ntags = []\n', /models\."model" key must be an exact provider\/modelId/],
-		["empty provider key", '[models."/model"]\ntags = []\n', /key must be an exact provider\/modelId/],
-		["empty modelId key", '[models."provider/"]\ntags = []\n', /key must be an exact provider\/modelId/],
-		["unknown entry field", `${entry}notes = "invalid"\n`, /models\."provider\/model"\.notes is an unknown model_tag field/],
-		["retired embedded field name", `[models."provider/model"]\ntags = []\n${["signature", "capabilities"].join("_")} = []\n`, /is an unknown model_tag field/],
-		["missing tags", '[models."provider/model"]\n', /models\."provider\/model"\.tags is required and must be a string array of non-empty, trimmed strings/],
-		["scalar tags", '[models."provider/model"]\ntags = "图片识别"\n', /tags must be a string array/],
-		["non-string tag", '[models."provider/model"]\ntags = [1]\n', /tags must be a string array/],
-		["empty tag", '[models."provider/model"]\ntags = [""]\n', /tags must be a string array/],
-		["whitespace tag", '[models."provider/model"]\ntags = [" "]\n', /tags must be a string array/],
-		["leading whitespace", '[models."provider/model"]\ntags = [" 图片识别"]\n', /tags must be a string array/],
-		["trailing whitespace", '[models."provider/model"]\ntags = ["图片识别 "]\n', /tags must be a string array/],
-		["newline tag", '[models."provider/model"]\ntags = ["图片\\n识别"]\n', /tags must be a string array/],
-		["CR tag", '[models."provider/model"]\ntags = ["图片\\r识别"]\n', /tags must be a string array/],
-		["NUL tag", '[models."provider/model"]\ntags = ["图片\\u0000识别"]\n', /tags must be a string array/],
+		["invalid TOML", '[models."provider/model"\ntags = []\n', new RegExp(`无法解析 ${filePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)],
+		["unknown top-level field", `title = "invalid"\n${entry}`, /title 是未知的 model_tag 字段/],
+		["models is not a table", 'models = "invalid"', /models 必须是表/],
+		["entry is not a table", '[models]\n"provider/model" = "invalid"\n', /models\."provider\/model" 必须是表/],
+		["incomplete key", '[models."model"]\ntags = []\n', /models\."model" 键必须是精确的 provider\/modelId/],
+		["empty provider key", '[models."/model"]\ntags = []\n', /键必须是精确的 provider\/modelId/],
+		["empty modelId key", '[models."provider/"]\ntags = []\n', /键必须是精确的 provider\/modelId/],
+		["unknown entry field", `${entry}notes = "invalid"\n`, /models\."provider\/model"\.notes 是未知的 model_tag 字段/],
+		["retired embedded field name", `[models."provider/model"]\ntags = []\n${["signature", "capabilities"].join("_")} = []\n`, /是未知的 model_tag 字段/],
+		["missing tags", '[models."provider/model"]\n', /models\."provider\/model"\.tags 为必填，且必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["scalar tags", '[models."provider/model"]\ntags = "图片识别"\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["non-string tag", '[models."provider/model"]\ntags = [1]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["empty tag", '[models."provider/model"]\ntags = [""]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["whitespace tag", '[models."provider/model"]\ntags = [" "]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["leading whitespace", '[models."provider/model"]\ntags = [" 图片识别"]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["trailing whitespace", '[models."provider/model"]\ntags = ["图片识别 "]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["newline tag", '[models."provider/model"]\ntags = ["图片\\n识别"]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["CR tag", '[models."provider/model"]\ntags = ["图片\\r识别"]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["NUL tag", '[models."provider/model"]\ntags = ["图片\\u0000识别"]\n', /tags 必须是由非空、已去除首尾空白的字符串组成的数组/],
 	];
 	for (const [name, document, error] of cases) {
 		await t.test(name, () => {
@@ -499,7 +499,7 @@ test("model_pool level requires one exact scalar model combination level and rej
 		});
 	}
 
-	const expectedMessage = `${fieldPath} is required and must be one of M0, M1, M2, M3 (single string, not an array)`;
+	const expectedMessage = `${fieldPath} 为必填，且必须是 M0、M1、M2、M3 之一（单个字符串，不是数组）`;
 	const invalidCases: Array<[string, string]> = [
 		["array", valid.replace('level = "M1"', 'level = ["M1"]')],
 		["multi-element array", valid.replace('level = "M1"', 'level = ["M1", "M2"]')],
@@ -528,12 +528,12 @@ test("model_pool level requires one exact scalar model combination level and rej
 	}
 
 	for (const legacyField of ["max_supported_task_difficulty", "difficulty"]) {
-		await t.test(`legacy ${legacyField} field is an unknown model_pool field`, () => {
+		await t.test(`legacy ${legacyField} field 是未知的 model_pool 字段`, () => {
 			write(filePath, `${valid}${legacyField} = "L1"\n`);
 			const loaded = loadConfiguration(cwd, { agentDir });
 			assert.equal(loaded.snapshot, undefined);
 			assert.deepEqual(loaded.modelPoolEntries, {});
-			assert.equal(loaded.error, `${filePath}: models."model-low".${legacyField} is an unknown model_pool field`);
+			assert.equal(loaded.error, `${filePath}: models."model-low".${legacyField} 是未知的 model_pool 字段`);
 		});
 	}
 });
@@ -565,7 +565,7 @@ label = "shared-low"
 	const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(loaded.snapshot, undefined);
 	assert.deepEqual(loaded.modelPoolEntries, {});
-	assert.match(loaded.error ?? "", /label "shared-low" conflicts with user-level/);
+	assert.match(loaded.error ?? "", /label "shared-low" 与用户级/);
 });
 
 test("invalid model_pool entries fail atomically with explicit field errors", async (t) => {
@@ -573,26 +573,26 @@ test("invalid model_pool entries fail atomically with explicit field errors", as
 	const agentDir = path.join(cwd, "agent");
 	const filePath = getConfigPaths(cwd, agentDir).userModelPool;
 	const cases: Array<[string, string, RegExp]> = [
-		["illegal level", validModelPoolEntry().replace('level = "M1"', 'level = "L4"'), /level is required and must be one of M0, M1, M2, M3/],
-		["legacy max_supported_task_difficulty field", validModelPoolEntry('max_supported_task_difficulty = "L1"'), /max_supported_task_difficulty is an unknown model_pool field/],
-		["legacy difficulty field", validModelPoolEntry('difficulty = ["M1"]'), /difficulty is an unknown model_pool field/],
-		["retired embedded tags source", validModelPoolEntry(`${["signature", "capabilities"].join("_")} = ["图片识别"]`), /is an unknown model_pool field/],
-		["legacy scalar difficulty alias", validModelPoolEntry('difficulty = "M1"'), /difficulty is an unknown model_pool field/],
-		["illegal thinking", validModelPoolEntry().replace('thinking = "low"', 'thinking = "maximum"'), /thinking must/],
-		["missing model", validModelPoolEntry().replace('model = "provider/model"\n', ""), /model is required/],
-		["bare model", validModelPoolEntry().replace('model = "provider/model"', 'model = "bare"'), /exact provider\/modelId/],
-		["key mismatch", validModelPoolEntry().replace('models."model-low"', 'models."other"'), /table key, label and derived/],
-		["label mismatch", validModelPoolEntry().replace('label = "model-low"', 'label = "other"'), /table key, label and derived/],
-		["invalid modalities", validModelPoolEntry('modalities = "text"'), /modalities must be a string array/],
-		["tags not accepted in pool", validModelPoolEntry('tags = ["图片识别"]'), /tags is an unknown model_pool field/],
-		["billing_type", validModelPoolEntry('billing_type = "api"'), /billing_type is an unknown model_pool field/],
-		["size", validModelPoolEntry('size = "small"'), /size is an unknown model_pool field/],
-		["strengths", validModelPoolEntry('strengths = []'), /strengths is an unknown model_pool field/],
-		["excluded_tasks", validModelPoolEntry('excluded_tasks = []'), /excluded_tasks is an unknown model_pool field/],
-		["notes", validModelPoolEntry('notes = ""'), /notes is an unknown model_pool field/],
-		["thinking_levels", validModelPoolEntry('thinking_levels = ["low"]'), /thinking_levels is an unknown model_pool field/],
-		["misspelled modalities", validModelPoolEntry('modalites = ["image"]'), /modalites is an unknown model_pool field/],
-		["other unknown field", validModelPoolEntry('cost = "low"'), /cost is an unknown model_pool field/],
+		["illegal level", validModelPoolEntry().replace('level = "M1"', 'level = "L4"'), /level 为必填，且必须是 M0、M1、M2、M3/],
+		["legacy max_supported_task_difficulty field", validModelPoolEntry('max_supported_task_difficulty = "L1"'), /max_supported_task_difficulty 是未知的 model_pool 字段/],
+		["legacy difficulty field", validModelPoolEntry('difficulty = ["M1"]'), /difficulty 是未知的 model_pool 字段/],
+		["retired embedded tags source", validModelPoolEntry(`${["signature", "capabilities"].join("_")} = ["图片识别"]`), /是未知的 model_pool 字段/],
+		["legacy scalar difficulty alias", validModelPoolEntry('difficulty = "M1"'), /difficulty 是未知的 model_pool 字段/],
+		["illegal thinking", validModelPoolEntry().replace('thinking = "low"', 'thinking = "maximum"'), /thinking 必须是/],
+		["missing model", validModelPoolEntry().replace('model = "provider/model"\n', ""), /model 为必填/],
+		["bare model", validModelPoolEntry().replace('model = "provider/model"', 'model = "bare"'), /精确的 provider\/modelId/],
+		["key mismatch", validModelPoolEntry().replace('models."model-low"', 'models."other"'), /表键、label 与派生/],
+		["label mismatch", validModelPoolEntry().replace('label = "model-low"', 'label = "other"'), /表键、label 与派生/],
+		["invalid modalities", validModelPoolEntry('modalities = "text"'), /modalities 必须是由非空、已去除首尾空白的字符串组成的数组/],
+		["tags not accepted in pool", validModelPoolEntry('tags = ["图片识别"]'), /tags 是未知的 model_pool 字段/],
+		["billing_type", validModelPoolEntry('billing_type = "api"'), /billing_type 是未知的 model_pool 字段/],
+		["size", validModelPoolEntry('size = "small"'), /size 是未知的 model_pool 字段/],
+		["strengths", validModelPoolEntry('strengths = []'), /strengths 是未知的 model_pool 字段/],
+		["excluded_tasks", validModelPoolEntry('excluded_tasks = []'), /excluded_tasks 是未知的 model_pool 字段/],
+		["notes", validModelPoolEntry('notes = ""'), /notes 是未知的 model_pool 字段/],
+		["thinking_levels", validModelPoolEntry('thinking_levels = ["low"]'), /thinking_levels 是未知的 model_pool 字段/],
+		["misspelled modalities", validModelPoolEntry('modalites = ["image"]'), /modalites 是未知的 model_pool 字段/],
+		["other unknown field", validModelPoolEntry('cost = "low"'), /cost 是未知的 model_pool 字段/],
 	];
 	for (const [name, document, error] of cases) {
 		await t.test(name, () => {
@@ -634,7 +634,7 @@ label = "model-low"`));
 		const loaded = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 		assert.equal(loaded.snapshot, undefined);
 		assert.deepEqual(loaded.modelPoolEntries, {});
-		assert.match(loaded.error ?? "", /label "model-low" conflicts/);
+		assert.match(loaded.error ?? "", /label "model-low" 与用户级/);
 	});
 	await t.test("exact combination override is not a duplicate", () => {
 		write(paths.userModelPool, validModelPoolEntry());
@@ -655,7 +655,7 @@ test("project scoped_agents is rejected without exposing a partial snapshot", (t
 	const loaded = loadConfiguration(cwd, { agentDir: path.join(cwd, "agent"), projectTrusted: true });
 	assert.equal(loaded.snapshot, undefined);
 	assert.deepEqual(loaded.modelPoolEntries, {});
-	assert.match(loaded.error ?? "", /project-level scoped_agents is not allowed/);
+	assert.match(loaded.error ?? "", /不允许项目级 scoped_agents/);
 });
 
 test("[model_pool] exclusions are user-only, validated and preserve order and duplicates", (t) => {
@@ -676,7 +676,7 @@ excluded_prefixes = ["internal/", "provider-a/"]
 
 	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
 	assert.equal(trusted.snapshot, undefined);
-	assert.equal(trusted.error, `${paths.projectConfig}: project-level model_pool table in config.toml is not allowed`);
+	assert.equal(trusted.error, `${paths.projectConfig}: 不允许在 config.toml 中配置项目级 model_pool 表`);
 
 	write(paths.userConfig, "[model_pool]\nexcluded_prefixes = [\"only-prefix/\"]\n");
 	const partial = loadConfiguration(cwd, { agentDir });
@@ -698,7 +698,7 @@ test("project model_pool table in config.toml is rejected even when its value is
 	assert.equal(untrusted.error, undefined);
 	assert.deepEqual(untrusted.snapshot?.modelPoolExclusions, { excludedModels: [], excludedPrefixes: [] });
 	const trusted = loadConfiguration(cwd, { agentDir, projectTrusted: true });
-	assert.equal(trusted.error, `${paths.projectConfig}: project-level model_pool table in config.toml is not allowed`);
+	assert.equal(trusted.error, `${paths.projectConfig}: 不允许在 config.toml 中配置项目级 model_pool 表`);
 });
 
 test("user [model_pool] rejects invalid tables, unknown fields and invalid arrays", async (t) => {
@@ -706,11 +706,11 @@ test("user [model_pool] rejects invalid tables, unknown fields and invalid array
 	const agentDir = path.join(cwd, "agent");
 	const filePath = getConfigPaths(cwd, agentDir).userConfig;
 	const cases: Array<[string, string, string]> = [
-		["non-table", 'model_pool = "invalid"\n', `${filePath}: model_pool must be a table`],
-		["unknown field", '[model_pool]\nunknown = []\n', `${filePath}: model_pool.unknown is an unknown [model_pool] config field`],
+		["non-table", 'model_pool = "invalid"\n', `${filePath}: model_pool 必须是表`],
+		["unknown field", '[model_pool]\nunknown = []\n', `${filePath}: model_pool.unknown 是未知的 [model_pool] 配置字段`],
 	];
 	for (const key of ["excluded_models", "excluded_prefixes"]) {
-		const expected = `${filePath}: model_pool.${key} must be a string array of non-empty, trimmed strings`;
+		const expected = `${filePath}: model_pool.${key} 必须是由非空、已去除首尾空白的字符串组成的数组`;
 		for (const [name, value] of [
 			["scalar", '"provider/model"'],
 			["number array", "[1]"],

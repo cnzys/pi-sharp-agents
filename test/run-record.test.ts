@@ -70,38 +70,38 @@ test("formatRunForModel includes output_file only when persisted output exists",
 
 	run.diagnosticPath = diagnosticPath;
 	const both = formatRunForModel(run);
-	assert.match(both, /\[Output truncated\./);
+	assert.match(both, /\[输出已截断。/);
 	assert.match(both, /output_file: \/tmp\/agent\/runs\/run-1-output\.md/);
-	assert.ok(both.includes(`Full output file: ${outputPath}`));
-	assert.ok(both.includes(`Diagnostics: ${diagnosticPath}`));
-	assert.doesNotMatch(both, /Full output is preserved in the run record/);
+	assert.ok(both.includes(`完整输出文件：${outputPath}`));
+	assert.ok(both.includes(`诊断：${diagnosticPath}`));
+	assert.doesNotMatch(both, /完整输出已保留在运行记录中/);
 	assert.ok(Buffer.byteLength(both, "utf8") <= OUTPUT_MAX_BYTES);
 
 	delete run.diagnosticPath;
 	const onlyOutput = formatRunForModel(run);
-	assert.match(onlyOutput, /\[Output truncated\./);
-	assert.ok(onlyOutput.includes(`Full output file: ${outputPath}`));
-	assert.doesNotMatch(onlyOutput, /Diagnostics:/);
-	assert.doesNotMatch(onlyOutput, /Full output is preserved in the run record/);
+	assert.match(onlyOutput, /\[输出已截断。/);
+	assert.ok(onlyOutput.includes(`完整输出文件：${outputPath}`));
+	assert.doesNotMatch(onlyOutput, /诊断：/);
+	assert.doesNotMatch(onlyOutput, /完整输出已保留在运行记录中/);
 	assert.ok(Buffer.byteLength(onlyOutput, "utf8") <= OUTPUT_MAX_BYTES);
 
 	delete run.outputPath;
 	run.diagnosticPath = diagnosticPath;
 	const onlyDiagnostic = formatRunForModel(run);
-	assert.match(onlyDiagnostic, /\[Output truncated\./);
+	assert.match(onlyDiagnostic, /\[输出已截断。/);
 	assert.doesNotMatch(onlyDiagnostic, /output_file:/);
-	assert.doesNotMatch(onlyDiagnostic, /Full output file:/);
-	assert.ok(onlyDiagnostic.includes(`Diagnostics: ${diagnosticPath}`));
-	assert.doesNotMatch(onlyDiagnostic, /Full output is preserved in the run record/);
+	assert.doesNotMatch(onlyDiagnostic, /完整输出文件：/);
+	assert.ok(onlyDiagnostic.includes(`诊断：${diagnosticPath}`));
+	assert.doesNotMatch(onlyDiagnostic, /完整输出已保留在运行记录中/);
 	assert.ok(Buffer.byteLength(onlyDiagnostic, "utf8") <= OUTPUT_MAX_BYTES);
 
 	delete run.diagnosticPath;
 	const neither = formatRunForModel(run);
-	assert.match(neither, /\[Output truncated\./);
+	assert.match(neither, /\[输出已截断。/);
 	assert.doesNotMatch(neither, /output_file:/);
-	assert.doesNotMatch(neither, /Full output file:/);
-	assert.doesNotMatch(neither, /Diagnostics:/);
-	assert.match(neither, /Full output is preserved in the run record\./);
+	assert.doesNotMatch(neither, /完整输出文件：/);
+	assert.doesNotMatch(neither, /诊断：/);
+	assert.match(neither, /完整输出已保留在运行记录中。/);
 	assert.ok(Buffer.byteLength(neither, "utf8") <= OUTPUT_MAX_BYTES);
 });
 
@@ -139,21 +139,21 @@ test("timeout with a persisted session emits resume-first recovery guidance befo
 	assert.match(formatted, /timeout: Subagent timed out after 900 seconds/);
 	assert.match(formatted, /diagnostics: \/tmp\/agent-abc\/runs\/run-1\.log/);
 	assert.match(formatted, /stderr:\nprovider warning/);
-	assert.match(formatted, /recovery: /);
-	assert.match(formatted, /prefer mode=resume/);
-	assert.match(formatted, /real agent_id shown above/);
-	assert.match(formatted, /a new label/);
-	assert.match(formatted, /self-contained prompt/);
-	assert.match(formatted, /existing context, partial results, and file changes/);
-	assert.match(formatted, /does not bypass the timeout/);
-	assert.match(formatted, /never retries automatically/);
-	assert.match(formatted, /not evidence of insufficient model capability/);
+	assert.match(formatted, /恢复：/);
+	assert.match(formatted, /优先使用 mode=resume/);
+	assert.match(formatted, /上面显示的真实 agent_id/);
+	assert.match(formatted, /一个新 label/);
+	assert.match(formatted, /自包含 prompt/);
+	assert.match(formatted, /已有上下文、部分结果和文件改动/);
+	assert.match(formatted, /不会绕过超时/);
+	assert.match(formatted, /绝不自动重试/);
+	assert.match(formatted, /不是模型能力不足的证据/);
 	assert.match(formatted, /resume_unavailable/);
-	assert.match(formatted, /start mode=create with a complete handoff/);
-	assert.match(formatted, /never invent an agent_id/);
-	assert.match(formatted, /partial output:\npartial answer/);
-	assert.ok(formatted.indexOf("recovery:") < formatted.indexOf("partial output:"));
-	assert.ok(formatted.indexOf("timeout:") < formatted.indexOf("recovery:"));
+	assert.match(formatted, /携带完整 handoff 发起 mode=create/);
+	assert.match(formatted, /绝不虚构 agent_id/);
+	assert.match(formatted, /部分输出：\npartial answer/);
+	assert.ok(formatted.indexOf("恢复：") < formatted.indexOf("部分输出："));
+	assert.ok(formatted.indexOf("timeout:") < formatted.indexOf("恢复："));
 	assert.ok(Buffer.byteLength(formatted, "utf8") <= OUTPUT_MAX_BYTES);
 });
 
@@ -161,10 +161,10 @@ test("timeout recovery guidance survives a long partial output", () => {
 	const value = timeoutRun({ sessionFile: "/tmp/sessions/agent-abc.jsonl" });
 	value.output = `start of partial ${"x".repeat(60 * 1024)}`;
 	const formatted = formatRunForModel(value);
-	assert.match(formatted, /recovery: /);
-	assert.match(formatted, /prefer mode=resume/);
-	assert.match(formatted, /partial output:/);
-	assert.ok(formatted.indexOf("recovery:") < formatted.indexOf("partial output:"));
+	assert.match(formatted, /恢复：/);
+	assert.match(formatted, /优先使用 mode=resume/);
+	assert.match(formatted, /部分输出：/);
+	assert.ok(formatted.indexOf("恢复：") < formatted.indexOf("部分输出："));
 	assert.ok(Buffer.byteLength(formatted, "utf8") <= OUTPUT_MAX_BYTES);
 });
 
@@ -176,19 +176,19 @@ test("timeout without a persisted session never promises resume", () => {
 	for (const { value, label } of cases) {
 		value.output = "partial answer";
 		const formatted = formatRunForModel(value);
-		assert.match(formatted, /recovery: /, label);
-		assert.match(formatted, /has no resumable persistent child session \(the session file or a real agent_id is missing\)/);
-		assert.match(formatted, /cannot be resumed/);
-		assert.match(formatted, /start mode=create with a complete handoff/);
-		assert.match(formatted, /partial results, evidence, and file changes available for this run/);
-		assert.match(formatted, /never invent an agent_id/);
-		assert.match(formatted, /not evidence of insufficient model capability/);
-		assert.doesNotMatch(formatted, /prefer mode=resume/);
-		assert.doesNotMatch(formatted, /real agent_id shown above/);
-		assert.doesNotMatch(formatted, /This run can be resumed/);
+		assert.match(formatted, /恢复：/, label);
+		assert.match(formatted, /没有可 resume 的持久化子会话（缺少会话文件或真实 agent_id）/);
+		assert.match(formatted, /无法 resume/);
+		assert.match(formatted, /携带完整 handoff 发起 mode=create/);
+		assert.match(formatted, /本次运行可得的部分结果、证据和文件改动/);
+		assert.match(formatted, /绝不虚构 agent_id/);
+		assert.match(formatted, /不是模型能力不足的证据/);
+		assert.doesNotMatch(formatted, /优先使用 mode=resume/);
+		assert.doesNotMatch(formatted, /上面显示的真实 agent_id/);
+		assert.doesNotMatch(formatted, /本次运行可以 resume/);
 		assert.doesNotMatch(formatted, /No persistent child session file exists/);
 		assert.doesNotMatch(formatted, /\babove\b/);
-		assert.ok(formatted.indexOf("recovery:") < formatted.indexOf("partial output:"));
+		assert.ok(formatted.indexOf("恢复：") < formatted.indexOf("部分输出："));
 	}
 });
 
@@ -212,12 +212,12 @@ test("non-timeout failures never emit timeout recovery guidance", () => {
 		value.error!.stderr = "provider warning";
 		value.output = "partial answer";
 		const formatted = formatRunForModel(value);
-		assert.doesNotMatch(formatted, /recovery:/, `${kind} must not emit recovery guidance`);
+		assert.doesNotMatch(formatted, /恢复：/, `${kind} must not emit recovery guidance`);
 		assert.doesNotMatch(formatted, /mode=resume/, `${kind} must not suggest resume`);
 		assert.doesNotMatch(formatted, /complete handoff/);
 		assert.match(formatted, new RegExp(`${kind}: failed`));
 		assert.match(formatted, /diagnostics: \/tmp\/agent-abc\/runs\/run-1\.log/);
 		assert.match(formatted, /stderr:\nprovider warning/);
-		assert.match(formatted, /partial output:\npartial answer/);
+		assert.match(formatted, /部分输出：\npartial answer/);
 	}
 });

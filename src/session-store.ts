@@ -51,7 +51,7 @@ export function newAgentId(now = Date.now()): string {
 }
 
 export function assertStorageId(value: string, label: string): void {
-	if (!SESSION_ID_PATTERN.test(value)) throw new Error(`${label} contains unsupported characters: ${value}`);
+	if (!SESSION_ID_PATTERN.test(value)) throw new Error(`${label} 含不支持的字符：${value}`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,7 +59,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function requireString(value: unknown, field: string): string {
-	if (typeof value !== "string" || value.length === 0) throw new Error(`Invalid agent record: ${field} is missing`);
+	if (typeof value !== "string" || value.length === 0) throw new Error(`无效的 agent 记录：缺少 ${field}`);
 	return value;
 }
 
@@ -70,8 +70,8 @@ function migrateLegacyLabel(value: Record<string, unknown>): void {
 }
 
 export function validateAgentRecord(value: unknown, expectedPath?: string): AgentRecord {
-	if (!isRecord(value)) throw new Error("Invalid agent record: expected an object");
-	if (value.version !== RECORD_VERSION) throw new Error(`Unsupported agent record version: ${String(value.version)}`);
+	if (!isRecord(value)) throw new Error("无效的 agent 记录：期望一个对象");
+	if (value.version !== RECORD_VERSION) throw new Error(`不支持的 agent 记录版本：${String(value.version)}`);
 	const record = value;
 	migrateLegacyLabel(record);
 	if (Array.isArray(record.runs)) {
@@ -81,7 +81,7 @@ export function validateAgentRecord(value: unknown, expectedPath?: string): Agen
 	requireString(agentRecord.id, "id");
 	assertStorageId(agentRecord.id, "agent ID");
 	requireString(agentRecord.ownerParentSessionId, "ownerParentSessionId");
-	assertStorageId(agentRecord.ownerParentSessionId, "parent session ID");
+	assertStorageId(agentRecord.ownerParentSessionId, "父会话 ID");
 	requireString(agentRecord.label, "label");
 	requireString(agentRecord.agentType, "agentType");
 	requireString(agentRecord.requestedModel, "requestedModel");
@@ -90,12 +90,12 @@ export function validateAgentRecord(value: unknown, expectedPath?: string): Agen
 	requireString(agentRecord.snapshotPath, "snapshotPath");
 	requireString(agentRecord.recordPath, "recordPath");
 	requireString(agentRecord.sessionDir, "sessionDir");
-	if (!Number.isInteger(agentRecord.runCount) || agentRecord.runCount < 0) throw new Error("Invalid agent record: runCount");
-	if (!Array.isArray(agentRecord.runs)) throw new Error("Invalid agent record: runs");
-	if (!isRecord(agentRecord.agentSnapshot)) throw new Error("Invalid agent record: agentSnapshot");
+	if (!Number.isInteger(agentRecord.runCount) || agentRecord.runCount < 0) throw new Error("无效的 agent 记录：runCount");
+	if (!Array.isArray(agentRecord.runs)) throw new Error("无效的 agent 记录：runs");
+	if (!isRecord(agentRecord.agentSnapshot)) throw new Error("无效的 agent 记录：agentSnapshot");
 	requireString(agentRecord.agentSnapshot.systemPrompt, "agentSnapshot.systemPrompt");
 	if (expectedPath && path.resolve(agentRecord.recordPath) !== path.resolve(expectedPath)) {
-		throw new Error("Invalid agent record: recordPath does not match its storage location");
+		throw new Error("无效的 agent 记录：recordPath 与其存储位置不一致");
 	}
 	return agentRecord;
 }
@@ -146,7 +146,7 @@ export class SessionStore {
 	}
 
 	private agentDirectory(parentSessionId: string, agentId: string): string {
-		assertStorageId(parentSessionId, "parent session ID");
+		assertStorageId(parentSessionId, "父会话 ID");
 		assertStorageId(agentId, "agent ID");
 		return path.join(this.root, parentSessionId, "agents", agentId);
 	}
@@ -154,7 +154,7 @@ export class SessionStore {
 	createRecord(input: CreateRecordInput): AgentRecord {
 		const id = input.id ?? newAgentId();
 		const sessionDir = this.agentDirectory(input.parentSessionId, id);
-		if (fs.existsSync(sessionDir)) throw new Error(`Agent ID collision: ${id}`);
+		if (fs.existsSync(sessionDir)) throw new Error(`agent ID 冲突：${id}`);
 		fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
 		const snapshotPath = path.join(sessionDir, "prompt.md");
 		const recordPath = path.join(sessionDir, "record.json");
@@ -217,7 +217,7 @@ export class SessionStore {
 				} catch (rollbackError) {
 					throw new AggregateError(
 						[error, rollbackError],
-						`Failed to normalize subagent record and failed to restore its prompt snapshot: ${error instanceof Error ? error.message : String(error)}; ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+						`规范化子代理记录失败，且恢复其 prompt 快照也失败：${error instanceof Error ? error.message : String(error)}；${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
 					);
 				}
 			}
@@ -229,7 +229,7 @@ export class SessionStore {
 		const resolved = path.resolve(recordPath);
 		const relative = path.relative(this.root, resolved);
 		if (relative.startsWith("..") || path.isAbsolute(relative)) {
-			throw new Error("Agent record is outside the sharp-agents storage root");
+			throw new Error("agent 记录位于 sharp-agents 存储根之外");
 		}
 		const parsed: unknown = JSON.parse(fs.readFileSync(resolved, "utf8"));
 		const record = validateAgentRecord(parsed, resolved);
@@ -290,10 +290,10 @@ export class SessionStore {
 	}
 
 	cloneForParent(source: AgentRecord, parentSessionId: string, parentSessionFile?: string): AgentRecord {
-		if (!fs.existsSync(source.snapshotPath)) throw new Error("The immutable agent prompt snapshot is missing");
+		if (!fs.existsSync(source.snapshotPath)) throw new Error("不可变 agent prompt 快照缺失");
 		const id = newAgentId();
 		const sessionDir = this.agentDirectory(parentSessionId, id);
-		if (fs.existsSync(sessionDir)) throw new Error(`Agent ID collision: ${id}`);
+		if (fs.existsSync(sessionDir)) throw new Error(`agent ID 冲突：${id}`);
 		fs.mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
 		const snapshotPath = path.join(sessionDir, "prompt.md");
 		const recordPath = path.join(sessionDir, "record.json");
