@@ -1,6 +1,7 @@
 import { Box, Text } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { buildModelCatalog, formatCatalogLine, getSupportedThinkingLevels } from "./catalog.ts";
+import type { AgentSchemaGuardDiagnostics } from "./tool-guard.ts";
 import type {
 	AgentRecord,
 	AgentRegistry,
@@ -19,6 +20,7 @@ export interface DiagnosticsState {
 	recordDiagnostics: string[];
 	activeCount: number;
 	queuedCount: number;
+	agentSchemaGuard?: AgentSchemaGuardDiagnostics;
 }
 
 function modelKey(model: { provider: string; id: string }): string {
@@ -43,6 +45,22 @@ export function formatAgentDiagnostics(ctx: ExtensionCommandContext, state: Diag
 			`running: ${state.activeCount}; queued: ${state.queuedCount}`,
 			"",
 		);
+	}
+	if (state.agentSchemaGuard) {
+		const guard = state.agentSchemaGuard;
+		lines.push(
+			"## Agent schema guard",
+			`schemaRejected: ${guard.schemaRejected}; identicalResend: ${guard.identicalResend}; correctionsInjected: ${guard.correctionsInjected}`,
+		);
+		if (guard.lastFailure) {
+			const failure = guard.lastFailure;
+			lines.push(
+				`last failure: signature=${failure.signature} mode=${failure.mode} missing=${failure.missingFields.length > 0 ? failure.missingFields.join(",") : "none"} repeats=${failure.repeats}`,
+			);
+		} else {
+			lines.push("last failure: none");
+		}
+		lines.push("");
 	}
 
 	lines.push("## Agent types");

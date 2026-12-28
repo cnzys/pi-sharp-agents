@@ -135,8 +135,9 @@ test("Agent schema leaves the trimmed resume label length bound to runtime valid
 	assert.ok(label);
 	assert.equal(label.minLength, 1);
 	assert.equal(label.maxLength, undefined);
-	assert.match(label.description ?? "", /Required for resume/);
-	assert.match(label.description ?? "", /trimmed length must be 1-80 characters/);
+	assert.match(label.description ?? "", /New title for this run/);
+	assert.match(label.description ?? "", /1-80 chars after trim/);
+	assert.match(label.description ?? "", /unique in this batch/);
 });
 
 test("new-task label schema retains its existing raw 80-character bound", () => {
@@ -1051,7 +1052,7 @@ test("unknown resume agents report the validated current-run label", async (t) =
 			assert.equal(result.details.results[0]?.label, "Investigate missing agent");
 			assert.match(result.details.results[0]?.error?.message ?? "", /real agent_id/);
 			assert.match(result.details.results[0]?.error?.message ?? "", /mode=create/);
-			assert.match(result.details.results[0]?.error?.message ?? "", /\{ mode: create, label, agent_type, prompt, model, thinking \}/);
+			assert.match(result.details.results[0]?.error?.message ?? "", /\{ mode: create, label, agent_type, model, thinking, prompt \}/);
 			assert.match(result.details.results[0]?.error?.message ?? "", /never invent an ID/);
 			assert.match(textOf(result), /^### Investigate missing agent · failed$/m);
 		}
@@ -1091,13 +1092,13 @@ test("Agent schema accepts mixed create and resume items but rejects cross-branc
 	]) {
 		assert.throws(() => validate({ subagent_arr: [invalid] }), /additional|unexpected|unknown field|property|union|schema/i);
 	}
-	assert.match(tool.description, /only the required subagent_arr/);
-	assert.match(tool.description, /Every item requires mode=create or mode=resume/);
-	assert.match(tool.description, /Create items require only mode, label, agent_type, prompt, model, and thinking/);
-	assert.match(tool.description, /resume items require only mode, label, resume, and prompt/);
-	assert.match(tool.description, /omit resume and never invent an ID/);
+	assert.match(tool.description, /subagent_arr: required array of 1-8 items/);
+	assert.match(tool.description, /create — all 6 fields required/);
+	assert.match(tool.description, /resume — all 4 fields required/);
+	assert.match(tool.description, /never mix fields across modes/);
+	assert.match(tool.description, /never invent an agent_id/);
 	assert.match(tool.promptSnippet ?? "", /only subagent_arr/);
-	assert.match(tool.promptSnippet ?? "", /create=\{mode:create,label,agent_type,prompt,model,thinking\}/);
+	assert.match(tool.promptSnippet ?? "", /create=\{mode:create,label,agent_type,model,thinking,prompt\}/);
 	assert.match(tool.promptSnippet ?? "", /resume=\{mode:resume,label,resume,prompt\}/);
 	const createExampleText = tool.description.match(/^Minimal create: (\{.*\})$/m)?.[1];
 	const resumeExampleText = tool.description.match(/^Minimal resume: (\{.*\})$/m)?.[1];
@@ -1117,7 +1118,7 @@ test("Agent schema accepts mixed create and resume items but rejects cross-branc
 		anyOf: Array<{ required: string[]; additionalProperties: boolean; properties: { mode: { const: string } } }>;
 	};
 	assert.deepEqual(items.anyOf[0]?.properties.mode.const, "create");
-	assert.deepEqual(items.anyOf[0]?.required, ["mode", "label", "agent_type", "prompt", "model", "thinking"]);
+	assert.deepEqual(items.anyOf[0]?.required, ["mode", "label", "agent_type", "model", "thinking", "prompt"]);
 	assert.equal(items.anyOf[0]?.additionalProperties, false);
 	assert.deepEqual(items.anyOf[1]?.properties.mode.const, "resume");
 	assert.deepEqual(items.anyOf[1]?.required, ["mode", "label", "resume", "prompt"]);
@@ -1351,7 +1352,7 @@ test("whitespace-only task fields are preserved and remain schema or invalid_req
 	assert.equal(resumed.result.details.results[0]?.error?.kind, "invalid_request");
 	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /resume is required/);
 	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /real agent_id/);
-	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /mode=create|\{ mode: create, label, agent_type, prompt, model, thinking \}/);
+	assert.match(resumed.result.details.results[0]?.error?.message ?? "", /mode=create|\{ mode: create, label, agent_type, model, thinking, prompt \}/);
 	assert.equal(counter.managerCalls, 0);
 });
 
@@ -1764,90 +1765,111 @@ test("configured maxTasksPerCall below 8 still rejects oversized batches after s
 	assert.equal(counter.managerCalls, 0);
 });
 
-test("Agent description and field schema descriptions expose pre-generation protocol rules within budget", () => {
+test("Agent description stays a compact API reference within budget", async (t) => {
+	clearSubagentMarker(t);
 	const tool = createAgentTool(nonExecutingRuntime({ managerCalls: 0 }));
-	assert.ok(tool.description.length <= 4500, `description length ${tool.description.length} exceeds 4500`);
+	const desc = tool.description;
+	assert.ok(desc.length <= 1600, `description length ${desc.length} exceeds 1600`);
 	assert.ok(tool.promptSnippet);
 	assert.equal(tool.promptSnippet!.includes("\n"), false);
 	assert.match(tool.promptSnippet!, /only subagent_arr/);
-	assert.match(tool.promptSnippet!, /create=\{mode:create,label,agent_type,prompt,model,thinking\}/);
+	assert.match(tool.promptSnippet!, /create=\{mode:create,label,agent_type,model,thinking,prompt\}/);
 	assert.match(tool.promptSnippet!, /resume=\{mode:resume,label,resume,prompt\}/);
 
-	const desc = tool.description;
-	assert.match(desc, /only the required subagent_arr/);
-	assert.match(desc, /mode must be the exact string "create" or "resume"/);
-	assert.match(desc, /case-sensitive and untrimmed/);
-	assert.match(desc, /never inferred from the presence of a resume field/);
-	assert.match(desc, /running_mode is forbidden/);
-	assert.match(desc, /Do not pass cross-mode fields/);
-	assert.match(desc, /For items with an exact legal mode, prepareArguments runs before schema validation and keeps only the mode whitelist/);
-	assert.match(desc, /cross-mode and unknown extra fields inside such an item are dropped and do not themselves cause schema failure/);
-	assert.match(desc, /non-string or exact empty-string \(""\) values are also dropped so a required field left missing still fails schema validation/);
-	assert.match(desc, /Items without an exact legal mode skip that cleaning, so leftover extra fields on them can fail schema/);
-	assert.match(desc, /extra fields beside subagent_arr \(at the root object\) are never removed by cleaning and always fail schema/);
-	assert.match(desc, /invalid mode \(whose uncleaned items may also retain extra fields\), extra fields beside subagent_arr at the root/);
-	assert.doesNotMatch(desc, /extra schema fields/);
-	assert.match(desc, /never use placeholder IDs|Never use placeholder IDs/);
-	assert.match(desc, /when no real agent_id exists, do a full create/);
-	assert.match(desc, /Resume inherits agent_type, model, and thinking; supply only mode, label, resume, and a new prompt/);
-	assert.match(desc, /unique within one subagent_arr/);
-	assert.match(desc, /single-line without newline/);
-	assert.match(desc, /trimmed length 1-80/);
-	assert.match(desc, /raw string schema maxLength of 80/);
-	assert.match(desc, /model and thinking must both be copied from the same single record of the current ## 当前可用模型（委派候选） directory/);
-	assert.match(desc, /model is that record's exact provider\/modelId/);
-	assert.match(desc, /thinking is exactly that record's thinking= value/);
-	assert.match(desc, /never assemble a combination from the runtime base model catalog \(sharp_agents_runtime_models\) or from thinking_supported lists/);
-	assert.match(desc, /rejects the entire call before execute runs \(native Validation failed for tool "Agent"\)/);
-	assert.match(desc, /invalid_request, unknown_agent, agent_disabled, unknown_resume, model_unavailable, or unsupported_thinking/);
-	assert.match(desc, /other valid items still run/);
-	assert.match(desc, /max_tasks_per_call \(never above 8\), which rejects the whole batch/);
-	assert.match(desc, /Follow the recovery instructions in each returned error message in content first/);
+	assert.match(desc, /One call is one batch/);
+	assert.match(desc, /one list/);
+	assert.match(desc, /subagent_arr: required array of 1-8 items/);
+	assert.match(desc, /create — all 6 fields required/);
+	assert.match(desc, /resume — all 4 fields required/);
+	const fieldNames = (section: string) => [...section.matchAll(/^\s+([a-z_]+):/gm)].map((match) => match[1]);
+	const createSection = desc.slice(desc.indexOf("create —"), desc.indexOf("resume —"));
+	const resumeSection = desc.slice(desc.indexOf("resume —"), desc.indexOf("Rules:"));
+	assert.deepEqual(fieldNames(createSection), ["mode", "label", "agent_type", "model", "thinking", "prompt"]);
+	assert.deepEqual(fieldNames(resumeSection), ["mode", "label", "resume", "prompt"]);
+	assert.match(desc, /never mix fields across modes/);
+	assert.match(desc, /resume inherits agent_type, model, and thinking/);
+	assert.match(desc, /never invent an agent_id/);
+	assert.match(desc, /"Validation failed" means no task ran/);
+	assert.match(desc, /Received arguments/);
+	assert.match(desc, /never resend unchanged/);
+	assert.match(desc, /item-level preflight failure fails only that item; other valid items still run/);
+	assert.match(desc, /Unlike item-level failures, a batch larger than the configured max_tasks_per_call is rejected as a whole/);
+	assert.doesNotMatch(desc, /prepareArguments|whitelist|FailureKind|running_mode|sharp_agents_runtime_models|Reviewer|\bReview\b/);
 
-	const items = AgentParams.properties.subagent_arr.items as unknown as {
-		anyOf: Array<{ properties: Record<string, { description?: string; minLength?: number; maxLength?: number }> }>;
-	};
-	const [createProps, resumeProps] = items.anyOf.map((variant) => variant.properties);
-	assert.ok(createProps && resumeProps);
-	assert.match(createProps.mode?.description ?? "", /case-sensitive, never trimmed or inferred/);
-	assert.match(createProps.mode?.description ?? "", /never running_mode/);
-	assert.match(resumeProps.mode?.description ?? "", /never running_mode/);
-	assert.match(createProps.label?.description ?? "", /maxLength 80/);
-	assert.match(createProps.label?.description ?? "", /unique within this subagent_arr batch/);
-	assert.match(resumeProps.label?.description ?? "", /trimmed length must be 1-80 characters/);
-	assert.match(createProps.agent_type?.description ?? "", /## 当前启用的 Agent/);
-	assert.match(createProps.model?.description ?? "", /provider\/modelId/);
-	assert.match(createProps.model?.description ?? "", /one single record of the current ## 当前可用模型（委派候选） directory/);
-	assert.match(createProps.model?.description ?? "", /never from the runtime base model directory or thinking_supported/);
-	assert.match(createProps.thinking?.description ?? "", /copied exactly from the thinking= field of the same directory record that provided model/);
-	assert.match(createProps.thinking?.description ?? "", /never chosen from the runtime base model directory or thinking_supported/);
-	assert.match(resumeProps.resume?.description ?? "", /never a placeholder or invented ID/);
-	assert.match(resumeProps.prompt?.description ?? "", /inherited from the existing agent and must be omitted/);
+	const shapeError = await prepareValidateAndExecute(tool, {
+		subagent_arr: [{ mode: "create", label: "bad\nlabel", agent_type: "coder", prompt: "work", model: "p/runtime-model", thinking: "low" }],
+	}, {} as ExtensionToolContext);
+	assert.equal(shapeError.result.details.results[0]?.error?.kind, "invalid_request");
+	assert.match(shapeError.result.details.results[0]?.error?.message ?? "", /\{ mode: create, label, agent_type, model, thinking, prompt \}/);
 
 	const createExampleText = desc.match(/^Minimal create: (\{.*\})$/m)?.[1];
 	const resumeExampleText = desc.match(/^Minimal resume: (\{.*\})$/m)?.[1];
 	assert.ok(createExampleText && resumeExampleText);
 	const createExample = JSON.parse(createExampleText) as AgentToolInput;
 	const resumeExample = JSON.parse(resumeExampleText) as AgentToolInput;
-	assert.deepEqual(Object.keys(createExample.subagent_arr[0]!).sort(), ["agent_type", "label", "mode", "model", "prompt", "thinking"]);
-	assert.deepEqual(Object.keys(resumeExample.subagent_arr[0]!).sort(), ["label", "mode", "prompt", "resume"]);
+	assert.deepEqual(Object.keys(createExample), ["subagent_arr"]);
+	assert.deepEqual(Object.keys(resumeExample), ["subagent_arr"]);
+	assert.deepEqual(Object.keys(createExample.subagent_arr[0]!), ["mode", "label", "agent_type", "model", "thinking", "prompt"]);
+	assert.deepEqual(Object.keys(resumeExample.subagent_arr[0]!), ["mode", "label", "resume", "prompt"]);
 	assert.doesNotThrow(() => validateToolArguments(tool, { type: "toolCall", id: "ex-c", name: "Agent", arguments: createExample as never }));
 	assert.doesNotThrow(() => validateToolArguments(tool, { type: "toolCall", id: "ex-r", name: "Agent", arguments: resumeExample as never }));
+
+	const items = AgentParams.properties.subagent_arr.items as unknown as {
+		anyOf: Array<{
+			required: string[];
+			additionalProperties: boolean;
+			properties: Record<string, { description?: string; minLength?: number; maxLength?: number; const?: string; enum?: string[] }>;
+		}>;
+	};
+	const [createVariant, resumeVariant] = items.anyOf;
+	assert.ok(createVariant && resumeVariant);
+	const createProps = createVariant.properties;
+	const resumeProps = resumeVariant.properties;
+	assert.deepEqual(Object.keys(createProps), ["mode", "label", "agent_type", "model", "thinking", "prompt"]);
+	assert.deepEqual(createVariant.required, ["mode", "label", "agent_type", "model", "thinking", "prompt"]);
+	assert.deepEqual(Object.keys(resumeProps), ["mode", "label", "resume", "prompt"]);
+	assert.deepEqual(resumeVariant.required, ["mode", "label", "resume", "prompt"]);
+	assert.equal(createProps.mode?.const, "create");
+	assert.equal(resumeProps.mode?.const, "resume");
+	assert.equal(createVariant.additionalProperties, false);
+	assert.equal(resumeVariant.additionalProperties, false);
+	assert.deepEqual(createProps.label && { min: createProps.label.minLength, max: createProps.label.maxLength }, { min: 1, max: 80 });
+	assert.deepEqual({ min: resumeProps.label!.minLength, max: resumeProps.label!.maxLength }, { min: 1, max: undefined });
+	assert.deepEqual(createProps.thinking?.enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+	for (const [name, prop] of [...Object.entries(createProps), ...Object.entries(resumeProps)]) {
+		const text = prop.description ?? "";
+		assert.ok(text.length > 0 && text.length <= 120, `${name} description length ${text.length}`);
+	}
+	assert.match(createProps.mode?.description ?? "", /"create"/);
+	assert.match(resumeProps.mode?.description ?? "", /"resume"/);
+	assert.match(createProps.label?.description ?? "", /1-80/);
+	assert.match(createProps.label?.description ?? "", /single-line/);
+	assert.match(createProps.label?.description ?? "", /unique in this batch/);
+	assert.match(resumeProps.label?.description ?? "", /1-80/);
+	assert.match(resumeProps.label?.description ?? "", /unique in this batch/);
+	assert.match(createProps.agent_type?.description ?? "", /## 当前启用的 Agent/);
+	assert.match(createProps.model?.description ?? "", /provider\/modelId/);
+	assert.match(createProps.model?.description ?? "", /one ## 当前可用模型（委派候选） record/);
+	assert.match(createProps.thinking?.description ?? "", /same record/);
+	assert.match(createProps.thinking?.description ?? "", /thinking=/);
+	assert.match(createProps.prompt?.description ?? "", /Self-contained/);
+	assert.match(resumeProps.resume?.description ?? "", /Real existing agent_id/);
+	assert.match(resumeProps.resume?.description ?? "", /never invent an ID/);
+	assert.match(resumeProps.prompt?.description ?? "", /inherited/);
+
+	const arrayDescription = (AgentParams.properties.subagent_arr as unknown as { description?: string }).description ?? "";
+	assert.match(arrayDescription, /1-8/);
+	assert.match(arrayDescription, /ordered/);
+	assert.match(arrayDescription, /may be mixed/);
+	assert.match(arrayDescription, /concurrency pool/);
+	assert.match(arrayDescription, /one call is one batch/);
+	assert.doesNotMatch(arrayDescription, /clean|whitelist|before execute|schema failure/i);
 
 	assert.deepEqual(AgentParams.required, ["subagent_arr"]);
 	assert.equal((AgentParams as { additionalProperties?: boolean }).additionalProperties, false);
 	const array = AgentParams.properties.subagent_arr as unknown as { minItems: number; maxItems: number };
 	assert.deepEqual([array.minItems, array.maxItems], [1, 8]);
-	const rawVariants = items.anyOf as unknown as Array<Record<string, unknown>>;
-	assert.equal((rawVariants[0]!.properties as Record<string, { const: string }>).mode!.const, "create");
-	assert.equal((rawVariants[1]!.properties as Record<string, { const: string }>).mode!.const, "resume");
-	assert.deepEqual(createProps.label && { min: createProps.label.minLength, max: createProps.label.maxLength }, { min: 1, max: 80 });
-	assert.deepEqual({ min: resumeProps.label!.minLength, max: resumeProps.label!.maxLength }, { min: 1, max: undefined });
-	assert.deepEqual((createProps.thinking as unknown as { enum: string[] }).enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-	assert.equal(rawVariants[0]!.additionalProperties, false);
-	assert.equal(rawVariants[1]!.additionalProperties, false);
-	assert.deepEqual(rawVariants[0]!.required, ["mode", "label", "agent_type", "prompt", "model", "thinking"]);
-	assert.deepEqual(rawVariants[1]!.required, ["mode", "label", "resume", "prompt"]);
 });
 
 test("unknown_agent, agent_disabled, and resume_unavailable recovery hints reach model-visible content without running invalid items", async (t) => {

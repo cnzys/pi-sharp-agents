@@ -28,6 +28,7 @@ import {
 } from "./routing-context.ts";
 import { runScopedAgentsCommand } from "./scoped-agents.ts";
 import { SessionStore } from "./session-store.ts";
+import { AgentToolGuard } from "./tool-guard.ts";
 import { createAgentTool, type AgentToolRuntime } from "./tool.ts";
 import type { AgentRegistry, ConfigSnapshot, ModelPoolEntry } from "./types.ts";
 
@@ -76,6 +77,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	let runServiceRuntime: RunServiceRuntime | undefined;
 	let runServicePollTimer: ReturnType<typeof setInterval> | undefined;
 	let publishedRunServiceStatus: string | undefined;
+	let toolGuard: AgentToolGuard | undefined;
 	const activeServiceOverlays = new Set<ServicesOverlayComponent>();
 
 	const publishRunServiceStatus = (ctx: ExtensionContext, text: string): void => {
@@ -148,6 +150,8 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 
 	pi.on("session_start", async (_event, ctx) => {
 		stopRunServiceUi(ctx);
+		toolGuard?.dispose();
+		toolGuard = new AgentToolGuard();
 		let initializeFailed = false;
 		try {
 			initialize(ctx);
@@ -207,6 +211,16 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		records?.rebuild(ctx);
 	});
 
+	pi.on("tool_execution_start", (event) => {
+		toolGuard?.handleToolExecutionStart(event);
+	});
+
+	pi.on("tool_execution_end", (event) => {
+		toolGuard?.handleToolExecutionEnd(event);
+	});
+
+	pi.on("context", (event) => toolGuard?.handleContext(event));
+
 	pi.on("before_agent_start", async (event, ctx) => {
 		const { sections, skills } = event.systemPromptOptions;
 		sections.sharp_agents = buildStaticRoutingSection();
@@ -222,6 +236,8 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 
 	pi.on("session_shutdown", async (_event, ctx) => {
 		stopRunServiceUi(ctx);
+		toolGuard?.dispose();
+		toolGuard = undefined;
 		const runtime = runServiceRuntime;
 		const activeManager = manager;
 		const operations = [
@@ -291,6 +307,7 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 		recordDiagnostics: records?.diagnostics ?? [],
 		activeCount: manager?.activeCount() ?? 0,
 		queuedCount: manager?.queuedCount() ?? 0,
+		...(toolGuard ? { agentSchemaGuard: toolGuard.diagnostics() } : {}),
 	}));
 
 	const agentToolRuntime: AgentToolRuntime = {

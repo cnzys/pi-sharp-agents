@@ -41,17 +41,17 @@ import type {
 const CreateTaskItem = Type.Object(
 	{
 		mode: Type.Literal("create", {
-			description: "Exact literal \"create\": case-sensitive, never trimmed or inferred from other fields, never running_mode. Create items accept only mode, label, agent_type, prompt, model, thinking",
+			description: "Exact literal \"create\" (case-sensitive).",
 		}),
 		label: Type.String({
-			description: "Required concise task title in the user's language; not a model, thinking level, agent_type, or model-pool combination label. Single-line (no newline or NUL), unique within this subagent_arr batch, trimmed length 1-80, and raw string also capped at maxLength 80",
+			description: "Task title in the user's language: single-line, 1-80 chars, unique in this batch.",
 			minLength: 1,
 			maxLength: 80,
 		}),
-		agent_type: Type.String({ description: "Required exact enabled agent_type from the current ## 当前启用的 Agent directory. No implicit fallback and no invented types" }),
-		prompt: Type.String({ description: "Required self-contained delegated task with goal, scope, and acceptance criteria" }),
-		model: Type.String({ description: "Required exact provider/modelId copied from one single record of the current ## 当前可用模型（委派候选） directory; never from the runtime base model directory or thinking_supported" }),
-		thinking: StringEnum(THINKING_LEVELS, { description: "Required explicit single reasoning level copied exactly from the thinking= field of the same directory record that provided model; never chosen from the runtime base model directory or thinking_supported" }),
+		agent_type: Type.String({ description: "Exact enabled agent name from ## 当前启用的 Agent." }),
+		model: Type.String({ description: "Exact provider/modelId from one ## 当前可用模型（委派候选） record." }),
+		thinking: StringEnum(THINKING_LEVELS, { description: "Exact thinking= value from the same record that supplied model." }),
+		prompt: Type.String({ description: "Self-contained task instructions: goal, scope, and acceptance criteria." }),
 	},
 	{ additionalProperties: false },
 );
@@ -59,14 +59,14 @@ const CreateTaskItem = Type.Object(
 const ResumeTaskItem = Type.Object(
 	{
 		mode: Type.Literal("resume", {
-			description: "Exact literal \"resume\": case-sensitive, never trimmed or inferred from the resume field, never running_mode. Resume items accept only mode, label, resume, prompt",
+			description: "Exact literal \"resume\" (case-sensitive).",
 		}),
 		label: Type.String({
-			description: "Required for resume: a new concise title for this run, generated from the current task in the user's language; trimmed length must be 1-80 characters, single-line (no newline or NUL), and unique within this subagent_arr batch",
+			description: "New title for this run: single-line, 1-80 chars after trim, unique in this batch.",
 			minLength: 1,
 		}),
-		resume: Type.String({ description: "Required real existing agent_id copied from an earlier visible run in this parent branch; never a placeholder or invented ID (if none exists, use mode=create)" }),
-		prompt: Type.String({ description: "Required new instructions for this resume run; agent_type, model, and thinking are inherited from the existing agent and must be omitted" }),
+		resume: Type.String({ description: "Real existing agent_id from an earlier visible run; never invent an ID." }),
+		prompt: Type.String({ description: "New instructions; agent_type, model, and thinking are inherited." }),
 	},
 	{ additionalProperties: false },
 );
@@ -78,7 +78,7 @@ export const AgentParams = Type.Object(
 		subagent_arr: Type.Array(TaskItem, {
 			minItems: 1,
 			maxItems: MAX_TASKS_PER_CALL,
-			description: "Required create and resume tasks sharing one ordered batch and the shared concurrency pool; combine all independent new and follow-up work in this single array. Only subagent_arr is accepted; schema failure rejects the whole call before execute",
+			description: "Required ordered array of 1-8 tasks; create and resume items may be mixed; one call is one batch sharing one concurrency pool.",
 		}),
 	},
 	{ additionalProperties: false },
@@ -105,7 +105,7 @@ interface PreparedTask {
 
 const CREATE_FIELDS = ["mode", "label", "agent_type", "prompt", "model", "thinking"] as const;
 const RESUME_FIELDS = ["mode", "label", "resume", "prompt"] as const;
-const CREATE_SHAPE = "{ mode: create, label, agent_type, prompt, model, thinking }";
+const CREATE_SHAPE = "{ mode: create, label, agent_type, model, thinking, prompt }";
 const CREATE_SHAPE_HINT = `Use the complete create shape ${CREATE_SHAPE} and omit resume.`;
 const RESUME_OR_CREATE_HINT = `Resume with the real agent_id returned by an earlier visible run, or use mode=create with ${CREATE_SHAPE}; never invent an ID.`;
 const CREATE_MODEL_RECOVERY = "Copy model and thinking from the same single record of the current ## 当前可用模型（委派候选） catalog: model must equal that record's model= value and thinking must equal that record's thinking= value exactly; never take either from the runtime base model catalog or from thinking_supported.";
@@ -339,20 +339,25 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		name: "Agent",
 		label: "Agent",
 		description:
-			"Use only the required subagent_arr array, including for one task. " +
-			"Every item requires mode=create or mode=resume. mode must be the exact string \"create\" or \"resume\": matching is case-sensitive and untrimmed, mode is never inferred from the presence of a resume field, and running_mode is forbidden. " +
-			"Create items require only mode, label, agent_type, prompt, model, and thinking; resume items require only mode, label, resume, and prompt and inherit the existing agent configuration. " +
-			"Do not pass cross-mode fields (never resume on create; never agent_type, model, or thinking on resume). For items with an exact legal mode, prepareArguments runs before schema validation and keeps only the mode whitelist: cross-mode and unknown extra fields inside such an item are dropped and do not themselves cause schema failure, whereas non-string or exact empty-string (\"\") values are also dropped so a required field left missing still fails schema validation. Items without an exact legal mode skip that cleaning, so leftover extra fields on them can fail schema; extra fields beside subagent_arr (at the root object) are never removed by cleaning and always fail schema. " +
-			"For create, omit resume and never invent an ID; for resume, use the real agent_id returned by an earlier visible run. Never use placeholder IDs such as \"none\" or \"create\"; when no real agent_id exists, do a full create. " +
-			"\nMinimal create: {\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"prompt\":\"只读调查认证模块，返回相关文件、入口函数和调用关系，不要修改文件。\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\"}]}\n" +
-			"Minimal resume: {\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<从上一次已持久化的运行结果中复制的真实 agent_id>\",\"prompt\":\"根据最新类型错误继续修复登录接口。\"}]}\n" +
-			"Every new task and resume run requires a concise task-specific label in the user's language; labels are titles, not model-pool combination identifiers. " +
-			"Multiple tasks may use the same model and thinking level when their task labels are distinct. " +
-			"Labels must be unique within one subagent_arr and single-line without newline (\\n, \\r) or NUL, with trimmed length 1-80; create labels also have a raw string schema maxLength of 80, while resume labels are bounded at runtime after trim. " +
-			"For create, model and thinking must both be copied from the same single record of the current ## 当前可用模型（委派候选） directory: model is that record's exact provider/modelId and thinking is exactly that record's thinking= value; never assemble a combination from the runtime base model catalog (sharp_agents_runtime_models) or from thinking_supported lists. Resume inherits agent_type, model, and thinking; supply only mode, label, resume, and a new prompt. " +
-			"Error stages: (1) schema validation rejects the entire call before execute runs (native Validation failed for tool \"Agent\") on missing required fields (including required values dropped as non-string or \"\"), invalid mode (whose uncleaned items may also retain extra fields), extra fields beside subagent_arr at the root, over-80 raw create labels, or non-enum thinking — fix and resend the batch; (2) execute preflight failures such as invalid_request, unknown_agent, agent_disabled, unknown_resume, model_unavailable, or unsupported_thinking normally fail only the affected items and other valid items still run, except batch size above the configured max_tasks_per_call (never above 8), which rejects the whole batch. Follow the recovery instructions in each returned error message in content first. " +
-			"No automatic replacement of a requested model or thinking level, direct chat, steering, or JavaScript workflow orchestration.",
-		promptSnippet: "Agent accepts only subagent_arr: create={mode:create,label,agent_type,prompt,model,thinking}; resume={mode:resume,label,resume,prompt} with a real agent_id, never an invented ID",
+			"Delegate tasks to persistent subagent processes. One call is one batch: items run in order and results return as one list sharing one concurrency pool.\n" +
+			"subagent_arr: required array of 1-8 items; each item is exactly one shape.\n" +
+			"create — all 6 fields required:\n" +
+			"  mode: \"create\"\n" +
+			"  label: task title, single-line, 1-80 chars, unique in this batch\n" +
+			"  agent_type: exact enabled name from ## 当前启用的 Agent\n" +
+			"  model: exact provider/modelId from one ## 当前可用模型（委派候选） record\n" +
+			"  thinking: that same record's thinking= value\n" +
+			"  prompt: self-contained instructions (goal, scope, acceptance criteria)\n" +
+			"resume — all 4 fields required:\n" +
+			"  mode: \"resume\"\n" +
+			"  label: new title for this run, same rules\n" +
+			"  resume: real agent_id from an earlier visible run\n" +
+			"  prompt: new instructions\n" +
+			"Rules: an item accepts only its own shape's fields; never mix fields across modes; resume inherits agent_type, model, and thinking; never invent an agent_id.\n" +
+			"Minimal create: {\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\",\"prompt\":\"只读调查认证模块，返回入口函数与调用关系。\"}]}\n" +
+			"Minimal resume: {\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<real agent_id>\",\"prompt\":\"继续修复登录接口。\"}]}\n" +
+			"Errors: \"Validation failed\" means no task ran; fix the item against Received arguments and resend, never resend unchanged. An item-level preflight failure fails only that item; other valid items still run. Unlike item-level failures, a batch larger than the configured max_tasks_per_call is rejected as a whole. Each returned error message states its fix.",
+		promptSnippet: "Agent accepts only subagent_arr: create={mode:create,label,agent_type,model,thinking,prompt}; resume={mode:resume,label,resume,prompt} with a real agent_id, never an invented ID",
 		parameters: AgentParams,
 		executionMode: "parallel",
 		prepareArguments: prepareAgentArguments,

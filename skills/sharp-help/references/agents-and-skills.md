@@ -35,19 +35,9 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 
 ## 委派参数与排障参考
 
-模型调用前以 `Agent` 工具 `description`、参数 schema 的字段 `description` 和一行 `promptSnippet` 为准；运行期纠错看工具返回 `content`，不能只看 `details`。`subagent_arr` 是唯一顶层参数，长度 `1..8`；每项显式使用精确 `mode: "create"` 或 `mode: "resume"`，不根据 `resume` 推断、不 trim、不忽略大小写，禁止用 `running_mode` 代替。
+模型调用前以 `Agent` 工具 `description`、参数 schema 的字段 `description` 和一行 `promptSnippet` 为准；运行期纠错看工具返回 `content`，不能只看 `details`。完整字段表、`prepareArguments` 兼容语义和错误阶段见 sharp-help 主文档的「新建与 resume」节；此处只保留排障要点。
 
-| 字段 | 类型 | 必填模式 | 约束与默认值 |
-| --- | --- | --- | --- |
-| `mode` | string | create、resume | 精确 `"create"` 或 `"resume"`，无默认值 |
-| `label` | string | create、resume | 本轮用户语言短标题，无默认值；单行无换行/NUL，trim 后 1–80 字符。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度 |
-| `agent_type` | string | create | 当前启用目录中的精确类型，无默认值 |
-| `prompt` | string | create、resume | 本轮完整、自包含指令，无默认值 |
-| `model` | string | create | 从当前委派候选目录的同一条记录复制的精确 `provider/modelId`，无默认值；resume 继承 |
-| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值；必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选；resume 继承 |
-| `resume` | string | resume | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；不得编造或使用占位 ID |
-
-参数链路为 `prepareArguments` → Pi schema 校验 → `execute`：mode 不合法时整次调用在 execute 前被 Pi 拒绝，返回原生 `Validation failed for tool "Agent"`，不返回扩展的 `invalid_request` 数组。mode 合法后，prepare 按模式复制白名单字段，丢弃跨模式/未知字段，剔除非字符串和精确空串 `""`，不修改原对象；随后严格 schema 拒绝缺失必填字段、create label 原串超长或 thinking 非枚举。通过 schema 后，单项预检失败返回 `invalid_request` 且其他合法项继续；超过配置 `max_tasks_per_call`（且不超过 schema 的 8 项）时整批拒绝。
+`subagent_arr` 是唯一顶层参数，长度 `1..8`；每项显式使用精确 `mode: "create"` 或 `mode: "resume"`，不根据 `resume` 推断、不 trim、不忽略大小写，禁止用 `running_mode` 代替；没有真实现存 `agent_id` 时必须完整 create。schema 校验失败不进入 `execute`，不返回扩展的 `invalid_request` 结果数组。为减少原样重发，扩展记录 `Agent` 的 schema 失败：首次失败只记录，同一失败签名第二次出现后在下一次模型请求前追加一次纠正消息，只纠正、不自动执行；成功或失败签名变化后重置。诊断计数 `schemaRejected` 与 `identicalResend` 可在 `/agents` 诊断中查看。这些机制不能根除模型参数错误。通过 schema 后，单项预检失败返回 `invalid_request` 且其他合法项继续；超过配置 `max_tasks_per_call`（且不超过 schema 的 8 项）时整批拒绝。
 
 运行期 `kind` 与恢复方向：
 
