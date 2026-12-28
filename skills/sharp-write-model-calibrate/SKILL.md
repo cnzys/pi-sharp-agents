@@ -49,12 +49,12 @@ node "scripts/calibration-path.mjs" --model-id "<modelId>" --agent-dir "<agentDi
 
 脚本编码规则：大写 ASCII 字母与 `*` 额外编码为 `%XX`（大写十六进制），若整个模型 ID 命中 Windows 保留设备名（`con`、`prn`、`aux`、`nul`、`com1`–`com9`、`lpt1`–`lpt9` 等）则首字符也编码，其余字符用 `encodeURIComponent` 编码，避免大小写不敏感文件系统冲突与路径穿越。常见示例：
 
-| 模型 ID | 输出文件名 |
-| --- | --- |
-| `k3.1-pro` | `k3.1-pro.toml` |
-| `Foo` | `%46oo.toml` |
-| `foo` | `foo.toml` |
-| `con` | `%63on.toml` |
+| 模型 ID          | 输出文件名                    |
+| ---------------- | ----------------------------- |
+| `k3.1-pro`       | `k3.1-pro.toml`               |
+| `Foo`            | `%46oo.toml`                  |
+| `foo`            | `foo.toml`                    |
+| `con`            | `%63on.toml`                  |
 | `vendor/Model:A` | `vendor%2F%4Dodel%3A%41.toml` |
 
 不要手工简化或改写脚本生成的文件名。
@@ -63,11 +63,11 @@ node "scripts/calibration-path.mjs" --model-id "<modelId>" --agent-dir "<agentDi
 
 先检查并读取脚本输出的文件（不存在则按新文件处理），再按用户请求写入。文件为 TOML，解析时去除 BOM。**只允许顶层三个可选键**，且值必须是字符串（string），不允许任何其他顶层键或嵌套表：
 
-| 键 | 注入范围 | 说明 |
-| --- | --- | --- |
-| `common` | 主 Agent + 子 Agent | 主子共有的校准规则（可选，string） |
-| `main` | 仅主 Agent | 只对主 Agent 生效的规则（可选，string） |
-| `subagent` | 仅子 Agent | 只对子 Agent 生效的规则（可选，string） |
+| 键         | 注入范围            | 说明                                    |
+| ---------- | ------------------- | --------------------------------------- |
+| `common`   | 主 Agent + 子 Agent | 主子共有的校准规则（可选，string）      |
+| `main`     | 仅主 Agent          | 只对主 Agent 生效的规则（可选，string） |
+| `subagent` | 仅子 Agent          | 只对子 Agent 生效的规则（可选，string） |
 
 其他键或非字符串值会导致解析/校验报错并跳过本次校准（不会注入该文件），因此必须严格只写这三个键的字符串值。
 

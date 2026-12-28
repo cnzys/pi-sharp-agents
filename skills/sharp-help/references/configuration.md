@@ -38,11 +38,11 @@
 
 主扩展每次 `before_agent_start` 按固定顺序写入四个命名 section，Pi 分别包装为 `<sharp_agents>`、`<sharp_agents_agents>`、`<sharp_agents_models>`、`<sharp_agents_runtime_models>`。四个键始终非空、不删除：
 
-| section 键 | 固定内容 |
-| --- | --- |
-| `sharp_agents` | 纯静态 routing 契约，不含动态 agent、模型目录、配置路径、初始化状态或错误文本 |
-| `sharp_agents_agents` | `## 当前启用的 Agent`，仅列当前 `scopedAgents` 允许的类型 |
-| `sharp_agents_models` | `## 当前可用模型（委派候选）`；配置失败时明确无候选，初始化提示只附在本 section 末尾 |
+| section 键                    | 固定内容                                                                                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sharp_agents`                | 纯静态 routing 契约，不含动态 agent、模型目录、配置路径、初始化状态或错误文本                                                                                     |
+| `sharp_agents_agents`         | `## 当前启用的 Agent`，仅列当前 `scopedAgents` 允许的类型                                                                                                         |
+| `sharp_agents_models`         | `## 当前可用模型（委派候选）`；配置失败时明确无候选，初始化提示只附在本 section 末尾                                                                              |
 | `sharp_agents_runtime_models` | `## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）`，完整运行时模型不受 scope 或模型池限制，逐项的 `thinking_supported` 只供配置助手使用，不是委派候选 |
 
 动态字段在写入 XML section 前压平换行并转义 `|`、`&`、`<`、`>`，防止 description、tags、label 或错误文本伪造闭合标签。agent 按 `name` 码点排序；候选模型按完整 `provider/modelId`、固定 thinking 顺序（`off,minimal,low,medium,high,xhigh,max`）和 label 码点排序；运行时模型先按 provider、再按 id 码点排序。因此目录文本不依赖 TOML 键序、`getAvailable()` 返回顺序或 agent 插入顺序。
@@ -65,18 +65,18 @@
 
 用户级配置先应用于默认值，受信任项目级配置再覆盖它显式给出的 `execution` 字段。未给出的字段保留用户级值或内置默认值。`scoped_agents`、`subagent` 和 `model_pool` 只能出现在用户级文件；项目级文件只要含其中任一表，即使表为空，也会使整份配置加载失败。
 
-| 字段 | 类型 | 默认值 | 取值与校验 |
-| --- | --- | --- | --- |
-| `version` | integer | `1` | 可省略；出现时只能是整数 `1` |
-| `execution.max_tasks_per_call` | integer | `8` | `1..8`；限制一次 `Agent` 调用的任务数，工具本身也最多接受 8 项 |
-| `execution.max_concurrency` | integer | `4` | `1..8`；所有 `Agent` 调用共享的并发上限，其余任务排队 |
-| `execution.task_timeout_sec` | integer | `900` | `1..86400`，单位为秒；任务执行超时限制 |
-| `execution.agent_scope` | string | `"user"` | 只能是 `"user"`、`"project"`、`"both"`；控制自定义 agent 的发现层级，内置 agent 始终保留 |
-| `execution.confirm_project_agents` | boolean | `true` | 运行项目级 agent 前是否请求确认；`false` 不绕过项目信任或 `agent_scope` |
-| `scoped_agents.enabled` | string[] | 未设置 | 仅用户级；元素必须是非空字符串，解析时 trim 并去重 |
-| `subagent.extensions` | string[] | `[]` | 仅用户级；支持 npm、git、HTTPS、`file://` 本地文件 URL 和本地路径；`builtin:`、其他协议及 SCP `git@host:` 写法在配置加载时使整份配置原子失败；每项必须是已 trim 的非空单行字符串，解析时去重，拒绝换行和 NUL |
-| `model_pool.excluded_models` | string[] | `[]` | 仅用户级；对完整 `provider/modelId` 做精确匹配；必须是字符串数组，每项非空、已 trim 且不含换行或 NUL；类型、取值或未知字段错误使 `loadConfiguration` 原子失败 |
-| `model_pool.excluded_prefixes` | string[] | `[]` | 仅用户级；对完整 `provider/modelId` 使用 `startsWith` 前缀匹配；必须是字符串数组，每项非空、已 trim 且不含换行或 NUL；类型、取值或未知字段错误使 `loadConfiguration` 原子失败 |
+| 字段                               | 类型     | 默认值   | 取值与校验                                                                                                                                                                                                   |
+| ---------------------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `version`                          | integer  | `1`      | 可省略；出现时只能是整数 `1`                                                                                                                                                                                 |
+| `execution.max_tasks_per_call`     | integer  | `8`      | `1..8`；限制一次 `Agent` 调用的任务数，工具本身也最多接受 8 项                                                                                                                                               |
+| `execution.max_concurrency`        | integer  | `4`      | `1..8`；所有 `Agent` 调用共享的并发上限，其余任务排队                                                                                                                                                        |
+| `execution.task_timeout_sec`       | integer  | `900`    | `1..86400`，单位为秒；任务执行超时限制                                                                                                                                                                       |
+| `execution.agent_scope`            | string   | `"user"` | 只能是 `"user"`、`"project"`、`"both"`；控制自定义 agent 的发现层级，内置 agent 始终保留                                                                                                                     |
+| `execution.confirm_project_agents` | boolean  | `true`   | 运行项目级 agent 前是否请求确认；`false` 不绕过项目信任或 `agent_scope`                                                                                                                                      |
+| `scoped_agents.enabled`            | string[] | 未设置   | 仅用户级；元素必须是非空字符串，解析时 trim 并去重                                                                                                                                                           |
+| `subagent.extensions`              | string[] | `[]`     | 仅用户级；支持 npm、git、HTTPS、`file://` 本地文件 URL 和本地路径；`builtin:`、其他协议及 SCP `git@host:` 写法在配置加载时使整份配置原子失败；每项必须是已 trim 的非空单行字符串，解析时去重，拒绝换行和 NUL |
+| `model_pool.excluded_models`       | string[] | `[]`     | 仅用户级；对完整 `provider/modelId` 做精确匹配；必须是字符串数组，每项非空、已 trim 且不含换行或 NUL；类型、取值或未知字段错误使 `loadConfiguration` 原子失败                                                |
+| `model_pool.excluded_prefixes`     | string[] | `[]`     | 仅用户级；对完整 `provider/modelId` 使用 `startsWith` 前缀匹配；必须是字符串数组，每项非空、已 trim 且不含换行或 NUL；类型、取值或未知字段错误使 `loadConfiguration` 原子失败                                |
 
 `agent_scope` 的三个值含义如下：
 
@@ -136,14 +136,14 @@ confirm_project_agents = true
 
 这些内置扩展始终自动加载，无需写入白名单；`builtin:` 条目会被拒绝。四个内置扩展之后，子进程还会自动用 `-e` 加载内置模型校准入口 `src/calibrate-extension.ts`（绝对路径），再加载服务运行 companion 入口 `src/run-service-extension.ts`（绝对路径），然后才加载用户白名单项，顺序由 `Set` 去重。内置校准默认在主、子 Agent 都生效，无需也不能只靠把校准入口写进白名单来启用。校准入口是轻量独立文件，只注册 `session_start`（创建校准目录）和 `before_agent_start`（写 `model_calibrate` section），不注册 `Agent` 工具或 `/agents`、`/scoped-agents` 命令，不存在委派工具冲突。服务 companion 只注册 `run_service`，把请求转发给主会话，不启动本地服务进程，也不提供继续委派能力；它无需写入白名单。
 
-| 来源 | 示例 | 路径或解析规则 |
-| --- | --- | --- |
-| npm 包源 | `npm:@scope/pi-tools@1.0.0` | 按 Pi 包源规则安装或加载 |
-| git 仓库源 | `git:github.com/example/pi-tools@v1` | 按 Pi 包源规则获取 |
-| HTTPS 源 | `https://github.com/example/pi-tools` | 按 Pi 扩展源规则处理 |
+| 来源                   | 示例                                    | 路径或解析规则                                                                                                                                                               |
+| ---------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm 包源               | `npm:@scope/pi-tools@1.0.0`             | 按 Pi 包源规则安装或加载                                                                                                                                                     |
+| git 仓库源             | `git:github.com/example/pi-tools@v1`    | 按 Pi 包源规则获取                                                                                                                                                           |
+| HTTPS 源               | `https://github.com/example/pi-tools`   | 按 Pi 扩展源规则处理                                                                                                                                                         |
 | `file://` 本地文件 URL | `file:///absolute/path/to/extension.ts` | 必须以小写 `file://` 开头且能转成绝对本地路径；用 `fileURLToPath` 转为本地绝对路径（支持 `file://localhost/`、`%20` 等编码解码），与本地路径写法一起按解析后的路径字符串去重 |
-| 本地路径 | `./extensions/local.ts` | 相对路径以 `config.toml` 所在目录为 base，不以主会话工作目录为 base |
-| home 路径 | `~/extensions/custom.ts` | `~` 路径扩展到用户 home |
+| 本地路径               | `./extensions/local.ts`                 | 相对路径以 `config.toml` 所在目录为 base，不以主会话工作目录为 base                                                                                                          |
+| home 路径              | `~/extensions/custom.ts`                | `~` 路径扩展到用户 home                                                                                                                                                      |
 
 完整示例：
 
@@ -198,31 +198,31 @@ extensions = [
 
 模型池不设置顶层 `version`。顶层只允许 `models` 表；空文件、没有 `models` 或空的 `models` 表都是合法的空池。每个 `models` 子表表示一个精确 `model + thinking` 组合。
 
-| 字段 | 类型 | 必填 | 默认值与校验 |
-| --- | --- | --- | --- |
-| `model` | string | 是 | 完整、非空、已 trim 且无换行/NUL 的 `provider/modelId`；必须有非空 provider 和 modelId，modelId 内可以继续含 `/` |
-| `thinking` | string | 是 | 只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一；成为候选时还须 Pi 运行时支持 |
-| `level` | string | 是 | 模型组合等级（简称模型等级）；精确单值字符串，只接受 `M0`/`M1`/`M2`/`M3` 之一 |
-| `label` | string | 是 | 非空、已 trim 且无换行/NUL；必须等于表键和下述派生 label |
-| `modalities` | string[] | 否 | 默认 `["text"]`；字符串项遵循非空、trim、无换行/NUL 校验；运行目录展示它与运行时输入模态的交集 |
+| 字段         | 类型     | 必填 | 默认值与校验                                                                                                     |
+| ------------ | -------- | ---- | ---------------------------------------------------------------------------------------------------------------- |
+| `model`      | string   | 是   | 完整、非空、已 trim 且无换行/NUL 的 `provider/modelId`；必须有非空 provider 和 modelId，modelId 内可以继续含 `/` |
+| `thinking`   | string   | 是   | 只能是 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一；成为候选时还须 Pi 运行时支持              |
+| `level`      | string   | 是   | 模型组合等级（简称模型等级）；精确单值字符串，只接受 `M0`/`M1`/`M2`/`M3` 之一                                    |
+| `label`      | string   | 是   | 非空、已 trim 且无换行/NUL；必须等于表键和下述派生 label                                                         |
+| `modalities` | string[] | 否   | 默认 `["text"]`；字符串项遵循非空、trim、无换行/NUL 校验；运行目录展示它与运行时输入模态的交集                   |
 
 `level` 表示固定 `model + thinking` 组合的模型组合等级，同一模型不同 thinking 可以配置不同等级。模型等级 `Mn`（ModelLevel N）与任务难度 `Tn`（TaskLevel N）相互区分，也不等同于 thinking：
 
-| 模型等级 | 含义 |
-| --- | --- |
-| `M0` | 几乎无思考能力的小模型 |
-| `M1` | 有一定思考能力，但参数量不大、长任务表现欠缺 |
-| `M2` | 主流中高档模型，bench 表现不错，长任务优于 `M1`，可胜任大多数困难任务，是模型池绝对主力 |
-| `M3` | 旗舰顶级模型，因资费/额度限制一般不轻易使用，用于拔高整个模型池的能力上限 |
+| 模型等级 | 含义                                                                                    |
+| -------- | --------------------------------------------------------------------------------------- |
+| `M0`     | 几乎无思考能力的小模型                                                                  |
+| `M1`     | 有一定思考能力，但参数量不大、长任务表现欠缺                                            |
+| `M2`     | 主流中高档模型，bench 表现不错，长任务优于 `M1`，可胜任大多数困难任务，是模型池绝对主力 |
+| `M3`     | 旗舰顶级模型，因资费/额度限制一般不轻易使用，用于拔高整个模型池的能力上限               |
 
 任务难度 `Tn` 只描述任务本身：
 
-| 任务难度 | 含义 |
-| --- | --- |
-| `T0` | 简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务 |
-| `T1` | 风险低、规则明确或实现路径清晰的工程任务 |
-| `T2` | 需要较强推理、综合分析或架构判断的任务 |
-| `T3` | 极高难度或极高风险的任务 |
+| 任务难度 | 含义                                                                 |
+| -------- | -------------------------------------------------------------------- |
+| `T0`     | 简单信息检索与获取、日志筛选与统计、文本翻译等不太依赖思考能力的任务 |
+| `T1`     | 风险低、规则明确或实现路径清晰的工程任务                             |
+| `T2`     | 需要较强推理、综合分析或架构判断的任务                               |
+| `T3`     | 极高难度或极高风险的任务                                             |
 
 目录行展示为 `level=M2`，标签展示为 `tags=图片识别`。普通路由在硬限制过滤后的可执行已配置组合中按以下顺序选择：`Tn` 优先 `Mn`，无同级就近向上 `M(n+1)..M3`，同级和更高都没有时允许就近向下 `M(n-1)..M0` 兜底。完整偏好顺序为：
 
@@ -282,10 +282,10 @@ modalities = ["text", "image"]
 
 模型排除配置位于用户级 `<agent-dir>/sharp-agents/config.toml` 的 `[model_pool]` 表，由用户手动维护，不支持项目级覆盖。配置助手只读取它，不创建或修改 `config.toml`。运行时 `loadConfiguration` 读取并校验字段类型与取值，非法类型或非法值使整份配置原子失败；但运行时不用排除项过滤候选，因此排除项不影响 `buildModelCatalog`、`resolveModel`、resume 或 `scopedModels`，仅供 `sharp-write-model-pool` 过滤构建候选。
 
-| 字段 | 类型 | 默认值 | 匹配规则 |
-| --- | --- | --- | --- |
-| `excluded_models` | string[] | `[]` | 对完整 `provider/modelId` 做精确匹配 |
-| `excluded_prefixes` | string[] | `[]` | 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配 |
+| 字段                | 类型     | 默认值 | 匹配规则                                             |
+| ------------------- | -------- | ------ | ---------------------------------------------------- |
+| `excluded_models`   | string[] | `[]`   | 对完整 `provider/modelId` 做精确匹配                 |
+| `excluded_prefixes` | string[] | `[]`   | 对完整 `provider/modelId` 使用 `startsWith` 前缀匹配 |
 
 `config.toml` 不存在、`[model_pool]` 表不存在或字段省略时按空数组 `[]` 处理。一个模型命中任一规则就被配置助手排除；同时命中多条规则时，在排除统计中只计一次。非法 TOML、`[model_pool]` 未知字段、字段类型错误、非法值或读取失败会阻止配置助手写入模型池。
 
@@ -398,12 +398,12 @@ tools: read, grep, find, ls
 
 常见编码示例：
 
-| model.id | 校准文件名 |
-| --- | --- |
-| `k3.1-pro` | `k3.1-pro.toml` |
-| `Foo` | `%46oo.toml` |
-| `foo` | `foo.toml` |
-| `con` | `%63on.toml` |
+| model.id         | 校准文件名                    |
+| ---------------- | ----------------------------- |
+| `k3.1-pro`       | `k3.1-pro.toml`               |
+| `Foo`            | `%46oo.toml`                  |
+| `foo`            | `foo.toml`                    |
+| `con`            | `%63on.toml`                  |
 | `vendor/Model:A` | `vendor%2F%4Dodel%3A%41.toml` |
 
 ### TOML 格式与主/子拼接
@@ -412,11 +412,11 @@ tools: read, grep, find, ls
 
 顶层仅允许以下三个可选键：
 
-| 键 | 类型 | 必填 | 默认值 | 取值约束与作用 |
-| --- | --- | --- | --- | --- |
-| `common` | string | 否 | 未设置（按空处理） | 主、子 Agent 都注入；推荐 `'''` 多行字面串，串内不可含连续三个单引号 `'''` |
-| `main` | string | 否 | 未设置（按空处理） | 仅主 Agent 注入；约束同上 |
-| `subagent` | string | 否 | 未设置（按空处理） | 仅子 Agent 注入；约束同上 |
+| 键         | 类型   | 必填 | 默认值             | 取值约束与作用                                                             |
+| ---------- | ------ | ---- | ------------------ | -------------------------------------------------------------------------- |
+| `common`   | string | 否   | 未设置（按空处理） | 主、子 Agent 都注入；推荐 `'''` 多行字面串，串内不可含连续三个单引号 `'''` |
+| `main`     | string | 否   | 未设置（按空处理） | 仅主 Agent 注入；约束同上                                                  |
+| `subagent` | string | 否   | 未设置（按空处理） | 仅子 Agent 注入；约束同上                                                  |
 
 完整三键示例：
 

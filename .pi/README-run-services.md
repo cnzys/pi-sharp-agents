@@ -42,13 +42,13 @@ cwd = "."
 
 工具名固定为 `run_service`，只接受五个 action。字段校验严格，未知字段或跨 action 字段会被拒绝。
 
-| action | 参数 | 行为 |
-| --- | --- | --- |
-| `start` | `service`、`command`、`cwd`、可选 `env`、`port` | 启动服务，或返回同名活动任务 |
-| `status` | `service` | 返回当前任务状态、PID、端口、退出信息等 |
-| `logs` | `service`、可选 `tail_lines`、`tail_bytes` | 读取 stdout/stderr 日志尾部 |
-| `stop` | `service` | 请求停止服务，需用 `status` 确认最终状态 |
-| `list` | 无 | 列出当前主会话 manager 中的服务 |
+| action   | 参数                                            | 行为                                     |
+| -------- | ----------------------------------------------- | ---------------------------------------- |
+| `start`  | `service`、`command`、`cwd`、可选 `env`、`port` | 启动服务，或返回同名活动任务             |
+| `status` | `service`                                       | 返回当前任务状态、PID、端口、退出信息等  |
+| `logs`   | `service`、可选 `tail_lines`、`tail_bytes`      | 读取 stdout/stderr 日志尾部              |
+| `stop`   | `service`                                       | 请求停止服务，需用 `status` 确认最终状态 |
+| `list`   | 无                                              | 列出当前主会话 manager 中的服务          |
 
 `service` 在除 `list` 外都必填，必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`，即以字母或数字开头，后续可含字母、数字、点、下划线和连字符。
 
@@ -69,15 +69,15 @@ overlay 列表和选中服务详情展示以下信息：
 
 内容区宽度足够时，列表表头依次显示 `service`、`status`、`pid`、`port`、`uptime` 和 `taskId`；选中服务详情另行显示时长、任务 ID 和日志路径。窄屏会按宽度隐藏部分列或详情，不改变服务数据。
 
-| 按键 | 列表视图 | 日志视图 |
-| --- | --- | --- |
-| `↑↓` | 循环选择服务 | 逐行滚动 |
-| `PgUp`/`PgDn` | 不处理 | 翻页滚动 |
-| `r` | 立即刷新 | 立即刷新 |
-| `l` | 打开选中服务的日志 | 不处理 |
-| `s` | 请求停止选中服务 | 不处理 |
-| `q` | 关闭 overlay | 关闭 overlay |
-| `Esc` | 关闭 overlay | 返回列表 |
+| 按键          | 列表视图           | 日志视图     |
+| ------------- | ------------------ | ------------ |
+| `↑↓`          | 循环选择服务       | 逐行滚动     |
+| `PgUp`/`PgDn` | 不处理             | 翻页滚动     |
+| `r`           | 立即刷新           | 立即刷新     |
+| `l`           | 打开选中服务的日志 | 不处理       |
+| `s`           | 请求停止选中服务   | 不处理       |
+| `q`           | 关闭 overlay       | 关闭 overlay |
+| `Esc`         | 关闭 overlay       | 返回列表     |
 
 日志视图显示选中服务日志的尾部，并标记输出是否因行数或字节上限而截断；它每秒重新读取尾部，不是实时日志流。
 
@@ -157,21 +157,21 @@ overlay 列表和选中服务详情展示以下信息：
 
 ## 常见错误
 
-| 错误码 | 处理 |
-| --- | --- |
+| 错误码                                                | 处理                                                                    |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- |
 | `invalid_run_service_arguments` / `invalid_arguments` | schema 或 manager 校验失败；按字段路径修正，launch 字段只能用于 `start` |
-| `project_untrusted` | 确认并信任项目；不要在不可信仓库中启动服务 |
-| `invalid_cwd` | 改用项目内已存在目录，检查符号链接是否逃逸 |
-| `service_conflict` | 先停止同名旧服务 |
-| `stop_in_progress` | 等待停止完成后重试 |
-| `not_found` | 先 `start`，或用 `list` 核对服务名 |
-| `spawn_failed` | 检查可执行文件、参数和运行环境 |
-| `runtime_path_escape` | 检查 `.tmp/run-services` 是否被替换为逃逸符号链接 |
-| `io_error` | 检查目录、日志权限和磁盘状态 |
-| `shutting_down` | runtime 或 manager 正在关闭；等待新会话就绪后重试 |
-| `start_cancelled` | 启动被同一服务的 `stop` 取消；确认旧任务结束后再启动 |
-| `main_unavailable` | 确认主会话已加载扩展且 runtime 仍在运行 |
-| `service_error` | 查看 `message`、`serverCode` 和 `details` 定位主会话错误 |
+| `project_untrusted`                                   | 确认并信任项目；不要在不可信仓库中启动服务                              |
+| `invalid_cwd`                                         | 改用项目内已存在目录，检查符号链接是否逃逸                              |
+| `service_conflict`                                    | 先停止同名旧服务                                                        |
+| `stop_in_progress`                                    | 等待停止完成后重试                                                      |
+| `not_found`                                           | 先 `start`，或用 `list` 核对服务名                                      |
+| `spawn_failed`                                        | 检查可执行文件、参数和运行环境                                          |
+| `runtime_path_escape`                                 | 检查 `.tmp/run-services` 是否被替换为逃逸符号链接                       |
+| `io_error`                                            | 检查目录、日志权限和磁盘状态                                            |
+| `shutting_down`                                       | runtime 或 manager 正在关闭；等待新会话就绪后重试                       |
+| `start_cancelled`                                     | 启动被同一服务的 `stop` 取消；确认旧任务结束后再启动                    |
+| `main_unavailable`                                    | 确认主会话已加载扩展且 runtime 仍在运行                                 |
+| `service_error`                                       | 查看 `message`、`serverCode` 和 `details` 定位主会话错误                |
 
 工具失败时，模型可见的 `content` 文本会明确包含 `code` 和 `message`；manager 校验失败还列出 `errors`，subagent 转发失败以 JSON 错误对象返回 `code`、`message` 及可选的 `status`、`serverCode`、`details`。`logs` 失败同样返回错误文本，不会显示 `（无输出）`；只有成功读取且日志为空时才显示 `（无输出）`。
 

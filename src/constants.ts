@@ -20,22 +20,30 @@ export const PROCESS_KILL_GRACE_MS = 5000;
 
 /** Pi 1.10.0 内置扩展中仍对所有子代理保持可用的部分。 */
 export const BUILTIN_SUBAGENT_EXTENSIONS = [
-	"builtin:llama.cpp",
-	"builtin:codemode",
-	"builtin:tool-search",
-	"builtin:mcp",
+  "builtin:llama.cpp",
+  "builtin:codemode",
+  "builtin:tool-search",
+  "builtin:mcp",
 ] as const;
 
-export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const THINKING_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
 export const MODEL_LEVELS = ["M0", "M1", "M2", "M3"] as const;
 export const TASK_LEVELS = ["T0", "T1", "T2", "T3"] as const;
 
 export const NESTED_DELEGATION_TOOLS = [
-	"Agent",
-	"subagent",
-	"SubagentWorkflow",
-	"steer_subagent",
-	"send_subagent_message",
+  "Agent",
+  "subagent",
+  "SubagentWorkflow",
+  "steer_subagent",
+  "send_subagent_message",
 ] as const;
 
 export const SUBAGENT_DELEGATION_NOTICE = `# 重要限制：禁止继续委派

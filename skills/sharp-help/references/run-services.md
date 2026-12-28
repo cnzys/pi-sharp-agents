@@ -41,16 +41,16 @@ cwd = "."
 
 工具名固定为 `run_service`。所有 action 共用严格字段校验，未知字段和跨 action 字段都会被拒绝。
 
-| 字段 | 类型 | 必填 | 默认值 | 约束 |
-| --- | --- | --- | --- | --- |
-| `action` | string | 是 | 无 | 只接受 `start`、`status`、`logs`、`stop`、`list` |
-| `service` | string | `start`、`status`、`logs`、`stop` | 无 | 匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`；`list` 不接受此字段 |
-| `command` | string[] | `start` | 无 | 至少一项，每项为非空字符串；不经 shell 解释 |
-| `cwd` | string | `start` | 无 | 项目内已存在目录；相对路径按项目根解析 |
-| `env` | Record<string, string> | 否 | `{}` | 值必须是字符串；覆盖主进程同名变量 |
-| `port` | integer | 否 | 未设置 | `0..65535`；仅作公布用途，不代表就绪或可用性检查 |
-| `tail_lines` | integer | 否 | `200` | `0..2000`；只用于 `logs` |
-| `tail_bytes` | integer | 否 | `51200` | `0..51200`，即 50 KiB；只用于 `logs` |
+| 字段         | 类型                   | 必填                              | 默认值  | 约束                                                     |
+| ------------ | ---------------------- | --------------------------------- | ------- | -------------------------------------------------------- |
+| `action`     | string                 | 是                                | 无      | 只接受 `start`、`status`、`logs`、`stop`、`list`         |
+| `service`    | string                 | `start`、`status`、`logs`、`stop` | 无      | 匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`；`list` 不接受此字段 |
+| `command`    | string[]               | `start`                           | 无      | 至少一项，每项为非空字符串；不经 shell 解释              |
+| `cwd`        | string                 | `start`                           | 无      | 项目内已存在目录；相对路径按项目根解析                   |
+| `env`        | Record<string, string> | 否                                | `{}`    | 值必须是字符串；覆盖主进程同名变量                       |
+| `port`       | integer                | 否                                | 未设置  | `0..65535`；仅作公布用途，不代表就绪或可用性检查         |
+| `tail_lines` | integer                | 否                                | `200`   | `0..2000`；只用于 `logs`                                 |
+| `tail_bytes` | integer                | 否                                | `51200` | `0..51200`，即 50 KiB；只用于 `logs`                     |
 
 各 action 的附加规则：
 
@@ -78,15 +78,15 @@ overlay 打开时读取服务列表，并每 1000 ms 刷新一次。列表展示
 
 各列和详情按内容区宽度逐步显示：PID 列至少需要 40 字符内容宽度，端口列至少需要 58 字符，时长列至少需要 82 字符，任务 ID 列至少需要 108 字符；详情中的时长、任务 ID 和日志路径分别至少需要 48、72 和 100 字符内容宽度。窄屏隐藏部分信息，但不会改变服务数据或状态统计。
 
-| 按键 | 列表视图 | 日志视图 |
-| --- | --- | --- |
-| `↑↓` | 循环选择服务 | 逐行滚动日志 |
-| `PgUp`/`PgDn` | 不处理 | 按 12 行视口翻页 |
-| `r` | 立即刷新 | 立即刷新 |
-| `l` | 打开选中服务的日志视图 | 不处理 |
-| `s` | 请求停止选中服务 | 不处理 |
-| `q` | 关闭 overlay | 关闭 overlay |
-| `Esc` | 关闭 overlay | 返回列表 |
+| 按键          | 列表视图               | 日志视图         |
+| ------------- | ---------------------- | ---------------- |
+| `↑↓`          | 循环选择服务           | 逐行滚动日志     |
+| `PgUp`/`PgDn` | 不处理                 | 按 12 行视口翻页 |
+| `r`           | 立即刷新               | 立即刷新         |
+| `l`           | 打开选中服务的日志视图 | 不处理           |
+| `s`           | 请求停止选中服务       | 不处理           |
+| `q`           | 关闭 overlay           | 关闭 overlay     |
+| `Esc`         | 关闭 overlay           | 返回列表         |
 
 ### 日志视图
 
@@ -170,21 +170,21 @@ overlay 打开时读取服务列表，并每 1000 ms 刷新一次。列表展示
 
 ## 错误与恢复
 
-| 错误码 | 含义与恢复方向 |
-| --- | --- |
-| `invalid_run_service_arguments` / `invalid_arguments` | schema 或 manager 校验失败；按字段路径修正，launch 字段只能用于 `start` |
-| `project_untrusted` | 项目未受信任；先确认并信任项目，不要在不可信仓库中启动服务 |
-| `invalid_cwd` | `cwd` 不存在、不是目录或 realpath 后逃逸项目根；改回项目内目录 |
-| `service_conflict` | 同名服务仍在运行且 launch spec 不同；先停止旧服务 |
-| `stop_in_progress` | 同名服务正在停止；等待结束后再启动 |
-| `not_found` | 当前会话没有该服务；先 `start` 或用 `list` 核对名称 |
-| `spawn_failed` | 可执行文件或参数导致进程启动失败；检查 `command` 和运行环境 |
-| `runtime_path_escape` | 运行目录解析后逃逸项目根；检查 `.tmp/run-services` 是否被替换为逃逸符号链接 |
-| `io_error` | 运行目录、日志或元数据读写失败；检查磁盘、权限和路径 |
-| `shutting_down` | runtime 或 manager 正在关闭；等待新会话就绪后重试 |
-| `start_cancelled` | 启动被同一服务的 `stop` 取消；确认旧任务结束后再启动 |
-| `main_unavailable` | subagent 未收到主会话 endpoint/token，或主会话 runtime 不可用；确认主会话已加载扩展且仍在运行 |
-| `service_error` | 主会话返回业务或 HTTP 错误；查看消息、`serverCode` 和 `details` |
+| 错误码                                                | 含义与恢复方向                                                                                |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `invalid_run_service_arguments` / `invalid_arguments` | schema 或 manager 校验失败；按字段路径修正，launch 字段只能用于 `start`                       |
+| `project_untrusted`                                   | 项目未受信任；先确认并信任项目，不要在不可信仓库中启动服务                                    |
+| `invalid_cwd`                                         | `cwd` 不存在、不是目录或 realpath 后逃逸项目根；改回项目内目录                                |
+| `service_conflict`                                    | 同名服务仍在运行且 launch spec 不同；先停止旧服务                                             |
+| `stop_in_progress`                                    | 同名服务正在停止；等待结束后再启动                                                            |
+| `not_found`                                           | 当前会话没有该服务；先 `start` 或用 `list` 核对名称                                           |
+| `spawn_failed`                                        | 可执行文件或参数导致进程启动失败；检查 `command` 和运行环境                                   |
+| `runtime_path_escape`                                 | 运行目录解析后逃逸项目根；检查 `.tmp/run-services` 是否被替换为逃逸符号链接                   |
+| `io_error`                                            | 运行目录、日志或元数据读写失败；检查磁盘、权限和路径                                          |
+| `shutting_down`                                       | runtime 或 manager 正在关闭；等待新会话就绪后重试                                             |
+| `start_cancelled`                                     | 启动被同一服务的 `stop` 取消；确认旧任务结束后再启动                                          |
+| `main_unavailable`                                    | subagent 未收到主会话 endpoint/token，或主会话 runtime 不可用；确认主会话已加载扩展且仍在运行 |
+| `service_error`                                       | 主会话返回业务或 HTTP 错误；查看消息、`serverCode` 和 `details`                               |
 
 工具失败时，模型可见的 `content` 文本会明确包含 `code` 和 `message`；manager 校验失败还列出 `errors`。subagent 的 companion 扩展遇到 endpoint/token 缺失或转发失败时，以 JSON 错误对象返回 `code`、`message` 及可选的 `status`、`serverCode`、`details`。`logs` 失败同样进入错误格式化分支，不会显示 `（无输出）`；只有成功读取且日志为空时才显示 `（无输出）`。
 

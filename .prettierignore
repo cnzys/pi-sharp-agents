@@ -1,0 +1,8 @@
+# 生成产物与本地缓存
+.playwright-mcp/
+.pi/tasks/
+.tmp/
+test/.tmp/
+dist/
+coverage/
+*.log

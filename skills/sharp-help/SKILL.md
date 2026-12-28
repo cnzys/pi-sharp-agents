@@ -40,6 +40,7 @@ disable-model-invocation: false
 修改任务按条件 Explore → `coder`/`documentalist` Worker →（需要时）`reviewer` → 主 Agent 交付执行报告执行。需求模糊、矛盾、边界或验收不清，存在需用户拍板的取舍，跨模块或涉及多子任务契约耦合、架构选型、根因不明的故障，或者用户明确要求先做 Explore/完整方案时，先委派 `explore`。只有用户已给出精确目标文件（或极小且明确封闭的文件集合）、明确行为/修改内容和可检验的验收标准，且不涉及跨模块协调、架构选型、根因不明、需求歧义/冲突或关键取舍，用户也未明确要求先做 Explore/方案时，才可直接把局部任务契约派给对应 Worker。主 Agent 不亲自写源码或文档。
 
 是否委派 `reviewer`：
+
 - **必须委派**：跨模块改动、行为影响较大、需求模糊、权限或安全相关，或 Worker 自检不足以覆盖风险时，必须委派 `reviewer` 审核，并在 `reviewer` 明确“审核通过”后交付。
 - **无需委派**：低风险、边界明确的局部修改，Worker 自检充分并在交接中说明修改内容、验证命令与结果后，可直接交付，不强制委派 `reviewer`。
 - **主 Agent 自行判断**：介于上述两者之间时，由主 Agent 判断是否需要独立检查；需要就委派 `reviewer`，不需要就跳过。
@@ -78,19 +79,19 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 
 模型等级 `Mn`（ModelLevel N）描述模型组合能力，任务难度 `Tn`（TaskLevel N）只描述任务本身，两者不等同于 thinking：
 
-| 模型等级 | 含义 |
-| --- | --- |
-| `M0` | 几乎无思考能力的小模型 |
-| `M1` | 有一定思考能力，但参数量不大、长任务表现欠缺 |
-| `M2` | 主流中高档模型，bench 表现不错，长任务优于 `M1`，可胜任大多数困难任务，是模型池绝对主力 |
-| `M3` | 旗舰顶级模型，因资费/额度限制一般不轻易使用，用于拔高整个模型池的能力上限 |
+| 模型等级 | 含义                                                                                    |
+| -------- | --------------------------------------------------------------------------------------- |
+| `M0`     | 几乎无思考能力的小模型                                                                  |
+| `M1`     | 有一定思考能力，但参数量不大、长任务表现欠缺                                            |
+| `M2`     | 主流中高档模型，bench 表现不错，长任务优于 `M1`，可胜任大多数困难任务，是模型池绝对主力 |
+| `M3`     | 旗舰顶级模型，因资费/额度限制一般不轻易使用，用于拔高整个模型池的能力上限               |
 
-| 任务难度 | 含义 |
-| --- | --- |
-| `T0` | 简单信息检索、日志筛选与统计、文本翻译等不太依赖思考能力的任务 |
-| `T1` | 风险低、规则明确或实现路径清晰的工程任务 |
-| `T2` | 需要较强推理、综合分析或架构判断的任务 |
-| `T3` | 极高难度或极高风险的任务 |
+| 任务难度 | 含义                                                           |
+| -------- | -------------------------------------------------------------- |
+| `T0`     | 简单信息检索、日志筛选与统计、文本翻译等不太依赖思考能力的任务 |
+| `T1`     | 风险低、规则明确或实现路径清晰的工程任务                       |
+| `T2`     | 需要较强推理、综合分析或架构判断的任务                         |
+| `T3`     | 极高难度或极高风险的任务                                       |
 
 目录中的已配置组合展示为 `level=M2`（标签展示为 `tags=图片识别`）。普通路由在硬限制过滤后的可执行已配置组合中按以下顺序选择：`Tn` 优先 `Mn`，无同级就近向上 `M(n+1)..M3`，同级和更高都没有时允许就近向下 `M(n-1)..M0` 兜底。完整偏好顺序为：
 
@@ -116,15 +117,15 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 - create：`{mode:"create",label,agent_type,model,thinking,prompt}`。
 - resume：`{mode:"resume",label,resume,prompt}`。
 
-| 字段 | 类型 | 必填模式 | 约束与默认值 |
-| --- | --- | --- | --- |
-| `mode` | string | create、resume | 只接受精确 `"create"` 或 `"resume"`；无默认值，不 trim、不忽略大小写、不从 `resume` 推断 |
-| `label` | string | create、resume | 本轮任务标题，无默认值；用户语言、单行无 `\r`/`\n`/NUL、trim 后 1–80 字符，同一批次内唯一。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度；建议 20 字内不是硬上限 |
-| `agent_type` | string | create | 当前启用目录中的精确类型，无默认值 |
-| `model` | string | create | 从当前委派候选目录的同一条记录复制的精确 `provider/modelId`，无默认值；resume 继承原模型 |
-| `thinking` | string | create | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值；必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选；resume 继承原强度 |
-| `prompt` | string | create、resume | 本轮完整、自包含指令，无默认值，不能为纯空白 |
-| `resume` | string | resume | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；create 不接收此字段 |
+| 字段         | 类型   | 必填模式       | 约束与默认值                                                                                                                                                                                                            |
+| ------------ | ------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`       | string | create、resume | 只接受精确 `"create"` 或 `"resume"`；无默认值，不 trim、不忽略大小写、不从 `resume` 推断                                                                                                                                |
+| `label`      | string | create、resume | 本轮任务标题，无默认值；用户语言、单行无 `\r`/`\n`/NUL、trim 后 1–80 字符，同一批次内唯一。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度；建议 20 字内不是硬上限 |
+| `agent_type` | string | create         | 当前启用目录中的精确类型，无默认值                                                                                                                                                                                      |
+| `model`      | string | create         | 从当前委派候选目录的同一条记录复制的精确 `provider/modelId`，无默认值；resume 继承原模型                                                                                                                                |
+| `thinking`   | string | create         | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值；必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选；resume 继承原强度                          |
+| `prompt`     | string | create、resume | 本轮完整、自包含指令，无默认值，不能为纯空白                                                                                                                                                                            |
+| `resume`     | string | resume         | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；create 不接收此字段                                                                                                                       |
 
 `mode` 合法后，运行时按模式白名单复制到新任务数组，不修改原始输入。create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段；resume 只保留 `mode`、`label`、`resume`、`prompt`，不保留 `agent_type`、`model`、`thinking` 或未知字段。`running_mode` 不属于任何模式白名单，不能代替 `mode`。
 
@@ -183,26 +184,26 @@ resume 忽略模型池条目和主 Agent 回退，准入要求 records 中存在
 
 以下 `kind` 通过失败 run 的 `content` 返回；具体消息优先于本表。
 
-| `kind` | 含义与恢复方向 |
-| --- | --- |
-| `invalid_request` | 单项形状、字段或标签预检失败；同批其他合法项继续，批次数超配置上限时整批拒绝 |
-| `configuration_error` | 配置未初始化或原子加载失败；修正磁盘配置并等待任务结束后 `/reload` |
-| `unknown_agent` | 类型不存在；从当前启用目录选择精确类型 |
-| `agent_disabled` | 改选当前启用类型。用户修改磁盘启用名单后须等待所有任务结束再 `/reload`，重载会取消排队和运行中的任务；错误消息不要求模型调用交互式 `/scoped-agents` |
-| `nested_delegation` | 子 agent 不得继续委派；把后续需求返回主 Agent |
-| `project_agent_denied` | 项目 agent 的信任或执行确认未满足；检查信任与确认结果 |
-| `unknown_resume` | ID 未知或不可见；使用真实 ID，或携带自包含 handoff 完整 create |
-| `resume_busy` | agent 忙碌或同批重复 resume 同一 ID；等待后按依赖顺序重试 |
-| `resume_unavailable` | 持久会话缺失、快照损坏/缺失、快照安全归一化失败，或工作目录不一致/已失效；按具体原因恢复，需变更配置时完整 create |
-| `model_unavailable` | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 沿用原配置，失败多因运行时可用性或 scope 变化 |
-| `unsupported_thinking` | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 必要时携带 handoff 新建 |
-| `spawn_failed` | 检查 provider、扩展白名单与运行环境 |
-| `provider_error` | 按 provider 错误证据排查，不自动换模型 |
-| `model_mismatch` | 返回模型与请求不一致；保留证据排查 provider 或运行时 |
-| `timeout` | 超过任务超时；若原 `agent_id` 可 resume（持久化子会话文件存在），优先用真实 `agent_id` 携带本轮新 `label` 和自包含 `prompt` resume，让原 Worker 利用已有上下文、部分结果和文件改动继续完成任务。resume 是仍受 `execution.task_timeout_sec` 约束的新运行，不是绕过超时，扩展不会自动重试；不要机械无限 resume：多次超时无实质进展、任务需要拆分、工具/环境阻塞或原配置不适用时，按证据拆分任务、修复阻塞或等待所有任务结束后修改配置并 `/reload`，需更换模型/配置时携带完整 handoff 新建。原会话不可 resume 时携带完整 handoff 新建；超时本身不是模型能力不足的证据 |
-| `output_limit` | 拆分任务或要求结构化摘要 |
-| `aborted` | 确认取消原因后重新委派 |
-| `unknown_failure` | 依据完整失败证据报告，不猜测原因 |
+| `kind`                 | 含义与恢复方向                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid_request`      | 单项形状、字段或标签预检失败；同批其他合法项继续，批次数超配置上限时整批拒绝                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `configuration_error`  | 配置未初始化或原子加载失败；修正磁盘配置并等待任务结束后 `/reload`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `unknown_agent`        | 类型不存在；从当前启用目录选择精确类型                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `agent_disabled`       | 改选当前启用类型。用户修改磁盘启用名单后须等待所有任务结束再 `/reload`，重载会取消排队和运行中的任务；错误消息不要求模型调用交互式 `/scoped-agents`                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `nested_delegation`    | 子 agent 不得继续委派；把后续需求返回主 Agent                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `project_agent_denied` | 项目 agent 的信任或执行确认未满足；检查信任与确认结果                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `unknown_resume`       | ID 未知或不可见；使用真实 ID，或携带自包含 handoff 完整 create                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `resume_busy`          | agent 忙碌或同批重复 resume 同一 ID；等待后按依赖顺序重试                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `resume_unavailable`   | 持久会话缺失、快照损坏/缺失、快照安全归一化失败，或工作目录不一致/已失效；按具体原因恢复，需变更配置时完整 create                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `model_unavailable`    | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 沿用原配置，失败多因运行时可用性或 scope 变化                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `unsupported_thinking` | create 从当前候选目录的同一条候选记录复制精确 `model`/`thinking`；resume 必要时携带 handoff 新建                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `spawn_failed`         | 检查 provider、扩展白名单与运行环境                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `provider_error`       | 按 provider 错误证据排查，不自动换模型                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `model_mismatch`       | 返回模型与请求不一致；保留证据排查 provider 或运行时                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `timeout`              | 超过任务超时；若原 `agent_id` 可 resume（持久化子会话文件存在），优先用真实 `agent_id` 携带本轮新 `label` 和自包含 `prompt` resume，让原 Worker 利用已有上下文、部分结果和文件改动继续完成任务。resume 是仍受 `execution.task_timeout_sec` 约束的新运行，不是绕过超时，扩展不会自动重试；不要机械无限 resume：多次超时无实质进展、任务需要拆分、工具/环境阻塞或原配置不适用时，按证据拆分任务、修复阻塞或等待所有任务结束后修改配置并 `/reload`，需更换模型/配置时携带完整 handoff 新建。原会话不可 resume 时携带完整 handoff 新建；超时本身不是模型能力不足的证据 |
+| `output_limit`         | 拆分任务或要求结构化摘要                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `aborted`              | 确认取消原因后重新委派                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `unknown_failure`      | 依据完整失败证据报告，不猜测原因                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## 子进程扩展白名单
 
@@ -271,16 +272,16 @@ extensions = [
 
 ## 命令与配置入口
 
-| 命令 | 用途 |
-| --- | --- |
-| `/agents` | 在对话中添加一次性诊断，显示配置路径、agent 来源与启停状态、模型候选、scope、子进程扩展白名单、运行数量、schema 重发守卫计数 `schemaRejected` 与 `identicalResend`、持久 agent ID 和子会话位置；不是常驻面板 |
-| `/serv` | 在交互式 TUI 中打开服务 overlay，查看状态、PID、端口、时长和日志路径，并刷新、查看日志或停止服务；原生底部同时显示 `N serv` |
-| `/scoped-agents` | 在交互式 TUI 中编辑用户级 `scoped_agents.enabled`；单独保存只写磁盘，不取消任务，执行 `/reload` 后新名单才影响当前会话的新建与 resume |
-| `/scoped-models` | Pi 内置命令，交互调整当前模型 scope；扩展在生成候选和执行校验时使用该 scope |
-| `/reload` | 重新加载扩展、运行配置、模型池、标签文件 `model-tag.toml` 和子进程扩展白名单；会取消所有排队和运行中的任务，执行前必须等待这些任务结束 |
-| `/skill:sharp-write-model-pool` | 全量重建用户级模型池；不能在自动选路中代替用户触发 |
-| `/skill:sharp-write-model-calibrate` | 管理内置模型校准 TOML 三键（`common`/`main`/`subagent`）；该 skill 也允许模型自动加载，保存校准文件后下一次运行即生效、免 `/reload` |
-| `/skill:sharp-help` | 显式加载本帮助 |
+| 命令                                 | 用途                                                                                                                                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/agents`                            | 在对话中添加一次性诊断，显示配置路径、agent 来源与启停状态、模型候选、scope、子进程扩展白名单、运行数量、schema 重发守卫计数 `schemaRejected` 与 `identicalResend`、持久 agent ID 和子会话位置；不是常驻面板 |
+| `/serv`                              | 在交互式 TUI 中打开服务 overlay，查看状态、PID、端口、时长和日志路径，并刷新、查看日志或停止服务；原生底部同时显示 `N serv`                                                                                  |
+| `/scoped-agents`                     | 在交互式 TUI 中编辑用户级 `scoped_agents.enabled`；单独保存只写磁盘，不取消任务，执行 `/reload` 后新名单才影响当前会话的新建与 resume                                                                        |
+| `/scoped-models`                     | Pi 内置命令，交互调整当前模型 scope；扩展在生成候选和执行校验时使用该 scope                                                                                                                                  |
+| `/reload`                            | 重新加载扩展、运行配置、模型池、标签文件 `model-tag.toml` 和子进程扩展白名单；会取消所有排队和运行中的任务，执行前必须等待这些任务结束                                                                       |
+| `/skill:sharp-write-model-pool`      | 全量重建用户级模型池；不能在自动选路中代替用户触发                                                                                                                                                           |
+| `/skill:sharp-write-model-calibrate` | 管理内置模型校准 TOML 三键（`common`/`main`/`subagent`）；该 skill 也允许模型自动加载，保存校准文件后下一次运行即生效、免 `/reload`                                                                          |
+| `/skill:sharp-help`                  | 显式加载本帮助                                                                                                                                                                                               |
 
 需要配置模型池时，统一调用 `/skill:sharp-write-model-pool`，从应用了 `config.toml` 的 `[model_pool]` 排除项后的完整运行时候选中全量重建；它不是增量追加命令。助手读取、严格校验并展示 `model-tag.toml` 的 `tags`，按模型简写、thinking、单个模型组合等级三列输入生成 `level`（如 `step-5 high M2`），不猜测等级，生成模型池时不写入 `tags`，排除配置本身也不写入 `model_pool.toml`。若现有模型池含旧 `max_supported_task_difficulty`、旧 `difficulty` 或旧 L 值，须先手动迁移并重新按组合定级（不自动换算），再执行全量重建。写盘成功后，先等待所有排队和运行中的任务结束，再执行 `/reload` 同步磁盘文件与当前运行时快照。单独修改 `model-tag.toml` 后只需 `/reload`，无需重建模型池；修改 `[model_pool]` 排除项后需重新全量重建模型池。
 
