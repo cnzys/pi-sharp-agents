@@ -180,7 +180,7 @@ test("timeout without a persisted session never promises resume", () => {
 		assert.match(formatted, /没有可 resume 的持久化子会话（缺少会话文件或真实 agent_id）/);
 		assert.match(formatted, /无法 resume/);
 		assert.match(formatted, /携带完整 handoff 发起 mode=create/);
-		assert.match(formatted, /本次运行可得的部分结果、证据和文件改动/);
+		assert.match(formatted, /本次运行已产出的部分结果、证据和文件改动/);
 		assert.match(formatted, /绝不虚构 agent_id/);
 		assert.match(formatted, /不是模型能力不足的证据/);
 		assert.doesNotMatch(formatted, /优先使用 mode=resume/);

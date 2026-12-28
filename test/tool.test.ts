@@ -1777,7 +1777,7 @@ test("Agent description stays a compact API reference within budget", async (t) 
 	assert.match(tool.promptSnippet!, /resume=\{mode:resume,label,resume,prompt\}/);
 
 	assert.match(desc, /一次调用是一个批次/);
-	assert.match(desc, /一个列表/);
+	assert.match(desc, /单个列表/);
 	assert.match(desc, /subagent_arr：必填数组，1-8 个条目/);
 	assert.match(desc, /create —— 6 个字段全部必填/);
 	assert.match(desc, /resume —— 4 个字段全部必填/);
@@ -1793,7 +1793,7 @@ test("Agent description stays a compact API reference within budget", async (t) 
 	assert.match(desc, /Received arguments/);
 	assert.match(desc, /绝不原样重发/);
 	assert.match(desc, /条目级预检失败只影响该条目；其他有效条目仍会运行/);
-	assert.match(desc, /超过配置的 max_tasks_per_call 的批次会被整体拒绝/);
+	assert.match(desc, /超过 max_tasks_per_call 配置的批次会被整体拒绝/);
 	assert.doesNotMatch(desc, /prepareArguments|whitelist|FailureKind|running_mode|sharp_agents_runtime_models|Reviewer|\bReview\b/);
 
 	const shapeError = await prepareValidateAndExecute(tool, {
@@ -1854,7 +1854,7 @@ test("Agent description stays a compact API reference within budget", async (t) 
 	assert.match(createProps.thinking?.description ?? "", /同一条记录/);
 	assert.match(createProps.thinking?.description ?? "", /thinking=/);
 	assert.match(createProps.prompt?.description ?? "", /自包含/);
-	assert.match(resumeProps.resume?.description ?? "", /真实已存在 agent_id/);
+	assert.match(resumeProps.resume?.description ?? "", /真实 agent_id/);
 	assert.match(resumeProps.resume?.description ?? "", /绝不虚构 ID/);
 	assert.match(resumeProps.prompt?.description ?? "", /自动沿用/);
 

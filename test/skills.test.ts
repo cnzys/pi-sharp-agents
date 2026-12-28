@@ -562,7 +562,7 @@ test("init bootstrap prompt and resume error kinds match source branches across 
 	const toolSource = fs.readFileSync(new URL("../src/tool.ts", import.meta.url), "utf8");
 	assert.match(
 		toolSource,
-		/if \(existing\.projectTrusted && !ctx\.isProjectTrusted\(\)\) \{\s*fail\(index, "project_agent_denied", "原运行需要项目信任，而该信任当前未生效"\);/,
+		/if \(existing\.projectTrusted && !ctx\.isProjectTrusted\(\)\) \{\s*fail\(index, "project_agent_denied", "原运行需要项目信任，而该信任当前已不再有效"\);/,
 		"source must classify lost project trust during resume as project_agent_denied",
 	);
 	const trustCheckIndex = toolSource.indexOf("if (existing.projectTrusted && !ctx.isProjectTrusted())");

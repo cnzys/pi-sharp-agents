@@ -425,7 +425,7 @@ test("configuration error suppresses candidates while runtime directory remains 
 	);
 	const section = buildModelDirectorySection(configAt(os.tmpdir()), ctx, {}, "model_pool contains an invalid field");
 	assert.match(section, /配置加载失败，Agent 工具不可用：model_pool contains an invalid field/);
-	assert.match(section, /没有任何委派候选可用，包括主 Agent 回退/);
+	assert.match(section, /包括主 Agent 回退在内的所有委派候选都不可用/);
 	assert.doesNotMatch(section, /source=main-agent-fallback|source=configured/);
 	const runtimeDirectory = buildRuntimeModelDirectorySection(ctx);
 	assert.match(runtimeDirectory, /## Pi 运行时基础模型目录（仅供 sharp-write-model-pool 配置）/);

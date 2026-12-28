@@ -72,10 +72,10 @@ function truncateEvidence(text: string, maxBytes: number, maxLines: number): str
 // 而非任务本身失败，因此模型需要明确的恢复指令。它不写入 run.error.message，
 // 使持久化的诊断信息保持稳定的一句话。
 const TIMEOUT_RESUME_RECOVERY =
-	"恢复：本次运行可以 resume：优先使用 mode=resume，携带上面显示的真实 agent_id、一个新 label，以及自包含 prompt，告诉原 agent 基于其已有上下文、部分结果和文件改动继续。resume 是仍受 execution.task_timeout_sec 约束的新运行，不会绕过超时；扩展绝不自动重试。不要机械 resume：如果超时反复出现且没有实质进展，或证据表明任务需要拆分、工具/环境阻塞、配置不合适，请按证据调整（拆分任务、解除阻塞，或先等待所有排队和运行中的任务结束，再修改 config.toml 中的 execution.task_timeout_sec 并 /reload）。超时本身不是模型能力不足的证据。如果 resume 被拒绝（例如 resume_unavailable），请携带完整 handoff 发起 mode=create，绝不虚构 agent_id。";
+	"恢复：本次运行可以 resume：优先使用 mode=resume，携带上面显示的真实 agent_id、一个新 label，以及自包含 prompt，告诉原 agent 基于其已有上下文、部分结果和文件改动继续。resume 是仍受 execution.task_timeout_sec 约束的新运行，不会绕过超时；扩展绝不自动重试。不要机械 resume：如果超时反复出现且没有实质进展，或证据表明任务需要拆分、工具或环境阻塞、配置不合适，请按证据调整（拆分任务、解除阻塞，或先等待所有排队和运行中的任务结束，再修改 config.toml 中的 execution.task_timeout_sec 并 /reload）。超时本身不是模型能力不足的证据。如果 resume 被拒绝（例如 resume_unavailable），请携带完整 handoff 发起 mode=create，绝不虚构 agent_id。";
 
 const TIMEOUT_CREATE_RECOVERY =
-	"恢复：本次运行没有可 resume 的持久化子会话（缺少会话文件或真实 agent_id），无法 resume；请携带完整 handoff 发起 mode=create，覆盖本次运行可得的部分结果、证据和文件改动，绝不虚构 agent_id。超时本身不是模型能力不足的证据；如果同一任务再次超时，请拆分任务，或先等待所有排队和运行中的任务结束，再修改 config.toml 中的 execution.task_timeout_sec 并 /reload。扩展绝不自动重试。";
+	"恢复：本次运行没有可 resume 的持久化子会话（缺少会话文件或真实 agent_id），无法 resume；请携带完整 handoff 发起 mode=create，覆盖本次运行已产出的部分结果、证据和文件改动，绝不虚构 agent_id。超时本身不是模型能力不足的证据；如果同一任务再次超时，请拆分任务，或先等待所有排队和运行中的任务结束，再修改 config.toml 中的 execution.task_timeout_sec 并 /reload。扩展绝不自动重试。";
 
 export function getFailureEvidence(run: AgentRun): string {
 	const evidence: string[] = [];

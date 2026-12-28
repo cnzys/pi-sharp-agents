@@ -441,7 +441,7 @@ export class RunServiceManager {
 				return this.failure("start", input.service, "stop_in_progress", `服务 "${input.service}" 正在停止`);
 			}
 			if (existing.launchSpecHash === launchSpecHash(input)) return this.startResult(existing);
-			return this.failure("start", input.service, "service_conflict", `服务 "${input.service}" 已以不同的启动规格处于活动状态`);
+			return this.failure("start", input.service, "service_conflict", `服务 "${input.service}" 已在运行，但启动规格不同`);
 		}
 
 		let root: string;

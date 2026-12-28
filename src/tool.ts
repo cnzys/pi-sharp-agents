@@ -44,13 +44,13 @@ const CreateTaskItem = Type.Object(
 			description: "精确字面量 \"create\"（区分大小写）。",
 		}),
 		label: Type.String({
-			description: "用用户语言书写的任务标题：单行、1-80 字符、本批次内唯一。",
+			description: "以用户语言书写的任务标题：单行、1-80 字符、本批次内唯一。",
 			minLength: 1,
 			maxLength: 80,
 		}),
-		agent_type: Type.String({ description: "来自 ## 当前启用的 Agent 的确切已启用 agent 名称。" }),
-		model: Type.String({ description: "来自 ## 当前可用模型（委派候选）中某条记录的确切 provider/modelId。" }),
-		thinking: StringEnum(THINKING_LEVELS, { description: "与提供 model 的同一条记录完全一致的 thinking= 值。" }),
+		agent_type: Type.String({ description: "## 当前启用的 Agent 中某个已启用 agent 的确切名称。" }),
+		model: Type.String({ description: "## 当前可用模型（委派候选）中某条记录的确切 provider/modelId。" }),
+		thinking: StringEnum(THINKING_LEVELS, { description: "必须与 model 来自同一条记录的 thinking= 值完全一致。" }),
 		prompt: Type.String({ description: "自包含的任务指令：目标、范围与验收标准。" }),
 	},
 	{ additionalProperties: false },
@@ -65,7 +65,7 @@ const ResumeTaskItem = Type.Object(
 			description: "本次运行的新标题：单行、trim 后 1-80 字符、本批次内唯一。",
 			minLength: 1,
 		}),
-		resume: Type.String({ description: "此前可见运行返回的真实已存在 agent_id；绝不虚构 ID。" }),
+		resume: Type.String({ description: "此前可见运行返回的真实 agent_id；绝不虚构 ID。" }),
 		prompt: Type.String({ description: "新指令；agent_type、model 与 thinking 自动沿用。" }),
 	},
 	{ additionalProperties: false },
@@ -78,7 +78,7 @@ export const AgentParams = Type.Object(
 		subagent_arr: Type.Array(TaskItem, {
 			minItems: 1,
 			maxItems: MAX_TASKS_PER_CALL,
-			description: "必填的 1-8 个任务的有序数组；create 与 resume 条目可混合；一次调用是一个批次，共享同一个并发池。",
+			description: "包含 1-8 个任务的必填有序数组；create 与 resume 条目可混合；一次调用是一个批次，共享同一个并发池。",
 		}),
 	},
 	{ additionalProperties: false },
@@ -256,7 +256,7 @@ async function confirmProjectAgents(
 ): Promise<string | undefined> {
 	const projectAgents = definitions.filter((definition) => definition.source === "project");
 	if (projectAgents.length === 0) return undefined;
-	if (!ctx.isProjectTrusted()) return "项目级 agent 需要处于活动状态的可信项目上下文";
+	if (!ctx.isProjectTrusted()) return "项目级 agent 需要项目当前处于受信任状态";
 	if (!config.execution.confirmProjectAgents) return undefined;
 	if (!ctx.hasUI) return "项目级 agent 需要确认，但当前模式无法显示确认对话框";
 	const sources = projectAgents
@@ -339,13 +339,13 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 		name: "Agent",
 		label: "Agent",
 		description:
-			"把任务委派给持久子代理进程。一次调用是一个批次：条目按顺序运行，结果作为一个列表返回，共享同一个并发池。\n" +
+			"把任务委派给持久子代理进程。一次调用是一个批次：条目按顺序运行，结果以单个列表返回，共享同一个并发池。\n" +
 			"subagent_arr：必填数组，1-8 个条目；每个条目只能是以下两种形状之一。\n" +
 			"create —— 6 个字段全部必填：\n" +
 			"  mode: \"create\"\n" +
 			"  label: 任务标题，单行，1-80 字符，本批次内唯一\n" +
-			"  agent_type: 来自 ## 当前启用的 Agent 的确切已启用名称\n" +
-			"  model: 来自 ## 当前可用模型（委派候选）中某条记录的确切 provider/modelId\n" +
+			"  agent_type: ## 当前启用的 Agent 中某个已启用 agent 的确切名称\n" +
+			"  model: ## 当前可用模型（委派候选）中某条记录的确切 provider/modelId\n" +
 			"  thinking: 同一条记录的 thinking= 值\n" +
 			"  prompt: 自包含指令（目标、范围、验收标准）\n" +
 			"resume —— 4 个字段全部必填：\n" +
@@ -356,7 +356,7 @@ export function createAgentTool(runtime: AgentToolRuntime) {
 			"规则：条目只接受其所属形状的字段；绝不跨模式混用字段；resume 沿用 agent_type、model 与 thinking；绝不虚构 agent_id。\n" +
 			"最简 create：{\"subagent_arr\":[{\"mode\":\"create\",\"label\":\"梳理认证模块\",\"agent_type\":\"explore\",\"model\":\"provider-a/small-model\",\"thinking\":\"low\",\"prompt\":\"只读调查认证模块，返回入口函数与调用关系。\"}]}\n" +
 			"最简 resume：{\"subagent_arr\":[{\"mode\":\"resume\",\"label\":\"修复登录接口类型错误\",\"resume\":\"<real agent_id>\",\"prompt\":\"继续修复登录接口。\"}]}\n" +
-			"错误：\"Validation failed\" 表示没有任务运行；请对照 Received arguments 修正条目后重发，绝不原样重发。条目级预检失败只影响该条目；其他有效条目仍会运行。与条目级失败不同，超过配置的 max_tasks_per_call 的批次会被整体拒绝。每条返回的错误消息都会说明修复方式。",
+			"错误：\"Validation failed\" 表示没有任务运行；请对照 Received arguments 修正条目后重发，绝不原样重发。条目级预检失败只影响该条目；其他有效条目仍会运行。与条目级失败不同，超过 max_tasks_per_call 配置的批次会被整体拒绝。每条返回的错误消息都会说明修复方式。",
 		promptSnippet: "Agent 只接受 subagent_arr：create={mode:create,label,agent_type,model,thinking,prompt}；resume={mode:resume,label,resume,prompt}，resume 必须用真实 agent_id，绝不用虚构 ID",
 		parameters: AgentParams,
 		executionMode: "parallel",
@@ -543,7 +543,7 @@ async function executeBatch(
 			continue;
 		}
 		if (existing.projectTrusted && !ctx.isProjectTrusted()) {
-			fail(index, "project_agent_denied", "原运行需要项目信任，而该信任当前未生效");
+			fail(index, "project_agent_denied", "原运行需要项目信任，而该信任当前已不再有效");
 			continue;
 		}
 		candidates.push({

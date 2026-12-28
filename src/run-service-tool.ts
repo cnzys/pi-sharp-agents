@@ -28,7 +28,7 @@ export const RunServiceParams = Type.Object({
 	command: Type.Optional(RunServiceCommand),
 	cwd: Type.Optional(Type.String({ description: "start 必填：项目根目录内的服务工作目录" })),
 	env: Type.Optional(RunServiceEnvironment),
-	port: Type.Optional(Type.Integer({ minimum: 0, maximum: 65535, description: "可选的 start 服务端口通告" })),
+	port: Type.Optional(Type.Integer({ minimum: 0, maximum: 65535, description: "start 时可选：对外通告的服务端口" })),
 	tail_lines: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_LINES, description: "可选的日志行数上限；默认 200" })),
 	tail_bytes: Type.Optional(Type.Integer({ minimum: 0, maximum: RUN_SERVICE_MAX_TAIL_BYTES, description: "可选的日志字节上限；默认 51200" })),
 }, { additionalProperties: false });

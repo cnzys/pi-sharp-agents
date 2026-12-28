@@ -76,7 +76,7 @@ export function buildModelDirectorySection(
 
 配置加载失败，Agent 工具不可用：${inline(configError ?? "not initialized")}
 
-在配置成功加载之前，没有任何委派候选可用，包括主 Agent 回退。`;
+在配置成功加载之前，包括主 Agent 回退在内的所有委派候选都不可用。`;
 	}
 
 	const catalog = buildModelCatalog(ctx, modelPoolEntries);

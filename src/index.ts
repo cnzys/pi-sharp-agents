@@ -325,10 +325,10 @@ export default function sharpAgents(pi: ExtensionAPI): void {
 	pi.registerTool(defineTool({
 		name: RUN_SERVICE_TOOL_NAME,
 		label: "Run Service",
-		description: "在当前项目中运行并查看长时间运行的服务，用于软件开发与测试。用明确的命令和项目根目录内的 cwd 启动服务，然后用 status、logs、stop 或 list 管理。启动服务需要可信项目。",
+		description: "在当前项目中运行并查看长时间运行的服务，用于软件开发与测试。用明确的命令启动服务，cwd 需位于项目根目录内，然后用 status、logs、stop 或 list 管理。启动服务需要可信项目。",
 		promptSnippet: "运行、查看并停止项目开发服务",
 		promptGuidelines: [
-			"对需要跨工具调用保持存活的长时间开发或测试服务使用 run_service；短命命令使用 bash。",
+			"长时间的开发或测试服务若需跨工具调用保持存活，使用 run_service；短命命令使用 bash。",
 		],
 		parameters: RunServiceParams,
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
