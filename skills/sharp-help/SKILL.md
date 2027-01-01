@@ -110,22 +110,22 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 
 ## 新建与 resume
 
-`subagent_arr` 是必填调用参数，每一项可以是新建任务，也可以是 resume 任务。每项必须显式提供 `mode`，严格取 `"create"` 或 `"resume"`；字段名是 `mode`，不是 `running_mode`。参数先经 `prepareArguments` 处理，再进入 Pi schema 校验和 `execute`；`mode` 缺失、空串、非字符串或非法值（含只传 `running_mode`）会在 schema 阶段被拒绝，不根据 `resume` 推断模式，不 trim，也不忽略大小写。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同批任务保持原始顺序并共享一次批次执行，同一数组内的任务标题必须唯一。没有真实现存 `agent_id` 时必须使用完整 create。严禁虚构 ID。
+`subagent_arr` 是必填调用参数，每一项可以是新建任务，也可以是 resume 任务。每项必须显式提供 `mode`，严格取 `"create"` 或 `"resume"`；字段名是 `mode`，不是 `running_mode`。参数先经 `prepareArguments` 处理，再进入 Pi schema 校验和 `execute`；`mode` 缺失、空串、非字符串或非法值（含只传 `running_mode`）会在 schema 阶段被拒绝，不根据 `resume` 推断模式，不 trim，也不忽略大小写。数组可以包含一个任务，也可以包含多个相互独立的任务；支持纯新建、纯 resume 或混合数组，同批任务保持原始顺序并共享一次批次执行。没有真实现存 `agent_id` 时必须使用完整 create。严禁虚构 ID。
 
 两种模式的完整形状为：
 
 - create：`{mode:"create",label,agent_type,model,thinking,prompt}`。
 - resume：`{mode:"resume",label,resume,prompt}`。
 
-| 字段         | 类型   | 必填模式       | 约束与默认值                                                                                                                                                                                                            |
-| ------------ | ------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`       | string | create、resume | 只接受精确 `"create"` 或 `"resume"`；无默认值，不 trim、不忽略大小写、不从 `resume` 推断                                                                                                                                |
-| `label`      | string | create、resume | 本轮任务标题，无默认值；用户语言、单行无 `\r`/`\n`/NUL、trim 后 1–80 字符，同一批次内唯一。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度；建议 20 字内不是硬上限 |
-| `agent_type` | string | create         | 当前启用目录中的精确类型，无默认值                                                                                                                                                                                      |
-| `model`      | string | create         | 从当前委派候选目录的同一条记录复制的精确 `provider/modelId`，无默认值；resume 继承原模型                                                                                                                                |
-| `thinking`   | string | create         | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值；必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选；resume 继承原强度                          |
-| `prompt`     | string | create、resume | 本轮完整、自包含指令，无默认值，不能为纯空白                                                                                                                                                                            |
-| `resume`     | string | resume         | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；create 不接收此字段                                                                                                                       |
+| 字段         | 类型   | 必填模式       | 约束与默认值                                                                                                                                                                                            |
+| ------------ | ------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`       | string | create、resume | 只接受精确 `"create"` 或 `"resume"`；无默认值，不 trim、不忽略大小写、不从 `resume` 推断                                                                                                                |
+| `label`      | string | create、resume | 本轮任务标题，无默认值；用户语言、单行无 `\r`/`\n`/NUL、trim 后 1–80 字符。create schema 按原串 `1..80`，resume schema 只按原串 `minLength: 1`，后者由 execute 检查 trim 后长度；建议 20 字内不是硬上限 |
+| `agent_type` | string | create         | 当前启用目录中的精确类型，无默认值                                                                                                                                                                      |
+| `model`      | string | create         | 从当前委派候选目录的同一条记录复制的精确 `provider/modelId`，无默认值；resume 继承原模型                                                                                                                |
+| `thinking`   | string | create         | `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 之一，无默认值；必须精确复制同一条候选记录的 `thinking=` 值，不得从运行时基础模型目录或 `thinking_supported` 自选；resume 继承原强度          |
+| `prompt`     | string | create、resume | 本轮完整、自包含指令，无默认值，不能为纯空白                                                                                                                                                            |
+| `resume`     | string | resume         | 当前父会话可见、非排队/运行中且有磁盘持久会话文件的真实 `agent_id`，无默认值；create 不接收此字段                                                                                                       |
 
 `mode` 合法后，运行时按模式白名单复制到新任务数组，不修改原始输入。create 只保留 `mode`、`label`、`agent_type`、`prompt`、`model`、`thinking`，不保留 `resume` 或未知字段；resume 只保留 `mode`、`label`、`resume`、`prompt`，不保留 `agent_type`、`model`、`thinking` 或未知字段。`running_mode` 不属于任何模式白名单，不能代替 `mode`。
 
@@ -161,13 +161,13 @@ Explore 路径中，`explore` 只读分析需求与项目现状并设计执行�
 }
 ```
 
-`label` 是本次运行的任务短标题，不是模型池的派生组合 label；`prompt` 是本轮完整、自包含的指令。建议任务标题尽量控制在 20 字以内（推荐值，不是硬上限），长度、单行与批次唯一性约束见上表。create 的 `agent_type`、`model`、`thinking` 分别指定精确启用类型、从同一条候选记录复制的精确 `provider/modelId` 与 `thinking=` 值。resume 的 `resume` 必须指向当前父会话可见 records 中已存在、非排队/运行中且有持久化子会话文件的真实 `agent_id`，并沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
+`label` 是本次运行的任务短标题，不是模型池的派生组合 label；`prompt` 是本轮完整、自包含的指令。建议任务标题尽量控制在 20 字以内（推荐值，不是硬上限），长度与单行约束见上表。create 的 `agent_type`、`model`、`thinking` 分别指定精确启用类型、从同一条候选记录复制的精确 `provider/modelId` 与 `thinking=` 值。resume 的 `resume` 必须指向当前父会话可见 records 中已存在、非排队/运行中且有持久化子会话文件的真实 `agent_id`，并沿用历史 agent 配置，不重新指定 `agent_type`、`model` 或 `thinking`。并行任务不得修改相同文件、共享可变状态或依赖彼此结果。同批合法任务一次执行并返回同一个结果数组，结果顺序与任务数组一致，界面在该 `Agent` 工具调用内显示一棵多节点树。
 
 链路顺序是 `prepareArguments` → Pi schema 校验 → `execute`，`AgentParams` 严格 schema 不变：
 
 - `mode` 缺失、空串、非字符串或非法值（含只传 `running_mode`）时，schema 阶段返回 Pi 的 `Validation failed for tool "Agent": ...` 错误文本，不进入 `execute`，不返回扩展的 `invalid_request` 结果数组。
 - `mode` 合法后，prepare 按白名单复制到新任务数组，不修改原对象；除 `mode` 外的允许字段中，非字符串值与精确空串 `""` 被剔除，跨模式字段与未知字段被丢弃（不报错）。随后 schema 拒绝必填字段缺失（含被剔除后缺失）、create `label` 原始长度大于 80、`thinking` 不在 `off,minimal,low,medium,high,xhigh,max` 枚举内（含 `thinking: "   "`）等。schema 失败返回 `Validation failed for tool "Agent"`（含字段路径与 prepare 后参数），工具错误本身不会给出完整 create 形状模板，整次调用不执行任何子任务；重复 schema 失败时的补充纠正由重发守卫在下一次模型请求前追加，不附在错误文本中。纯空白字符串（如 `" "`）不会被 prepare 剔除。
-- 通过 schema 后进入 `execute` 预检：单任务预检失败（纯空白字符串字段如 `label`、`agent_type`、`prompt`、`model`、`resume` 为 `" "` 等；`thinking` 纯空白过不了枚举 schema；`label` 含 `\r`/`\n`/NUL；resume `label` trim 后长度大于 80；批次内 trim 后 `label` 重复使重复项失败等）按单项返回 `invalid_request`，同批其他合法任务照常执行。提示模板按分支区分：create 的必填字段纯空白与 create `label` 含换行/NUL 错误附带 `CREATE_SHAPE_HINT`（完整 create 形状 `{ mode: create, label, agent_type, model, thinking, prompt }`，提示省略 `resume`）；resume 的 `resume` 纯空白（`第 N 个任务必须提供 resume`）与后续执行预检中的 `unknown_resume` 错误附带 `RESUME_OR_CREATE_HINT`，同样包含完整 create 形状模板，提示改用真实 `agent_id` resume 或改用 `mode=create` 完整新建且不得虚构 ID。仅 resume 的 `prompt` 纯空白（`…必须提供 prompt`，前缀为任务 `label` 或 `第 N 个任务`）、label 非法或重复 `label` 的错误不附上述形状提示；schema 阶段错误也不附这些扩展提示。
+- 通过 schema 后进入 `execute` 预检：单任务预检失败（纯空白字符串字段如 `label`、`agent_type`、`prompt`、`model`、`resume` 为 `" "` 等；`thinking` 纯空白过不了枚举 schema；`label` 含 `\r`/`\n`/NUL；resume `label` trim 后长度大于 80 等）按单项返回 `invalid_request`，同批其他合法任务照常执行。提示模板按分支区分：create 的必填字段纯空白与 create `label` 含换行/NUL 错误附带 `CREATE_SHAPE_HINT`（完整 create 形状 `{ mode: create, label, agent_type, model, thinking, prompt }`，提示省略 `resume`）；resume 的 `resume` 纯空白（`第 N 个任务必须提供 resume`）与后续执行预检中的 `unknown_resume` 错误附带 `RESUME_OR_CREATE_HINT`，同样包含完整 create 形状模板，提示改用真实 `agent_id` resume 或改用 `mode=create` 完整新建且不得虚构 ID。仅 resume 的 `prompt` 纯空白（`…必须提供 prompt`，前缀为任务 `label` 或 `第 N 个任务`）、label 非法的错误不附上述形状提示；schema 阶段错误也不附这些扩展提示。
 - 任务数上限是批次级预检：任务数超过配置 `max_tasks_per_call`（且不超过 schema 的 8 项上限）时，整批拒绝执行，返回结果数组中所有项均为 `invalid_request`（消息为 `任务数必须在 1 到 N 之间`），不会只执行合法项（超过 8 项则由 schema 阶段直接拒绝）。
 
 为了减少同一 schema 错误被原样重发，扩展记录 `Agent` 的 schema 失败：首次失败只记录；同一失败签名第二次出现后，在下一次模型请求前追加一条一次性纠正消息，提示对照 `Received arguments` 修正缺失或非法字段并给出正确形状。该消息只提示，不会自动重试、补全参数或代替主 Agent 执行；后续 `Agent` 调用成功或失败签名变化后重置状态。扩展在 `/agents` 诊断中统计 `schemaRejected`（schema 校验拒绝次数）与 `identicalResend`（同签名重复失败次数）。这些机制只降低原样重发和部分参数错误，不能根除模型参数错误。

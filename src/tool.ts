@@ -52,7 +52,7 @@ const CreateTaskItem = Type.Object(
       description: '精确字面量 "create"（区分大小写）。',
     }),
     label: Type.String({
-      description: "以用户语言书写的任务标题：单行、1-80 字符、本批次内唯一。",
+      description: "以用户语言书写的任务标题：单行、1-80 字符。",
       minLength: 1,
       maxLength: 80,
     }),
@@ -79,7 +79,7 @@ const ResumeTaskItem = Type.Object(
       description: '精确字面量 "resume"（区分大小写）。',
     }),
     label: Type.String({
-      description: "本次运行的新标题：单行、trim 后 1-80 字符、本批次内唯一。",
+      description: "本次运行的新标题：单行、trim 后 1-80 字符。",
       minLength: 1,
     }),
     resume: Type.String({
@@ -261,12 +261,10 @@ function validateTaskShapes(
     const error = `任务数必须在 1 到 ${Math.min(MAX_TASKS_PER_CALL, config.execution.maxTasksPerCall)} 之间`;
     return tasks.map(() => error);
   }
-  const labels = new Map<number, string>();
   for (const [index, task] of tasks.entries()) {
     if (isResumeTask(task)) {
       const validated = validateResumeLabel(task.label);
       if (validated.error) errors[index] = validated.error;
-      else if (validated.label) labels.set(index, validated.label);
       if (!task.resume.trim())
         errors[index] ||=
           `第 ${index + 1} 个任务必须提供 resume。${RESUME_OR_CREATE_HINT}`;
@@ -281,7 +279,7 @@ function validateTaskShapes(
     else if (/[\r\n\0]/.test(label)) {
       errors[index] =
         `第 ${index + 1} 个任务的 label 无效：请使用不超过 80 字符的单行标题。${CREATE_SHAPE_HINT}`;
-    } else labels.set(index, label);
+    }
     if (!task.agent_type.trim()) missing.push("agent_type");
     if (!task.prompt.trim()) missing.push("prompt");
     if (!task.model.trim()) missing.push("model");
@@ -291,19 +289,6 @@ function validateTaskShapes(
         : "";
       errors[index] ||=
         `${labelError}第 ${index + 1} 个任务缺少必填 create 字段：${missing.join(", ")}。${CREATE_SHAPE_HINT}`;
-    }
-  }
-  const labelIndices = new Map<string, number[]>();
-  for (const [index, label] of labels) {
-    const indices = labelIndices.get(label) ?? [];
-    indices.push(index);
-    labelIndices.set(label, indices);
-  }
-  for (const [label, indices] of labelIndices) {
-    if (indices.length < 2) continue;
-    for (const index of indices) {
-      errors[index] ||=
-        `重复的任务 label：${label}。同一个 subagent_arr 中每个任务必须有唯一的标题。`;
     }
   }
   return errors;

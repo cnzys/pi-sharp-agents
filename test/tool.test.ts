@@ -212,7 +212,7 @@ test("Agent schema leaves the trimmed resume label length bound to runtime valid
   assert.equal(label.maxLength, undefined);
   assert.match(label.description ?? "", /本次运行的新标题/);
   assert.match(label.description ?? "", /trim 后 1-80 字符/);
-  assert.match(label.description ?? "", /本批次内唯一/);
+  assert.doesNotMatch(label.description ?? "", /本批次内唯一/);
 });
 
 test("new-task label schema retains its existing raw 80-character bound", () => {
@@ -1096,48 +1096,6 @@ test("Agent tool rejects an unconfigured main combination when an executable con
       unconfiguredMain.details.results[0]?.error?.message ?? "",
       /p\/runtime-model \+ low/,
     );
-    const duplicateTaskTitle = await tool.execute(
-      "duplicate-task-title",
-      {
-        subagent_arr: [
-          {
-            mode: "create",
-            label: "Inspect runtime model",
-            agent_type: "coder",
-            prompt: "first",
-            model: "p/runtime-model",
-            thinking: "low",
-          },
-          {
-            mode: "create",
-            label: "Inspect runtime model",
-            agent_type: "coder",
-            prompt: "second",
-            model: "p/runtime-model",
-            thinking: "low",
-          },
-        ],
-      },
-      undefined,
-      undefined,
-      ctx,
-    );
-    assert.equal(
-      duplicateTaskTitle.details.results[0]?.error?.kind,
-      "invalid_request",
-    );
-    assert.match(
-      duplicateTaskTitle.details.results[0]?.error?.message ?? "",
-      /重复的任务 label：Inspect runtime model/,
-    );
-    assert.match(
-      duplicateTaskTitle.details.results[0]?.error?.message ?? "",
-      /唯一的标题/,
-    );
-    assert.doesNotMatch(
-      duplicateTaskTitle.details.results[0]?.error?.message ?? "",
-      /configuration label|same combination|split them|suffix/i,
-    );
   } finally {
     if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
     else process.env[SUBAGENT_ENV] = previousMarker;
@@ -1500,6 +1458,143 @@ test("Agent tool accepts distinct task titles that share one model and thinking 
       textOf(preparedCreate.result),
     );
     assert.equal(managerCalls, 2);
+  } finally {
+    if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
+    else process.env[SUBAGENT_ENV] = previousMarker;
+  }
+});
+
+test("Agent tool accepts duplicate task titles in the same batch", async (t) => {
+  const previousMarker = process.env[SUBAGENT_ENV];
+  delete process.env[SUBAGENT_ENV];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sharp-dup-titles-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  try {
+    const model = {
+      provider: "p",
+      id: "runtime-model",
+      input: ["text"],
+      reasoning: true,
+      contextWindow: 1000,
+    } as Model<Api>;
+    const config = {
+      version: 1,
+      execution: {
+        maxTasksPerCall: 8,
+        maxConcurrency: 2,
+        taskTimeoutSec: 10,
+        agentScope: "user",
+        confirmProjectAgents: false,
+      },
+      subagentExtensions: [],
+      paths: {},
+    } as unknown as ConfigSnapshot;
+    const records = new RecordStore(
+      new SessionStore(path.join(root, "sessions")),
+    );
+    let managerCalls = 0;
+    const runtime = {
+      pi: { appendEntry: () => {} },
+      records,
+      manager: {
+        runBatch: async (requests: Array<{ run: AgentRun }>) => {
+          managerCalls += 1;
+          return requests.map(({ run }) => {
+            run.status = "completed";
+            run.metrics.executionMs = 1000;
+            return run;
+          });
+        },
+      },
+      getConfig: () => config,
+      getConfigError: () => undefined,
+      getRegistry: () => ({
+        agents: new Map([
+          [
+            "coder",
+            {
+              name: "coder",
+              description: "coder",
+              systemPrompt: "coder",
+              source: "user",
+              filePath: "coder.md",
+              ignoredDirectives: [],
+            },
+          ],
+        ]),
+        diagnostics: [],
+      }),
+      getModelPoolEntries: () => ({
+        "runtime-model-low": {
+          model: "p/runtime-model",
+          thinking: "low",
+          level: "M1",
+          label: "runtime-model-low",
+          tags: [],
+          modalities: ["text"],
+        } satisfies ModelPoolEntry,
+      }),
+    } as unknown as AgentToolRuntime;
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => "parent",
+        getSessionFile: () => undefined,
+      },
+      modelRegistry: { getAvailable: () => [model] },
+      model,
+      thinkingLevel: "low",
+      scopedModels: [],
+      isProjectTrusted: () => false,
+    } as unknown as ExtensionToolContext;
+    const result = await createAgentTool(runtime).execute(
+      "duplicate-titles",
+      {
+        subagent_arr: [
+          {
+            mode: "create",
+            label: "Inspect runtime model",
+            agent_type: "coder",
+            prompt: "first",
+            model: "p/runtime-model",
+            thinking: "low",
+          },
+          {
+            mode: "create",
+            label: "Inspect runtime model",
+            agent_type: "coder",
+            prompt: "second",
+            model: "p/runtime-model",
+            thinking: "low",
+          },
+          {
+            mode: "create",
+            label: "  Inspect runtime model  ",
+            agent_type: "coder",
+            prompt: "third",
+            model: "p/runtime-model",
+            thinking: "low",
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    assert.equal(result.isError, false, textOf(result));
+    assert.deepEqual(
+      result.details.results.map((run) => run.status),
+      ["completed", "completed", "completed"],
+    );
+    assert.deepEqual(
+      result.details.results.map((run) => run.label.trim()),
+      [
+        "Inspect runtime model",
+        "Inspect runtime model",
+        "Inspect runtime model",
+      ],
+    );
+    assert.equal(managerCalls, 1);
   } finally {
     if (previousMarker === undefined) delete process.env[SUBAGENT_ENV];
     else process.env[SUBAGENT_ENV] = previousMarker;
@@ -3421,9 +3516,9 @@ test("Agent description stays a compact API reference within budget", async (t) 
   assert.match(resumeProps.mode?.description ?? "", /"resume"/);
   assert.match(createProps.label?.description ?? "", /1-80/);
   assert.match(createProps.label?.description ?? "", /单行/);
-  assert.match(createProps.label?.description ?? "", /本批次内唯一/);
+  assert.doesNotMatch(createProps.label?.description ?? "", /本批次内唯一/);
   assert.match(resumeProps.label?.description ?? "", /1-80/);
-  assert.match(resumeProps.label?.description ?? "", /本批次内唯一/);
+  assert.doesNotMatch(resumeProps.label?.description ?? "", /本批次内唯一/);
   assert.match(
     createProps.agent_type?.description ?? "",
     /'## 当前启用的 Agent'/,
